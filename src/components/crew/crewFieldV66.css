@@ -449,3 +449,14 @@ html.dark #akk-crew-v66 .cv75-invoice-card{background:#18283e;border-color:#2d40
 #akk-crew-v66 .cv75-pay-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:36px;padding:5px 8px;border-radius:9px!important;border:1px solid #cbd5e1!important;background:#ffffff!important;color:#334155!important;font-size:12px!important;font-weight:700!important}
 #akk-crew-v66 .cv75-pay-btn--active{border-color:#2563eb!important;background:#2563eb!important;color:#ffffff!important}
 
+/* V76: Flat / Modern Clean Design polish (bg-slate-50, solid bg-white, border-slate-200, solid blue-600) */
+#akk-crew-v66{--cv-bg:#f8fafc;--cv-surface:#ffffff;--cv-line:#e2e8f0;--cv-blue:#2563eb;--cv-blue-deep:#1d4ed8;--cv-blue-soft:#eff6ff;--cv-header:#2563eb}
+#akk-crew-v66 .cv66-panel,#akk-crew-v66 .cv66-empty,#akk-crew-v66 .cv75-error-card{background:#ffffff!important;border:1px solid #e2e8f0!important;border-radius:14px!important;box-shadow:none!important}
+#akk-crew-v66 .cv66-button{border-radius:10px!important}
+#akk-crew-v66 .cv66-button--primary:enabled{background:#2563eb!important;box-shadow:none!important}
+#akk-crew-v66 .cv66-button--primary:enabled:hover{background:#1d4ed8!important}
+#akk-crew-v66 .cv69-active-trip{background:#2563eb!important;border-radius:16px!important;box-shadow:none!important}
+#akk-crew-v66 .cv66-tabs{box-shadow:none!important;border-top:1px solid #e2e8f0!important}
+#akk-crew-v66 .cv75-retry-btn{background:#2563eb!important;color:#ffffff!important;border:1px solid #2563eb!important;border-radius:8px!important;box-shadow:none!important}
+#akk-crew-v66 .cv75-retry-btn:hover{background:#1d4ed8!important;border-color:#1d4ed8!important}
+

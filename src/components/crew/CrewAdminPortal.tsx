@@ -39,27 +39,41 @@ export default function CrewAdminPortal({currentUser: user}: {currentUser: UserP
   useEffect(() => {
     let stopped = false;
     let inFlight = false;
-    const load = async () => {
-      if (stopped || inFlight) return;
-      inFlight = true; setLoading(true);
+    const fetchShipments = async (force = false) => {
+      if (stopped || (inFlight && !force)) return;
+      inFlight = true;
+      setLoading(true);
+      if (force) setError('');
       try {
-        const trips = await getTripsForUser(user);
-        if (!stopped) { setSnapshot({userId:user.id,trips}); setError(''); }
+        const trips = await getTripsForUser(user, { includeHistory: true });
+        if (!stopped) {
+          setSnapshot({ userId: user.id, trips });
+          setError('');
+        }
       } catch (e) {
-        if (!stopped) setError((e as Error)?.message || 'Jadwal tidak dapat dimuat.');
+        if (!stopped) {
+          setError((e as Error)?.message || 'Jadwal gagal dimuat dari server MySQL. Tekan Coba Lagi.');
+        }
       } finally {
         inFlight = false;
         if (!stopped) setLoading(false);
       }
     };
-    setSnapshot(null); setError('');
-    refreshRef.current = () => void load();
-    const detach = listenCrewChanged(refreshRef.current);
-    const timer = window.setInterval(() => void load(), 15000);
-    const onVisible = () => { if (document.visibilityState === 'visible') void load(); };
+    setSnapshot(null);
+    setError('');
+    refreshRef.current = () => void fetchShipments(true);
+    const detach = listenCrewChanged(() => void fetchShipments(false));
+    const timer = window.setInterval(() => void fetchShipments(false), 15000);
+    const onVisible = () => { if (document.visibilityState === 'visible') void fetchShipments(false); };
     document.addEventListener('visibilitychange', onVisible);
-    void load();
-    return () => { stopped = true; detach(); clearInterval(timer); document.removeEventListener('visibilitychange',onVisible); refreshRef.current = NO_WRITE; };
+    void fetchShipments(true);
+    return () => {
+      stopped = true;
+      detach();
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      refreshRef.current = NO_WRITE;
+    };
   }, [user.id, user.role, user.email]);
 
   useEffect(() => {
@@ -143,9 +157,50 @@ export default function CrewAdminPortal({currentUser: user}: {currentUser: UserP
         {branches.length>1 && <div className="cv70-filters">
           <label className="cv66-picker cv70-branch"><span>Cabang</span><select aria-label="Pilih cabang" value={branch} onChange={e=>{setBranch(e.target.value);setSelectedId('');}}><option value="">Semua cabang</option>{branches.map(id=><option key={id} value={id}>{branchName(id)}</option>)}</select><ChevronDown size={17}/></label>
         </div>}
-        {error && <div className="cv66-notice cv66-notice--error" role="alert"><CloudOff size={18}/><span>{error}</span><button aria-label="Tutup pesan" type="button" onClick={()=>setError('')}><X size={17}/></button></div>}
+        {error && current && (
+          <div className="cv66-notice cv66-notice--error" role="alert">
+            <CloudOff size={18}/>
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => refreshRef.current()}
+              className="cv75-retry-btn ml-auto mr-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+            >
+              Coba Lagi
+            </button>
+            <button aria-label="Tutup pesan" type="button" onClick={()=>setError('')}><X size={17}/></button>
+          </div>
+        )}
         {notice && <div className="cv66-notice cv66-notice--success" role="status"><CheckCircle2 size={18}/><span>{notice}</span><button aria-label="Tutup pesan" type="button" onClick={()=>setNotice('')}><X size={17}/></button></div>}
-        {!current ? loading ? <div className="cv66-loading" role="status"><LoaderCircle size={24} className="cv66-spin"/>Memuat kiriman...</div> : <Empty icon={CloudOff} title="Jadwal gagal dimuat" action={{label:'Muat Ulang',run:()=>refreshRef.current()}}/> :
+        {!current ? loading ? (
+          <div className="cv75-error-card bg-white border border-slate-200 rounded-xl p-6 text-center flex flex-col items-center justify-center gap-3 my-4" role="status">
+            <LoaderCircle size={28} className="cv66-spin text-blue-600"/>
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-slate-900">Memuat kiriman...</p>
+              <p className="text-xs text-slate-500">Mengambil data pemantauan kiriman langsung dari server MySQL.</p>
+            </div>
+          </div>
+        ) : (
+          <div className="cv75-error-card bg-white border border-slate-200 rounded-xl p-6 text-center flex flex-col items-center justify-center gap-3 my-4" role="alert">
+            <div className="w-11 h-11 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center">
+              <CloudOff size={22}/>
+            </div>
+            <div className="space-y-1 max-w-xs">
+              <h2 className="text-base font-bold text-slate-900">Gagal Memuat Kiriman</h2>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {error || 'Koneksi ke server MySQL gagal atau melewati batas waktu. Tekan Coba Lagi.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => refreshRef.current()}
+              className="cv75-retry-btn inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 text-sm font-semibold transition-colors"
+            >
+              <RefreshCw size={16}/>
+              <span>Coba Lagi</span>
+            </button>
+          </div>
+        ) :
         <AnimatePresence mode="wait" initial={false}>
           <motion.div className={`cv66-screen cv70-screen cv70-screen--${screen}`} key={screen} initial={reduced?false:{opacity:0,y:6}} animate={{opacity:1,y:0}} exit={reduced?{opacity:1}:{opacity:0,y:-3}} transition={{duration:reduced?0:.18}}>
             {screen==='kiriman' && <>

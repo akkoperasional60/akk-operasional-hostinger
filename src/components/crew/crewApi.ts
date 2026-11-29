@@ -123,7 +123,7 @@ async function connectCrewSse() {
 
 export function canClaimLive(): boolean { return CREW_CLAIM_LIVE_ENABLED; }
 
-async function jsonRequest(url: string, method: string, body: any, timeoutMs = 8000): Promise<any> {
+async function jsonRequest(url: string, method: string, body: any, timeoutMs = 12000): Promise<any> {
   const runFetch = async () => {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -183,11 +183,17 @@ export function listenCrewChanged(listener: () => void): () => void {
   };
 }
 
-export async function getTripsForUser(user: UserProfile): Promise<FieldTrip[]> {
+export async function getTripsForUser(
+  user: UserProfile,
+  options?: { date?: string; includeHistory?: boolean }
+): Promise<FieldTrip[]> {
   if (!isQaAccount(user) && branchStore.getActiveBranches().length === 0) {
-    await branchStore.syncFromServer().catch(() => {});
+    await Promise.race([
+      branchStore.syncFromServer().catch(() => {}),
+      new Promise<void>(resolve => window.setTimeout(resolve, 2500))
+    ]);
   }
-  const all = isQaAccount(user) ? await fetchQaTrips() : await fetchLiveTrips();
+  const all = isQaAccount(user) ? await fetchQaTrips() : await fetchLiveTrips(options);
   const today = new Date();
   const earliest = new Date(today.getTime() - 90 * 86400000);
   const latest = new Date(today.getTime() + 60 * 86400000);
@@ -449,7 +455,7 @@ export async function markTask(
         ...(task === 'inspection' ? { checklist } : {}),
         ...(task === 'waybill' && departureValidation ? { departureValidation } : {})
       },
-      10000
+      12000
     );
     if (task === 'inspection') {
       void driverChecklistService.syncFromServer(true);
@@ -465,7 +471,7 @@ export async function markTask(
       ...(task === 'inspection' ? { checklist } : {}),
       ...(task === 'waybill' && departureValidation ? { departureValidation } : {})
     },
-    10000
+    12000
   );
   if (task === 'inspection' && checklist) {
     const qaTrip = (await fetchQaTrips()).find(t => t.id === tripId) || res?.trip;
@@ -530,10 +536,17 @@ export async function moveTrip(user: UserProfile, tripId: string, next: 'going' 
     return;
   }
   const gps = await freshGps();
-  // One authenticated MySQL transaction updates the shared trip and shift check-in/out for both accounts.
-  await jsonRequest(`/api/crew-assignments/${encodeURIComponent(tripId)}/action`, 'POST', {
-    action: next === 'going' ? 'depart' : 'arrive', gps
-  });
+  // Centralized MySQL transaction updates shipment status & shift check-in/out for both Driver & Helper.
+  await jsonRequest(
+    `/api/driver-portal/shipments/${encodeURIComponent(tripId)}/status`,
+    'PATCH',
+    {
+      action: next === 'going' ? 'depart' : 'arrive',
+      status: next === 'going' ? 'in_transit' : 'delivered',
+      gps
+    },
+    12000
+  );
   void driverShiftService.syncFromServer();
   void driverReportService.syncWithServer(true);
   notifyCrewChanged();
@@ -720,7 +733,7 @@ export async function submitWorkReport(
         source: 'crew_v65'
       }
     },
-    10000
+    12000
   );
   void driverReportService.syncWithServer(true);
   notifyCrewChanged();

@@ -249,9 +249,22 @@ function getPortalSlotMember(s: Schedule, slot: CrewSlot): Member | null {
 }
 
 export function normalizeLiveSchedule(s: Schedule): FieldTrip | null {
-  const branchId = strictScheduleBranch(s);
-  if (!branchId || !s.id) return null;
-  const status = String(s.status || '').toLowerCase();
+  const extra = s as Schedule & {
+    cabang_id?: string;
+    schedule_id?: string;
+    schedule_date?: string;
+    area_tujuan?: string;
+    target_depart_time?: string;
+    fleet_code_snapshot?: string;
+    plate_number_snapshot?: string;
+    trip_status?: string;
+    km_awal?: string;
+    km_akhir?: string;
+  };
+  const branchId = strictScheduleBranch(s) || (extra.cabang_id === 'cab-sidoarjo' || extra.cabang_id === 'cab-banyuwangi' ? extra.cabang_id : null);
+  const id = s.id || extra.schedule_id || '';
+  if (!branchId || !id) return null;
+  const status = String(s.status || extra.trip_status || '').toLowerCase();
   const hasArrived =
     status === 'delivered' ||
     status === 'completed' ||
@@ -262,40 +275,56 @@ export function normalizeLiveSchedule(s: Schedule): FieldTrip | null {
     : status === 'picked_up' || status === 'in_transit'
       ? 'going'
       : 'waiting';
-  const dateRaw = s.deliveryDate || s.departureDate || '';
+  const dateRaw = s.deliveryDate || s.departureDate || extra.schedule_date || '';
   const date = dateRaw.match(/^\d{4}-\d{2}-\d{2}/)?.[0] || '';
   const driver = getPortalSlotMember(s, 'driver');
   const helper = getPortalSlotMember(s, 'helper');
+  const fleetLabel =
+    s.fleet?.initialCode ||
+    extra.fleet_code_snapshot ||
+    s.armada ||
+    s.fleet?.plateNumber ||
+    extra.plate_number_snapshot ||
+    'Armada belum dipilih';
   return {
-    id: s.id, branchId, area: s.areaName || s.store?.storeName || 'Area belum ditentukan',
-    fleetLabel: s.fleet?.initialCode || s.armada || s.fleet?.plateNumber || 'Armada belum dipilih',
-    date, departureTime: s.departureTime || s.departureDate?.match(/T(\d{2}:\d{2})/)?.[1] || '07:30',
-    trackingNumber: s.trackingNumber, driver, helper, phase,
-    createdAt: s.createdAt, departedAt: s.actualDeparture, returnedAt: s.actualArrival,
-    odometerStart: String((s as any).crewOdometerStart || ''),
-    odometerEnd: (s as any).crewOdometerEnd ? String((s as any).crewOdometerEnd) : undefined,
+    id,
+    branchId,
+    area: s.areaName || extra.area_tujuan || s.store?.storeName || 'Area belum ditentukan',
+    fleetLabel,
+    date,
+    departureTime: s.departureTime || extra.target_depart_time || s.departureDate?.match(/T(\d{2}:\d{2})/)?.[1] || '07:30',
+    trackingNumber: s.trackingNumber,
+    driver,
+    helper,
+    phase,
+    createdAt: s.createdAt,
+    departedAt: s.actualDeparture,
+    returnedAt: s.actualArrival,
+    odometerStart: String((s as any).crewOdometerStart || extra.km_awal || ''),
+    odometerEnd: ((s as any).crewOdometerEnd || extra.km_akhir) ? String((s as any).crewOdometerEnd || extra.km_akhir) : undefined,
     odometerEndAt: (s as any).crewOdometerEndAt ? String((s as any).crewOdometerEndAt) : undefined,
     inspectionDone: Boolean((s as any).crewInspectionDone),
     inspectionChecklist: Array.isArray((s as any).crewInspectionChecklist) ? (s as any).crewInspectionChecklist : undefined,
     waybillValidated: Boolean((s as any).crewWaybillValidated),
     departureValidation: (s as any).departureValidation || undefined,
-    reports: [], source: 'live', schedule: s
+    reports: [],
+    source: 'live',
+    schedule: s
   };
 }
 
 export function getAuthHeaders(): Record<string, string> {
-  const token = localStorage.getItem('akk_session_token_v1') || sessionStorage.getItem('akk_session_token_v1') || '';
-  return token ? { Authorization: `Bearer ${token}`, 'x-akk-session-token': token } : {};
+  return logisticsStore.buildSessionAuthHeaders();
 }
 
-async function fetchWithTimeout(input: RequestInfo | URL, init?: RequestInit, timeoutMs = 8000): Promise<Response> {
+async function fetchWithTimeout(input: RequestInfo | URL, init?: RequestInit, timeoutMs = 12000): Promise<Response> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(input, { ...init, signal: controller.signal });
   } catch (err: any) {
     if (err?.name === 'AbortError') {
-      throw new Error('Koneksi server lambat (batas waktu 8000ms). Tekan Coba Lagi.');
+      throw new Error(`Koneksi server lambat (batas waktu ${timeoutMs}ms). Tekan Coba Lagi.`);
     }
     throw err;
   } finally {
@@ -323,18 +352,29 @@ export async function fetchQaTrips(): Promise<FieldTrip[]> {
   }));
 }
 
-export async function fetchLiveTrips(): Promise<FieldTrip[]> {
-  let response = await fetchWithTimeout('/api/crew-assignments', { headers: getAuthHeaders(), credentials: 'same-origin', cache: 'no-store' });
+export async function fetchLiveTrips(options?: { date?: string; includeHistory?: boolean }): Promise<FieldTrip[]> {
+  const params = new URLSearchParams();
+  if (options?.date) params.set('date', options.date);
+  if (options?.includeHistory) params.set('includeHistory', '1');
+  const query = params.toString();
+  const endpoint = `/api/driver-portal/shipments${query ? `?${query}` : ''}`;
+
+  let response = await fetchWithTimeout(endpoint, { headers: getAuthHeaders(), credentials: 'same-origin', cache: 'no-store' }, 12000);
   if (response.status === 401 && logisticsStore.isPreviewEnvironment()) {
     const recovered = await logisticsStore.ensurePreviewServerSession(true);
     if (recovered) {
       await logisticsStore.hydrateOperationalDataFromHostinger(true);
-      response = await fetchWithTimeout('/api/crew-assignments', { headers: getAuthHeaders(), credentials: 'same-origin', cache: 'no-store' });
+      response = await fetchWithTimeout(endpoint, { headers: getAuthHeaders(), credentials: 'same-origin', cache: 'no-store' }, 12000);
     }
   }
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result?.error || 'Jadwal server belum bisa dibaca. Coba ulangi.');
-  if (!result?.success || !Array.isArray(result?.schedules)) throw new Error('Data jadwal dari server tidak valid.');
+  if (!response.ok) throw new Error(result?.error || 'Jadwal server belum bisa dibaca. Tekan Coba Lagi.');
+  const rawSchedules = Array.isArray(result?.schedules)
+    ? result.schedules
+    : Array.isArray(result?.shipments)
+      ? result.shipments
+      : null;
+  if (!result?.success || !rawSchedules) throw new Error('Data jadwal dari server tidak valid.');
   const reportBySchedule = new Map<string, FieldReport[]>();
   for (const item of Array.isArray(result.reports) ? result.reports : []) {
     if (!item || typeof item.scheduleId !== 'string' || !WORK_LABELS[item.type as WorkAction]) continue;
@@ -344,7 +384,7 @@ export async function fetchLiveTrips(): Promise<FieldTrip[]> {
       gps: item.gps || undefined });
     reportBySchedule.set(item.scheduleId, reports);
   }
-  return (result.schedules as Schedule[]).map(normalizeLiveSchedule)
+  return (rawSchedules as Schedule[]).map(normalizeLiveSchedule)
     .filter((x): x is FieldTrip => Boolean(x))
     .map(t => ({ ...t, reports: reportBySchedule.get(t.id) || [] }));
 }

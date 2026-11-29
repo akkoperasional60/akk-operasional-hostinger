@@ -99,14 +99,15 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
   const pendingRefresh = useRef(false);
   const mutationInFlight = useRef(false);
   const selfActionAtRef = useRef(0);
+  const historyRequestedRef = useRef(false);
   const prevActiveTripRef = useRef<{ id: string; phase: string } | null>(null);
   const selectedIdRef = useRef<string | null>(selectedId);
   selectedIdRef.current = selectedId;
   const main = useRef<HTMLElement | null>(null);
 
-  // A post-mutation refresh must not reuse a read started before the mutation.
-  const refresh = useCallback(async (quiet = false, afterMutation = false) => {
-    if (refreshInFlight.current) {
+  // Guaranteed finally { setLoading(false); setRefreshing(false); } prevents hanging spinner on timeout/abort.
+  const fetchShipments = useCallback(async (quiet = false, afterMutation = false, force = false) => {
+    if (refreshInFlight.current && !force) {
       if (!afterMutation) {
         pendingRefresh.current = true;
         await refreshInFlight.current;
@@ -114,14 +115,21 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
       }
       await refreshInFlight.current;
     }
-    if (!quiet) setRefreshing(true);
+    if (!quiet) {
+      setRefreshing(true);
+      if (!loadedOnce.current) setLoading(true);
+    }
+    if (force) setFault('');
+
     const request = (async () => {
       try {
-        const next = await getTripsForUser(user);
+        const next = await getTripsForUser(user, {
+          includeHistory: historyRequestedRef.current
+        });
         if (alive.current) {
-          loadedOnce.current = true; setTrips(next);
-          // Do not unlock during a failed or stale post-claim refresh.
-          setClaimReceipt(id => id && next.some(t => t.id === id && slotForUser(t,user)) ? null : id);
+          loadedOnce.current = true;
+          setTrips(next);
+          setClaimReceipt(id => id && next.some(t => t.id === id && slotForUser(t, user)) ? null : id);
           if (!quiet && !afterMutation) setFault('');
 
           const nextOngoing = next.filter(t => Boolean(slotForUser(t, user)) && !isCompleted(t));
@@ -147,38 +155,51 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
           }
         }
       } catch (e) {
-        if (alive.current) setFault((e as Error)?.message || 'Gagal memuat jadwal.');
+        if (alive.current) {
+          setFault((e as Error)?.message || 'Gagal memuat jadwal dari server MySQL. Tekan Coba Lagi.');
+        }
         if (afterMutation) throw e;
       } finally {
-        if (alive.current) { setLoading(false); setRefreshing(false); }
+        if (alive.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     })();
+
     refreshInFlight.current = request;
-    try { await request; }
-    finally {
+    try {
+      await request;
+    } finally {
       if (refreshInFlight.current === request) refreshInFlight.current = null;
       if (pendingRefresh.current && alive.current && !mutationInFlight.current) {
         pendingRefresh.current = false;
-        void refresh(true);
+        void fetchShipments(true);
       }
     }
   }, [user.id, user.email, user.fullName]);
+
   useEffect(() => {
     alive.current = true;
-    void refresh();
+    void fetchShipments();
     const poll = () => {
       if (mutationInFlight.current) {
         pendingRefresh.current = true;
         return;
       }
-      void refresh(true);
+      void fetchShipments(true);
     };
     const detach = listenCrewChanged(poll);
     const onVisibility = () => { if (document.visibilityState === 'visible') poll(); };
     document.addEventListener('visibilitychange', onVisibility);
-    const timer = window.setInterval(poll, qa ? 5000 : 12000);
-    return () => { alive.current = false; detach(); document.removeEventListener('visibilitychange', onVisibility); clearInterval(timer); };
-  }, [refresh, qa]);
+    const timer = window.setInterval(poll, qa ? 5000 : 15000);
+    return () => {
+      alive.current = false;
+      detach();
+      document.removeEventListener('visibilitychange', onVisibility);
+      clearInterval(timer);
+    };
+  }, [fetchShipments, qa]);
   const mine = useMemo(() => trips.filter(t => Boolean(slotForUser(t, user))), [trips, user.id, user.fullName]);
   const claimedDates = useMemo(() => new Set(mine.map(t => t.date).filter(Boolean)), [mine]);
   const ongoing = useMemo(() => mine.filter(t => !isCompleted(t)), [mine]);
@@ -290,6 +311,10 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
     resetReport();
     clearNotice();
     main.current?.scrollTo({ top: 0 });
+    if (next === 'riwayat' && !historyRequestedRef.current) {
+      historyRequestedRef.current = true;
+      void fetchShipments(true);
+    }
   };
   const choose = (id: string, next: Screen = 'tugas') => { setSelectedId(id); setScreen(next); resetReport(); clearNotice(); };
   const invoke = async (
@@ -297,7 +322,7 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
     success: string,
     after?: () => void,
     optimisticUpdate?: () => (() => void) | void,
-    timeoutMs = 8000
+    timeoutMs = 12000
   ) => {
     if (mutationInFlight.current) return;
     mutationInFlight.current = true;
@@ -311,14 +336,14 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
         fn(),
         new Promise<never>((_, reject) => {
           timer = window.setTimeout(
-            () => reject(new Error(`Koneksi lambat (batas waktu ${timeoutMs}ms). Data formulir tetap aman, silakan tekan tombol simpan untuk Coba Lagi.`)),
+            () => reject(new Error(`Koneksi lambat (batas waktu ${timeoutMs}ms). Data formulir tetap aman, silakan tekan Coba Lagi.`)),
             timeoutMs
           );
         })
       ]);
       after?.();
       setMessage(success);
-      void refresh(true, true).catch(() => {});
+      void fetchShipments(true, true).catch(() => {});
     } catch (e) {
       rollback?.();
       setFault((e as Error)?.message || 'Gagal menyimpan. Tekan Coba Lagi.');
@@ -551,8 +576,24 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
     );
   };
   const saveKm = (e: React.FormEvent) => {
-    e.preventDefault(); if (!activeTrip || activeSlot !== 'driver' || activeTrip.odometerStart) return;
-    void invoke(() => recordKm(user,activeTrip.id,kmValue), 'KM awal tersimpan.', () => setKmValue(''));
+    e.preventDefault();
+    if (!activeTrip || activeSlot !== 'driver' || activeTrip.odometerStart) return;
+    const targetId = activeTrip.id;
+    const parsedStart = Number(kmValue);
+    void invoke(
+      () => recordKm(user, targetId, kmValue),
+      'KM awal tersimpan.',
+      () => setKmValue(''),
+      () => {
+        if (!Number.isFinite(parsedStart) || parsedStart <= 0) return;
+        const snapshot = trips;
+        setTrips(prev =>
+          prev.map(t => (t.id === targetId ? { ...t, odometerStart: String(parsedStart) } : t))
+        );
+        return () => setTrips(snapshot);
+      },
+      12000
+    );
   };
   const saveEndKm = (trip: FieldTrip, e: React.FormEvent) => {
     e.preventDefault();
@@ -576,7 +617,8 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
           prev.map(t => (t.id === trip.id ? { ...t, odometerEnd: String(parsedEnd) } : t))
         );
         return () => setTrips(snapshot);
-      }
+      },
+      12000
     );
   };
   const handleMove = (phase: 'going' | 'returned') => {
@@ -585,7 +627,7 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
     const nowIso = new Date().toISOString();
     void invoke(
       () => moveTrip(user, targetId, phase),
-      phase === 'going' ? 'Keberangkatan tercatat.' : 'Tiba di Gudang / Selesai tercatat.',
+      phase === 'going' ? 'Dalam perjalanan tercatat.' : 'Tiba di Gudang / Selesai tercatat.',
       phase === 'returned'
         ? () => {
             setScreen('riwayat');
@@ -601,13 +643,17 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
               ? {
                   ...t,
                   phase,
+                  schedule: t.schedule
+                    ? { ...t.schedule, status: phase === 'going' ? 'in_transit' : 'delivered' }
+                    : t.schedule,
                   ...(phase === 'going' ? { departedAt: nowIso } : { returnedAt: nowIso })
                 }
               : t
           )
         );
         return () => setTrips(snapshot);
-      }
+      },
+      12000
     );
   };
   const inspectionEntries = useMemo<InspectionChecklistEntry[]>(() =>
@@ -682,8 +728,20 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
       10000
     );
   };
-  const notice = fault ? <div className="cv66-notice cv66-notice--error" role="alert"><CloudOff size={18}/><span>{fault}</span><button type="button" onClick={() => { setFault(''); void refresh(); }} className="ml-auto mr-1 rounded-md border border-rose-300 bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50">Coba Lagi</button><button type="button" aria-label="Tutup pesan" onClick={()=>setFault('')}><X size={17}/></button></div>
-    : message ? <div className="cv66-notice cv66-notice--success" role="status"><CheckCircle2 size={18}/><span>{message}</span><button type="button" aria-label="Tutup pesan" onClick={()=>setMessage('')}><X size={17}/></button></div> : null;
+  const notice = fault ? (
+    <div className="cv66-notice cv66-notice--error" role="alert">
+      <CloudOff size={18}/>
+      <span>{fault}</span>
+      <button
+        type="button"
+        onClick={() => { setFault(''); void fetchShipments(false, false, true); }}
+        className="cv75-retry-btn ml-auto mr-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+      >
+        Coba Lagi
+      </button>
+      <button type="button" aria-label="Tutup pesan" onClick={()=>setFault('')}><X size={17}/></button>
+    </div>
+  ) : message ? <div className="cv66-notice cv66-notice--success" role="status"><CheckCircle2 size={18}/><span>{message}</span><button type="button" aria-label="Tutup pesan" onClick={()=>setMessage('')}><X size={17}/></button></div> : null;
   const tripPicker = ongoing.length > 1 && activeTrip ? <label className="cv66-picker"><span>Kiriman</span><select aria-label="Pilih kiriman" value={activeTrip.id} disabled={busy} onChange={e=>{setSelectedId(e.target.value);setKmValue('');resetReport();clearNotice();}}>{ongoing.map(t=><option key={t.id} value={t.id}>{t.area} - {shortDate(t.date)}</option>)}</select><ChevronDown size={17}/></label> : null;
 
   if (typeof document === 'undefined') return null;
@@ -691,11 +749,39 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
     <div id="akk-crew-v66" className="cv66-root" data-testid="akk-crew-field-v65" data-version="71">
       <div className="cv66-shell">
         <header className="cv66-header"><div className="cv66-brand"><span className="cv66-brand-icon"><CrewArt name="truck" size={37}/></span><div className="cv66-brand-text"><span className="cv66-brand-title">AKK Pengiriman</span>{(qa || branchText) && <span className="cv66-brand-sub">{qa ? 'Simulasi' : branchText}</span>}</div></div>
-          <div className="cv66-header-actions"><button type="button" aria-label="Muat ulang jadwal" disabled={refreshing || busy} onClick={()=>void refresh()} className="cv66-icon-button"><RefreshCw size={20} className={refreshing ? 'cv66-spin' : ''}/></button><button type="button" aria-label="Akun" disabled={busy} onClick={()=>{clearNotice();setAccountOpen(true);}} className="cv66-avatar">{initials(user.fullName)}</button></div>
+          <div className="cv66-header-actions"><button type="button" aria-label="Muat ulang jadwal" disabled={refreshing || busy} onClick={()=>void fetchShipments(false, false, true)} className="cv66-icon-button"><RefreshCw size={20} className={refreshing ? 'cv66-spin' : ''}/></button><button type="button" aria-label="Akun" disabled={busy} onClick={()=>{clearNotice();setAccountOpen(true);}} className="cv66-avatar">{initials(user.fullName)}</button></div>
         </header>
-        {!modalOpen && notice}
+        {!modalOpen && loadedOnce.current && notice}
         <main ref={main} className="cv66-main" id="akk-crew-main-content" aria-busy={loading}>
-          {(loading && !loadedOnce.current) ? <div className="cv66-loading" role="status"><LoaderCircle size={24} className="cv66-spin"/>Memuat kiriman...</div> : !loadedOnce.current ? <Empty icon={CloudOff} title="Jadwal gagal dimuat" action={{label:'Coba Lagi',run:()=>void refresh()}}/> :
+          {(loading && !loadedOnce.current) ? (
+            <div className="cv75-error-card bg-white border border-slate-200 rounded-xl p-6 text-center flex flex-col items-center justify-center gap-3 my-4" role="status">
+              <LoaderCircle size={28} className="cv66-spin text-blue-600"/>
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-slate-900">Memuat kiriman...</p>
+                <p className="text-xs text-slate-500">Mengambil data jadwal langsung dari server MySQL.</p>
+              </div>
+            </div>
+          ) : !loadedOnce.current ? (
+            <div className="cv75-error-card bg-white border border-slate-200 rounded-xl p-6 text-center flex flex-col items-center justify-center gap-3 my-4" role="alert">
+              <div className="w-11 h-11 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center">
+                <CloudOff size={22}/>
+              </div>
+              <div className="space-y-1 max-w-xs">
+                <h2 className="text-base font-bold text-slate-900">Gagal Memuat Kiriman</h2>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {fault || 'Koneksi ke server MySQL gagal atau melewati batas waktu. Periksa sinyal Anda lalu tekan Coba Lagi.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void fetchShipments(false, false, true)}
+                className="cv75-retry-btn inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 text-sm font-semibold transition-colors"
+              >
+                <RefreshCw size={16}/>
+                <span>Coba Lagi</span>
+              </button>
+            </div>
+          ) :
           <AnimatePresence mode="wait" initial={false}>
             <motion.div className="cv66-screen" key={screen} initial={reduced ? false : {opacity:0,y:8}} animate={{opacity:1,y:0}} exit={reduced ? {opacity:1} : {opacity:0,y:-3}} transition={{duration:reduced ? 0 : .19,ease:[.2,.7,.3,1]}}>
               {screen === 'kiriman' && <>
@@ -706,7 +792,7 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
                 {visibleTrips.length ? visibleTrips.map(t => {
                   const lockedSameDay = Boolean(t.date && claimedDates.has(t.date) && !slotForUser(t, user));
                   return <TripCard key={t.id} trip={t} mine={slotForUser(t,user)} claimAllowed={claimAllowed} sameDayLocked={lockedSameDay} busy={busy} onOpen={()=>choose(t.id)} onClaim={()=>{if (!claimAllowed || lockedSameDay || busy) return; clearNotice();setClaimPosition(null);setClaimId(t.id);}}/>;
-                }) : <Empty icon={Truck} title={hasActiveAssignment ? 'Kiriman tersimpan' : search ? 'Kiriman tidak ditemukan' : 'Belum ada kiriman hari ini & besok'} detail={hasActiveAssignment ? 'Muat ulang untuk menampilkan kiriman aktif.' : search ? undefined : 'Jadwal hari ini dan besok dari Admin akan muncul di sini.'} action={hasActiveAssignment ? {label:'Muat Ulang',run:()=>void refresh()} : undefined}/>}
+                }) : <Empty icon={Truck} title={hasActiveAssignment ? 'Kiriman tersimpan' : search ? 'Kiriman tidak ditemukan' : 'Belum ada kiriman hari ini & besok'} detail={hasActiveAssignment ? 'Muat ulang untuk menampilkan kiriman aktif.' : search ? undefined : 'Jadwal hari ini dan besok dari Admin akan muncul di sini.'} action={hasActiveAssignment ? {label:'Muat Ulang',run:()=>void fetchShipments(false, false, true)} : undefined}/>}
               </>}
               {screen === 'tugas' && <>
                 <Heading title="Tugas"/>
@@ -1433,7 +1519,7 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
             </motion.div>
           </AnimatePresence>}
         </main>
-        <nav className="cv66-tabs" aria-label="Navigasi pekerjaan">{TABS.map(({id,label})=><motion.button type="button" key={id} disabled={busy} aria-current={screen===id?'page':undefined} className={`cv66-tab ${screen===id?'cv66-tab--active':''}`} onClick={()=>nav(id)} whileTap={busy || reduced ? undefined : {scale:.94}}>{screen===id && <motion.span className="cv69-tab-indicator" layoutId="cv69-tab-indicator" transition={reduced?{duration:0}:{type:'spring',stiffness:440,damping:36}}/>}<CrewArt name={TAB_ART[id]} size={30} active={screen===id}/><span className="cv69-tab-label">{label}</span></motion.button>)}</nav>
+        <nav className="cv66-tabs" aria-label="Navigasi pekerjaan">{TABS.map(({id,label})=><motion.button type="button" key={id} aria-current={screen===id?'page':undefined} className={`cv66-tab ${screen===id?'cv66-tab--active':''}`} onClick={()=>nav(id)} whileTap={reduced ? undefined : {scale:.94}}>{screen===id && <motion.span className="cv69-tab-indicator" layoutId="cv69-tab-indicator" transition={reduced?{duration:0}:{type:'spring',stiffness:440,damping:36}}/>}<CrewArt name={TAB_ART[id]} size={30} active={screen===id}/><span className="cv69-tab-label">{label}</span></motion.button>)}</nav>
       </div>
       <AnimatePresence>
         {claimId && <Dialog key="claim" title={claimPosition ? "Konfirmasi Kiriman" : "Pilih Posisi"} busy={busy} onClose={closeClaim}>

@@ -193,11 +193,77 @@ function getPortalSlotMember(schedule: any, slot: Position): { id: string; name:
   };
 }
 
+function getJakartaTodayTomorrow(): { today: string; tomorrow: string } {
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
+  const baseMs = Date.parse(`${today}T12:00:00Z`);
+  const tomorrow = Number.isFinite(baseMs)
+    ? new Date(baseMs + 86400000).toISOString().slice(0, 10)
+    : today;
+  return { today, tomorrow };
+}
+
+function stripScheduleBase64ForList(schedule: any): any {
+  if (!schedule || typeof schedule !== 'object') return schedule;
+  const {
+    podPhotoUrl,
+    photoUrl,
+    photos,
+    crewFieldEvents,
+    crewInspectionChecklist,
+    departureValidation,
+    ...rest
+  } = schedule;
+
+  const lightChecklist = Array.isArray(crewInspectionChecklist)
+    ? crewInspectionChecklist.map((item: any) => ({
+        key: item?.key,
+        label: item?.label,
+        status: item?.status,
+        checked: Boolean(item?.checked),
+        requiresPhoto: Boolean(item?.requiresPhoto),
+        photoAttached: Boolean(item?.photoAttached || item?.photo),
+        capturedAt: item?.capturedAt
+      }))
+    : undefined;
+
+  const lightDepartureValidation =
+    departureValidation && typeof departureValidation === 'object'
+      ? {
+          summary: departureValidation.summary,
+          checks: departureValidation.checks,
+          signerNames: departureValidation.signerNames,
+          signedAt: departureValidation.signedAt,
+          signedBy: departureValidation.signedBy,
+          hasSignatures: Boolean(
+            departureValidation.signatures &&
+              Object.keys(departureValidation.signatures).length > 0
+          )
+        }
+      : undefined;
+
+  const hasPhoto = Boolean(
+    podPhotoUrl ||
+      photoUrl ||
+      (Array.isArray(photos) && photos.length > 0) ||
+      (Array.isArray(crewInspectionChecklist) &&
+        crewInspectionChecklist.some((x: any) => Boolean(x?.photo || x?.photoAttached))) ||
+      lightDepartureValidation?.hasSignatures
+  );
+
+  return {
+    ...rest,
+    ...(lightChecklist ? { crewInspectionChecklist: lightChecklist } : {}),
+    ...(lightDepartureValidation ? { departureValidation: lightDepartureValidation } : {}),
+    hasPhoto
+  };
+}
+
 function sanitizeScheduleForPortal(schedule: any): any {
   const portalDriver = getPortalSlotMember(schedule, 'driver');
   const portalHelper = getPortalSlotMember(schedule, 'helper');
+  const stripped = stripScheduleBase64ForList(schedule);
   return {
-    ...schedule,
+    ...stripped,
     crewId: portalDriver ? portalDriver.id : '',
     crew: portalDriver
       ? portalDriver.crewObj || { id: portalDriver.id, name: portalDriver.name || 'Driver' }
@@ -212,6 +278,190 @@ function sanitizeScheduleForPortal(schedule: any): any {
     backupCrewName: undefined,
     backupPosition: undefined,
     backupTargetName: undefined
+  };
+}
+
+function toMysqlDateTimeStr(value: unknown): string | null {
+  if (!value) return null;
+  const d = new Date(String(value));
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString().slice(0, 19).replace('T', ' ');
+}
+
+function extractDeliveryScheduleFields(sch: any) {
+  const branchId = scheduleBranch(sch) || 'cab-banyuwangi';
+  const scheduleDate = tripDayKey(sch) || getJakartaTodayTomorrow().today;
+  const portalDriver = getPortalSlotMember(sch, 'driver');
+  const portalHelper = getPortalSlotMember(sch, 'helper');
+  const fleetId = clean(sch?.fleetId || sch?.fleet?.id) || null;
+  const fleetCode = clean(sch?.fleet?.initialCode || sch?.armada) || null;
+  const plateNumber = clean(sch?.fleet?.plateNumber || sch?.armada) || null;
+  const areaTujuan = clean(sch?.areaName || sch?.store?.storeName) || 'Area belum ditentukan';
+  const departTime =
+    clean(sch?.departureTime) ||
+    clean(sch?.departureDate).match(/T(\d{2}:\d{2})/)?.[1] ||
+    '07:30';
+  const hasPhoto = Boolean(
+    sch?.podPhotoUrl ||
+      sch?.hasPhoto ||
+      (Array.isArray(sch?.crewInspectionChecklist) &&
+        sch.crewInspectionChecklist.some((x: any) => Boolean(x?.photo || x?.photoAttached))) ||
+      (sch?.departureValidation?.signatures &&
+        Object.keys(sch.departureValidation.signatures).length > 0) ||
+      sch?.departureValidation?.hasSignatures
+  )
+    ? 1
+    : 0;
+
+  return {
+    scheduleId: clean(sch?.id),
+    poCode: clean(sch?.trackingNumber || sch?.id),
+    cabangId: branchId,
+    scheduleDate,
+    driverId: portalDriver?.id || null,
+    driverName: portalDriver?.name || null,
+    helperId: portalHelper?.id || null,
+    helperName: portalHelper?.name || null,
+    fleetId,
+    fleetCodeSnapshot: fleetCode,
+    plateNumberSnapshot: plateNumber,
+    areaTujuan,
+    targetDepartTime: departTime.slice(0, 16),
+    kmAwal: clean(sch?.crewOdometerStart) || null,
+    kmAkhir: clean(sch?.crewOdometerEnd) || null,
+    tripStatus: clean(sch?.status || 'scheduled') || 'scheduled',
+    actualDeparture: toMysqlDateTimeStr(sch?.actualDeparture),
+    actualArrival: toMysqlDateTimeStr(sch?.actualArrival),
+    inspectionDone: sch?.crewInspectionDone ? 1 : 0,
+    waybillValidated: sch?.crewWaybillValidated ? 1 : 0,
+    hasPhoto
+  };
+}
+
+async function syncDeliveryScheduleRow(connOrPool: any, sch: any): Promise<void> {
+  if (!connOrPool || !sch?.id) return;
+  const f = extractDeliveryScheduleFields(sch);
+  if (!f.scheduleId) return;
+  try {
+    await connOrPool.execute(
+      `INSERT INTO delivery_schedules (
+         schedule_id, po_code, cabang_id, schedule_date, driver_id, driver_name,
+         helper_id, helper_name, fleet_id, fleet_code_snapshot, plate_number_snapshot,
+         area_tujuan, target_depart_time, km_awal, km_akhir, trip_status,
+         actual_departure, actual_arrival, inspection_done, waybill_validated, has_photo
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         po_code=VALUES(po_code), cabang_id=VALUES(cabang_id), schedule_date=VALUES(schedule_date),
+         driver_id=VALUES(driver_id), driver_name=VALUES(driver_name),
+         helper_id=VALUES(helper_id), helper_name=VALUES(helper_name),
+         fleet_id=VALUES(fleet_id), fleet_code_snapshot=VALUES(fleet_code_snapshot),
+         plate_number_snapshot=VALUES(plate_number_snapshot), area_tujuan=VALUES(area_tujuan),
+         target_depart_time=VALUES(target_depart_time), km_awal=VALUES(km_awal), km_akhir=VALUES(km_akhir),
+         trip_status=VALUES(trip_status), actual_departure=VALUES(actual_departure),
+         actual_arrival=VALUES(actual_arrival), inspection_done=VALUES(inspection_done),
+         waybill_validated=VALUES(waybill_validated), has_photo=VALUES(has_photo), updated_at=NOW()`,
+      [
+        f.scheduleId,
+        f.poCode,
+        f.cabangId,
+        f.scheduleDate,
+        f.driverId,
+        f.driverName,
+        f.helperId,
+        f.helperName,
+        f.fleetId,
+        f.fleetCodeSnapshot,
+        f.plateNumberSnapshot,
+        f.areaTujuan,
+        f.targetDepartTime,
+        f.kmAwal,
+        f.kmAkhir,
+        f.tripStatus,
+        f.actualDeparture,
+        f.actualArrival,
+        f.inspectionDone,
+        f.waybillValidated,
+        f.hasPhoto
+      ]
+    );
+  } catch {
+    /* keep crew mutation resilient even if summary table DDL is pending */
+  }
+}
+
+function rowToPortalSchedule(row: any): any {
+  const scheduleDate =
+    row.schedule_date instanceof Date
+      ? row.schedule_date.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' })
+      : String(row.schedule_date || '').slice(0, 10);
+  const branchId = clean(row.cabang_id) || 'cab-banyuwangi';
+  const driverObj = row.driver_id
+    ? { id: clean(row.driver_id), name: clean(row.driver_name) || 'Driver' }
+    : undefined;
+  const helperObj = row.helper_id
+    ? { id: clean(row.helper_id), name: clean(row.helper_name) || 'Helper' }
+    : undefined;
+  const fleetCode = clean(row.fleet_code_snapshot);
+  const plate = clean(row.plate_number_snapshot);
+  const depIso = row.actual_departure ? new Date(row.actual_departure).toISOString() : undefined;
+  const arrIso = row.actual_arrival ? new Date(row.actual_arrival).toISOString() : undefined;
+
+  return {
+    id: clean(row.schedule_id),
+    schedule_id: clean(row.schedule_id),
+    po_code: clean(row.po_code) || clean(row.schedule_id),
+    cabang_id: branchId,
+    schedule_date: scheduleDate,
+    driver_id: clean(row.driver_id) || null,
+    driver_name: clean(row.driver_name) || null,
+    helper_id: clean(row.helper_id) || null,
+    helper_name: clean(row.helper_name) || null,
+    fleet_id: clean(row.fleet_id) || null,
+    fleet_code_snapshot: fleetCode || null,
+    plate_number_snapshot: plate || null,
+    area_tujuan: clean(row.area_tujuan) || 'Area belum ditentukan',
+    target_depart_time: clean(row.target_depart_time) || '07:30',
+    km_awal: clean(row.km_awal) || null,
+    km_akhir: clean(row.km_akhir) || null,
+    trip_status: clean(row.trip_status) || 'scheduled',
+    has_photo: Boolean(row.has_photo),
+    // Normalized Schedule-compatible fields for existing frontend mappers
+    trackingNumber: clean(row.po_code) || clean(row.schedule_id),
+    originBranchId: branchId,
+    branchId,
+    originName: branchId === 'cab-sidoarjo' ? 'Gudang Sidoarjo' : 'Gudang Nusantara',
+    deliveryDate: scheduleDate,
+    departureDate: scheduleDate,
+    departureTime: clean(row.target_depart_time) || '07:30',
+    areaName: clean(row.area_tujuan) || 'Area belum ditentukan',
+    fleetId: clean(row.fleet_id) || undefined,
+    armada: fleetCode || plate || undefined,
+    fleet:
+      clean(row.fleet_id) || fleetCode || plate
+        ? {
+            id: clean(row.fleet_id) || undefined,
+            initialCode: fleetCode || undefined,
+            plateNumber: plate || undefined,
+            branchId
+          }
+        : undefined,
+    portalCrewId: driverObj?.id || '',
+    portalCrew: driverObj,
+    crewId: driverObj?.id || '',
+    crew: driverObj,
+    portalCrewHelperId: helperObj?.id,
+    portalCrewHelper: helperObj,
+    crewHelperId: helperObj?.id,
+    crewHelper: helperObj,
+    status: clean(row.trip_status) || 'scheduled',
+    actualDeparture: depIso,
+    actualArrival: arrIso,
+    crewOdometerStart: clean(row.km_awal) || undefined,
+    crewOdometerEnd: clean(row.km_akhir) || undefined,
+    crewInspectionDone: Boolean(row.inspection_done),
+    crewWaybillValidated: Boolean(row.waybill_validated),
+    hasPhoto: Boolean(row.has_photo),
+    createdAt: scheduleDate ? `${scheduleDate}T00:00:00.000Z` : ''
   };
 }
 
@@ -497,6 +747,322 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
     } catch (error: any) { return res.status(Number(error?.status) || 503).json({ success: false, error: 'Jadwal tidak dapat dibaca dari database.' }); }
   });
 
+  /**
+   * Optimized Driver Portal Endpoint (< 1s load):
+   * - Filters directly on indexed `delivery_schedules` (schedule_date, cabang_id, driver_id, helper_id)
+   * - Zero Base64 images/signatures in list response (returns only metadata + has_photo flag)
+   * - Enforces active branch & crew access control server-side
+   */
+  app.get('/api/driver-portal/shipments', opts.requireAuth, async (req: any, res: any) => {
+    const actor = req.authUser;
+    if (!actor || actor.status !== 'approved') {
+      return res.status(403).json({ success: false, error: 'Akun yang disetujui diperlukan.' });
+    }
+    if (
+      !ALLOWED_CREW_ROLES.has(String(actor.role)) &&
+      actor.role !== 'super_admin' &&
+      !['cab-sidoarjo', 'cab-banyuwangi'].some(branch => branchAllowed(actor, branch, false))
+    ) {
+      return res.status(403).json({ success: false, error: 'Akses Portal Driver tidak tersedia.' });
+    }
+    if (!isDatabaseConfigured() && !isPreviewRuntime) {
+      return res.status(503).json({ success: false, error: 'Database belum siap.' });
+    }
+    try {
+      const actorBranchStatePerms = await readBranchStateUserPerms(clean(actor.id));
+      const allowedBranches = (['cab-banyuwangi', 'cab-sidoarjo'] as const).filter(b =>
+        branchAllowed(actor, b, false, actorBranchStatePerms)
+      );
+      if (allowedBranches.length === 0) {
+        return res.json({ success: true, shipments: [], schedules: [], reports: [], activeDates: [] });
+      }
+
+      const { today, tomorrow } = getJakartaTodayTomorrow();
+      const requestedDate = clean(req.query?.date);
+      const targetDates = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) ? [requestedDate] : [today, tomorrow];
+      const includeHistory = clean(req.query?.includeHistory) === '1';
+
+      let portalSchedules: any[] = [];
+      let usedIndexedTable = false;
+
+      if (isDatabaseConfigured()) {
+        const pool = getDbPool();
+        try {
+          const [countRows] = await pool.execute('SELECT COUNT(*) AS total FROM delivery_schedules');
+          const totalRows = Number((countRows as any[])[0]?.total || 0);
+          if (totalRows === 0) {
+            const payload = await readSchedulesPayload();
+            const allSchedules = Array.isArray(payload?.schedules) ? payload.schedules : [];
+            for (const s of allSchedules) {
+              await syncDeliveryScheduleRow(pool, s);
+            }
+          }
+
+          const branchPlaceholders = allowedBranches.map(() => '?').join(',');
+          const datePlaceholders = targetDates.map(() => '?').join(',');
+          const actorIdent = ident(actor.id);
+          const actorNameLower = clean(actor.full_name || actor.fullName).toLocaleLowerCase('id-ID');
+
+          let sql = `
+            SELECT
+              schedule_id, po_code, cabang_id, schedule_date,
+              driver_id, driver_name, helper_id, helper_name,
+              fleet_id, fleet_code_snapshot, plate_number_snapshot,
+              area_tujuan, target_depart_time, km_awal, km_akhir,
+              trip_status, actual_departure, actual_arrival,
+              inspection_done, waybill_validated, has_photo
+            FROM delivery_schedules
+            WHERE cabang_id IN (${branchPlaceholders})
+          `;
+          const params: any[] = [...allowedBranches];
+
+          if (includeHistory) {
+            const earliest = new Date(Date.now() - 95 * 86400000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
+            sql += ` AND (schedule_date >= ? OR trip_status <> 'delivered')`;
+            params.push(earliest);
+          } else {
+            sql += ` AND (schedule_date IN (${datePlaceholders}) OR trip_status <> 'delivered' OR km_akhir IS NULL OR km_akhir = '')`;
+            params.push(...targetDates);
+          }
+
+          sql += ` ORDER BY schedule_date ASC, target_depart_time ASC LIMIT 300`;
+          const [rows] = await pool.execute(sql, params);
+          const mapped = (rows as any[]).map(rowToPortalSchedule);
+
+          portalSchedules = ALLOWED_CREW_ROLES.has(String(actor.role))
+            ? mapped.filter(item => {
+                const isSameCrew =
+                  (actorIdent.length >= 3 &&
+                    (ident(item.driver_id) === actorIdent || ident(item.helper_id) === actorIdent)) ||
+                  (actorNameLower.length >= 4 &&
+                    (clean(item.driver_name).toLocaleLowerCase('id-ID') === actorNameLower ||
+                      clean(item.helper_name).toLocaleLowerCase('id-ID') === actorNameLower));
+                if (isSameCrew) return true;
+                return targetDates.includes(item.schedule_date);
+              })
+            : mapped;
+          usedIndexedTable = true;
+        } catch {
+          usedIndexedTable = false;
+        }
+      }
+
+      if (!usedIndexedTable) {
+        const payload = await readSchedulesPayload();
+        const schedules = Array.isArray(payload.schedules) ? payload.schedules : [];
+        const earliest = Date.now() - 95 * 86400000;
+        const latest = Date.now() + 65 * 86400000;
+        const filtered = schedules.filter((s: any) => {
+          const branch = scheduleBranch(s);
+          if (!branch || !allowedBranches.includes(branch as any)) return false;
+          const day = tripDayKey(s);
+          const statusLower = clean(s.status).toLowerCase();
+          if (statusLower !== 'delivered') {
+            if (ALLOWED_CREW_ROLES.has(String(actor.role)) && currentCrewPosition(s, actor)) return true;
+            if (targetDates.includes(day)) return true;
+          }
+          if (includeHistory) {
+            const ms = new Date(s.departureDate || s.deliveryDate || 0).getTime();
+            return ms > earliest && ms < latest;
+          }
+          return targetDates.includes(day);
+        });
+        portalSchedules = filtered.map(sanitizeScheduleForPortal);
+      }
+
+      const allowedIds = new Set(portalSchedules.map((row: any) => clean(row.id || row.schedule_id)));
+      const byTracking = new Map(
+        portalSchedules
+          .filter((row: any) => clean(row.trackingNumber || row.po_code))
+          .map((row: any) => [clean(row.trackingNumber || row.po_code), clean(row.id || row.schedule_id)])
+      );
+      const allReports = await opts.getReports();
+      const reportMeta = (Array.isArray(allReports) ? allReports : [])
+        .filter((r: any) => {
+          const scheduleId = clean(r.scheduleId);
+          const tracking = clean(r.trackingNumber);
+          return scheduleId ? allowedIds.has(scheduleId) : Boolean(tracking && byTracking.has(tracking));
+        })
+        .slice(0, 200)
+        .map((r: any) => ({
+          id: r.id,
+          scheduleId: clean(r.scheduleId) || byTracking.get(clean(r.trackingNumber)),
+          type: r.reportType || r.type,
+          note: r.notes || r.note || '',
+          by: r.actorName || r.driverName || '',
+          at: r.timestamp || r.createdAt || '',
+          has_photo: Boolean(r.photoUrl || r.photos?.length),
+          photoAttached: Boolean(r.photoUrl || r.photos?.length),
+          gps:
+            r.gpsLatitude != null && r.gpsLongitude != null
+              ? {
+                  latitude: Number(r.gpsLatitude),
+                  longitude: Number(r.gpsLongitude),
+                  accuracy: Number(r.gpsAccuracy || 0)
+                }
+              : undefined
+        }));
+
+      return res.json({
+        success: true,
+        activeDates: targetDates,
+        shipments: portalSchedules,
+        schedules: portalSchedules,
+        reports: reportMeta
+      });
+    } catch (error: any) {
+      return res.status(Number(error?.status) || 503).json({
+        success: false,
+        error: 'Jadwal tidak dapat dibaca dari database.'
+      });
+    }
+  });
+
+  /**
+   * PATCH /api/driver-portal/shipments/:id/status
+   * Single centralized status transition endpoint for Driver & Helper:
+   * 'scheduled' -> 'in_transit' (Berangkat) -> 'delivered' (Tiba di Gudang) + optional kmEnd
+   */
+  app.patch('/api/driver-portal/shipments/:id/status', opts.requireAuth, async (req: any, res: any) => {
+    const actor = requiredActor(req, res);
+    if (!actor) return;
+
+    const rawAction = clean(req.body?.action || req.body?.status).toLowerCase();
+    const normalizedAction: 'depart' | 'arrive' | null =
+      rawAction === 'depart' || rawAction === 'in_transit' || rawAction === 'going'
+        ? 'depart'
+        : rawAction === 'arrive' || rawAction === 'delivered' || rawAction === 'returned'
+        ? 'arrive'
+        : null;
+
+    if (!normalizedAction) {
+      return res.status(400).json({ success: false, error: 'Status kiriman tidak dikenali.' });
+    }
+    const gps = checkLocation(req.body?.gps);
+    if (!gps) {
+      return res.status(422).json({ success: false, error: 'GPS aktual diperlukan. Aktifkan izin lokasi.' });
+    }
+    if (!isDatabaseConfigured() && !isPreviewRuntime) {
+      return res.status(503).json({ success: false, error: 'Database belum siap.' });
+    }
+
+    try {
+      const actorBranchStatePerms = await readBranchStateUserPerms(clean(actor.id));
+      const { result } = await mutateSchedulesPayload(async (payload, conn) => {
+        const trip = payload.schedules.find((s: any) => clean(s?.id) === clean(req.params.id));
+        if (!trip) throw Object.assign(new Error('Kiriman tidak ditemukan.'), { status: 404 });
+        const branchId = scheduleBranch(trip);
+        if (!branchId || !branchAllowed(actor, branchId, true, actorBranchStatePerms)) {
+          throw Object.assign(new Error('Akses cabang tidak sesuai.'), { status: 403 });
+        }
+        const role = currentCrewPosition(trip, actor);
+        if (!role) throw Object.assign(new Error('Kamu belum terdaftar di kiriman ini.'), { status: 403 });
+        if (!trip.crewId || !trip.crewHelperId) {
+          throw Object.assign(new Error('Driver dan Helper harus lengkap.'), { status: 409 });
+        }
+
+        const currentStatus = String(trip.status || 'scheduled').toLowerCase();
+        if (normalizedAction === 'depart' && currentStatus !== 'scheduled') {
+          throw Object.assign(new Error('Kiriman sudah berangkat.'), { status: 409 });
+        }
+        if (
+          normalizedAction === 'depart' &&
+          (!trip.crewOdometerStart || !trip.crewInspectionDone || !trip.crewWaybillValidated)
+        ) {
+          throw Object.assign(
+            new Error('Selesaikan KM awal, cek kendaraan, dan validasi SJ dahulu.'),
+            { status: 409 }
+          );
+        }
+        if (
+          normalizedAction === 'arrive' &&
+          currentStatus !== 'in_transit' &&
+          currentStatus !== 'picked_up'
+        ) {
+          throw Object.assign(new Error('Kiriman belum berangkat atau sudah selesai.'), { status: 409 });
+        }
+
+        const now = new Date().toISOString();
+        trip.status = normalizedAction === 'depart' ? 'in_transit' : 'delivered';
+        if (normalizedAction === 'depart') {
+          trip.actualDeparture = now;
+        } else {
+          trip.actualArrival = now;
+          const kmEndNum = Number(req.body?.kmEnd);
+          if (Number.isFinite(kmEndNum) && kmEndNum > 0 && kmEndNum <= 99999999) {
+            const startNum = Number(trip.crewOdometerStart || 0);
+            if (startNum > 0 && kmEndNum <= startNum) {
+              throw Object.assign(
+                new Error(`KM akhir harus lebih besar dari KM awal (${startNum.toLocaleString('id-ID')} km).`),
+                { status: 400 }
+              );
+            }
+            trip.crewOdometerEnd = String(kmEndNum);
+            trip.crewOdometerEndAt = now;
+          }
+        }
+
+        trip.crewFieldEvents = (Array.isArray(trip.crewFieldEvents) ? trip.crewFieldEvents : []).slice(
+          -(MAX_REPORT_EVENTS - 1)
+        );
+        trip.crewFieldEvents.push({
+          action: normalizedAction,
+          actorId: clean(actor.id),
+          actorName: clean(actor.full_name),
+          position: role,
+          gps,
+          at: now
+        });
+        trip.updatedAt = now;
+        payload.updatedAt = now;
+
+        if (conn) {
+          await conn.execute(
+            'UPDATE schedules SET status=?,actual_arrival=?,payload_json=?,updated_at=NOW() WHERE id=?',
+            [
+              trip.status,
+              trip.actualArrival ? new Date(trip.actualArrival).toISOString().slice(0, 19).replace('T', ' ') : null,
+              JSON.stringify(trip),
+              trip.id
+            ]
+          );
+          await syncDeliveryScheduleRow(conn, trip);
+        }
+
+        return {
+          scheduleId: trip.id,
+          action: normalizedAction,
+          status: trip.status,
+          at: now,
+          gpsAccuracy: gps.accuracy,
+          shipment: sanitizeScheduleForPortal(trip),
+          tripSnapshot: JSON.parse(JSON.stringify(trip))
+        };
+      });
+
+      if (opts.upsertDepartureShift && result.tripSnapshot) {
+        await opts
+          .upsertDepartureShift({
+            trip: result.tripSnapshot,
+            action: normalizedAction,
+            actor,
+            now: result.at,
+            gps
+          })
+          .catch(err => console.warn('[Crew Shift Sync Warning]', err?.message || err));
+      }
+
+      const { tripSnapshot: _omitTripSnapshot, ...clientResult } = result;
+      return res.json({ success: true, ...clientResult });
+    } catch (error: any) {
+      const status = Number(error?.status) || 503;
+      return res.status(status).json({
+        success: false,
+        error: status === 503 ? 'Perubahan status gagal disimpan.' : error.message
+      });
+    }
+  });
+
   app.post('/api/crew-assignments/:id/claim', opts.requireAuth, async (req: any, res: any) => {
     const actor = requiredActor(req, res);
     if (!actor) return;
@@ -560,6 +1126,7 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
         if (conn) {
           await conn.execute('UPDATE schedules SET crew_id=?,crew_helper_id=?,payload_json=?,updated_at=NOW() WHERE id=?',
             [trip.crewId || null, trip.crewHelperId || null, JSON.stringify(trip), trip.id]);
+          await syncDeliveryScheduleRow(conn, trip);
         }
         return { scheduleId: trip.id, slot, crew: { id: crew.id, name: crew.name }, version: trip.crewClaimVersion };
       });
@@ -604,6 +1171,7 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
         if (conn) {
           await conn.execute('UPDATE schedules SET status=?,actual_arrival=?,payload_json=?,updated_at=NOW() WHERE id=?',
             [trip.status, trip.actualArrival ? new Date(trip.actualArrival).toISOString().slice(0, 19).replace('T', ' ') : null, JSON.stringify(trip), trip.id]);
+          await syncDeliveryScheduleRow(conn, trip);
         }
         return { scheduleId: trip.id, action, status: trip.status, at: now, gpsAccuracy: gps.accuracy, tripSnapshot: JSON.parse(JSON.stringify(trip)) };
       });
@@ -694,6 +1262,7 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
         payload.updatedAt = now;
         if (conn) {
           await conn.execute('UPDATE schedules SET payload_json=?,updated_at=NOW() WHERE id=?', [JSON.stringify(trip), trip.id]);
+          await syncDeliveryScheduleRow(conn, trip);
         }
         return {
           task,
@@ -900,6 +1469,7 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
             'UPDATE schedules SET status=?,crew_id=NULL,crew_helper_id=NULL,crew_helper2_id=NULL,actual_arrival=NULL,payload_json=?,updated_at=NOW() WHERE id=?',
             ['scheduled', JSON.stringify(trip), trip.id]
           );
+          await syncDeliveryScheduleRow(conn, trip);
         }
         return { scheduleId: trip.id, status: 'scheduled' };
       });

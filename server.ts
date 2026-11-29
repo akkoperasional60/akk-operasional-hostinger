@@ -434,31 +434,104 @@ async function startServer() {
     return safe.toISOString().slice(0, 19).replace('T', ' ');
   };
 
+  const resolveScheduleDateStr = (sch: any): string => {
+    const raw = String(sch?.deliveryDate || sch?.departureDate || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+    if (raw) {
+      const d = new Date(raw);
+      if (!Number.isNaN(d.getTime())) return d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
+    }
+    return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
+  };
+
+  const resolveScheduleCabangId = (sch: any): string => {
+    const direct = String(sch?.originBranchId || sch?.branchId || sch?.cabangId || '').trim();
+    if (direct === 'cab-sidoarjo' || direct === 'cab-banyuwangi') return direct;
+    const origin = String(sch?.originName || '').toLowerCase();
+    if (/sidoarjo|surabaya/.test(origin)) return 'cab-sidoarjo';
+    if (/nusantara|banyuwangi/.test(origin)) return 'cab-banyuwangi';
+    const fleetBranch = String(sch?.fleet?.branchId || '').trim();
+    if (fleetBranch === 'cab-sidoarjo' || fleetBranch === 'cab-banyuwangi') return fleetBranch;
+    return 'cab-banyuwangi';
+  };
+
   const upsertScheduleRow = async (sch: any) => {
     if (!sch?.id) return;
     const tracking = String(sch.trackingNumber || sch.tracking_number || sch.id);
     const originCoords = Array.isArray(sch.originCoords) ? sch.originCoords : [-8.1906, 114.3708];
+    const scheduleDateStr = resolveScheduleDateStr(sch);
+    const cabangId = resolveScheduleCabangId(sch);
+    const driverId = String(sch.portalCrew?.id || sch.portalCrewId || sch.crew?.id || sch.crewId || '').trim() || null;
+    const driverName = String(sch.portalCrew?.name || sch.crew?.name || '').trim() || null;
+    const helperId = String(sch.portalCrewHelper?.id || sch.portalCrewHelperId || sch.crewHelper?.id || sch.crewHelperId || '').trim() || null;
+    const helperName = String(sch.portalCrewHelper?.name || sch.crewHelper?.name || '').trim() || null;
+    const fleetId = String(sch.fleetId || sch.fleet?.id || '').trim() || null;
+    const fleetCode = String(sch.fleet?.initialCode || sch.armada || '').trim() || null;
+    const plateSnapshot = String(sch.fleet?.plateNumber || sch.armada || '').trim() || null;
+    const areaTujuan = String(sch.areaName || sch.store?.storeName || '').trim() || 'Area belum ditentukan';
+    const departTime = String(sch.departureTime || '').trim() || '07:30';
+    const hasPhoto = Boolean(
+      sch.podPhotoUrl ||
+      (Array.isArray(sch.crewInspectionChecklist) && sch.crewInspectionChecklist.some((x: any) => Boolean(x?.photo || x?.photoAttached))) ||
+      (sch.departureValidation?.signatures && Object.keys(sch.departureValidation.signatures).length > 0)
+    ) ? 1 : 0;
+
     await mysqlQuery(
       `INSERT INTO schedules (
          id, tracking_number, origin_name, origin_latitude, origin_longitude, store_id, fleet_id, crew_id,
          crew_helper_id, crew_helper2_id, status, departure_date, estimated_arrival, actual_arrival,
-         cargo_description, cargo_weight_ton, is_inter_island, ferry_booking_code, transit_port, notes, payload_json
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         cargo_description, cargo_weight_ton, is_inter_island, ferry_booking_code, transit_port, notes,
+         schedule_date, cabang_id, payload_json
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
          tracking_number=VALUES(tracking_number), origin_name=VALUES(origin_name), origin_latitude=VALUES(origin_latitude),
          origin_longitude=VALUES(origin_longitude), store_id=VALUES(store_id), fleet_id=VALUES(fleet_id), crew_id=VALUES(crew_id),
          crew_helper_id=VALUES(crew_helper_id), crew_helper2_id=VALUES(crew_helper2_id), status=VALUES(status),
          departure_date=VALUES(departure_date), estimated_arrival=VALUES(estimated_arrival), actual_arrival=VALUES(actual_arrival),
          cargo_description=VALUES(cargo_description), cargo_weight_ton=VALUES(cargo_weight_ton), is_inter_island=VALUES(is_inter_island),
-         ferry_booking_code=VALUES(ferry_booking_code), transit_port=VALUES(transit_port), notes=VALUES(notes), payload_json=VALUES(payload_json)`,
+         ferry_booking_code=VALUES(ferry_booking_code), transit_port=VALUES(transit_port), notes=VALUES(notes),
+         schedule_date=VALUES(schedule_date), cabang_id=VALUES(cabang_id), payload_json=VALUES(payload_json)`,
       [
         String(sch.id), tracking, sch.originName || 'Gudang Pusat Banyuwangi DC', Number(originCoords[0] ?? -8.1906), Number(originCoords[1] ?? 114.3708),
-        sch.storeId || null, sch.fleetId || null, sch.crewId || null, sch.crewHelperId || null, sch.crewHelper2Id || null,
+        sch.storeId || null, fleetId, sch.crewId || null, sch.crewHelperId || null, sch.crewHelper2Id || null,
         sch.status || 'scheduled', toMysqlDateTime(sch.departureDate), toMysqlDateTime(sch.estimatedArrival, new Date(Date.now() + 8 * 60 * 60 * 1000)),
         sch.actualArrival ? toMysqlDateTime(sch.actualArrival) : null, sch.cargoDescription || '-', Number(sch.cargoWeightTon || 0), sch.isInterIsland ? 1 : 0,
-        sch.ferryBookingCode || null, sch.transitPort || null, sch.notes || null, JSON.stringify(sch)
+        sch.ferryBookingCode || null, sch.transitPort || null, sch.notes || null,
+        scheduleDateStr, cabangId, JSON.stringify(sch)
       ]
     );
+
+    await mysqlQuery(
+      `INSERT INTO delivery_schedules (
+         schedule_id, po_code, cabang_id, schedule_date, driver_id, driver_name,
+         helper_id, helper_name, fleet_id, fleet_code_snapshot, plate_number_snapshot,
+         area_tujuan, target_depart_time, km_awal, km_akhir, trip_status,
+         actual_departure, actual_arrival, inspection_done, waybill_validated, has_photo
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         po_code=VALUES(po_code), cabang_id=VALUES(cabang_id), schedule_date=VALUES(schedule_date),
+         driver_id=VALUES(driver_id), driver_name=VALUES(driver_name),
+         helper_id=VALUES(helper_id), helper_name=VALUES(helper_name),
+         fleet_id=VALUES(fleet_id), fleet_code_snapshot=VALUES(fleet_code_snapshot),
+         plate_number_snapshot=VALUES(plate_number_snapshot), area_tujuan=VALUES(area_tujuan),
+         target_depart_time=VALUES(target_depart_time), km_awal=VALUES(km_awal), km_akhir=VALUES(km_akhir),
+         trip_status=VALUES(trip_status), actual_departure=VALUES(actual_departure),
+         actual_arrival=VALUES(actual_arrival), inspection_done=VALUES(inspection_done),
+         waybill_validated=VALUES(waybill_validated), has_photo=VALUES(has_photo), updated_at=NOW()`,
+      [
+        String(sch.id), tracking, cabangId, scheduleDateStr, driverId, driverName,
+        helperId, helperName, fleetId, fleetCode, plateSnapshot,
+        areaTujuan, departTime,
+        sch.crewOdometerStart ? String(sch.crewOdometerStart) : null,
+        sch.crewOdometerEnd ? String(sch.crewOdometerEnd) : null,
+        String(sch.status || 'scheduled'),
+        sch.actualDeparture ? toMysqlDateTime(sch.actualDeparture) : null,
+        sch.actualArrival ? toMysqlDateTime(sch.actualArrival) : null,
+        sch.crewInspectionDone ? 1 : 0,
+        sch.crewWaybillValidated ? 1 : 0,
+        hasPhoto
+      ]
+    ).catch(() => {});
   };
 
   // Hostinger MySQL Authentication API
@@ -1295,6 +1368,32 @@ async function startServer() {
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         INDEX idx_gps_trips_date_status (trip_date, status)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+      `CREATE TABLE IF NOT EXISTS delivery_schedules (
+        schedule_id VARCHAR(64) NOT NULL PRIMARY KEY,
+        po_code VARCHAR(100) NULL,
+        cabang_id VARCHAR(64) NOT NULL,
+        schedule_date DATE NOT NULL,
+        driver_id VARCHAR(64) NULL,
+        driver_name VARCHAR(150) NULL,
+        helper_id VARCHAR(64) NULL,
+        helper_name VARCHAR(150) NULL,
+        fleet_id VARCHAR(64) NULL,
+        fleet_code_snapshot VARCHAR(80) NULL,
+        plate_number_snapshot VARCHAR(40) NULL,
+        area_tujuan VARCHAR(255) NULL,
+        target_depart_time VARCHAR(16) DEFAULT '07:30',
+        km_awal VARCHAR(32) NULL,
+        km_akhir VARCHAR(32) NULL,
+        trip_status VARCHAR(32) NOT NULL DEFAULT 'scheduled',
+        actual_departure DATETIME NULL,
+        actual_arrival DATETIME NULL,
+        inspection_done TINYINT(1) NOT NULL DEFAULT 0,
+        waybill_validated TINYINT(1) NOT NULL DEFAULT 0,
+        has_photo TINYINT(1) NOT NULL DEFAULT 0,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_delivery_schedules_date_branch_crew (schedule_date, cabang_id, driver_id, helper_id),
+        INDEX idx_delivery_schedules_status_date (trip_status, schedule_date)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
       `CREATE TABLE IF NOT EXISTS password_reset_tokens (
         id VARCHAR(64) NOT NULL PRIMARY KEY,
         user_id VARCHAR(64) NOT NULL,
@@ -1321,7 +1420,7 @@ async function startServer() {
       }
     } catch {}
 
-    // Pastikan kolom & composite index performa untuk query cepat berdasarkan tanggal dan cabang
+    // Pastikan kolom & composite index performa untuk query cepat berdasarkan tanggal, cabang, dan kru
     const safeAlterOrIndex: string[] = [
       "ALTER TABLE fuel_logs ADD COLUMN log_date DATE NULL",
       "ALTER TABLE fuel_logs ADD COLUMN cabang_id VARCHAR(64) NULL",
@@ -1332,7 +1431,10 @@ async function startServer() {
       "ALTER TABLE schedules ADD COLUMN cabang_id VARCHAR(64) NULL",
       "UPDATE schedules SET schedule_date = DATE(departure_date) WHERE schedule_date IS NULL AND departure_date IS NOT NULL",
       "CREATE INDEX idx_schedule_date ON schedules (schedule_date, cabang_id)",
+      "CREATE INDEX idx_schedules_date_branch_crew ON schedules (schedule_date, cabang_id, crew_id, crew_helper_id)",
       "CREATE INDEX idx_schedules_dep_status ON schedules (departure_date, status)",
+      "CREATE INDEX idx_delivery_schedules_date_branch_crew ON delivery_schedules (schedule_date, cabang_id, driver_id, helper_id)",
+      "CREATE INDEX idx_delivery_schedules_status_date ON delivery_schedules (trip_status, schedule_date)",
       "ALTER TABLE attendance ADD COLUMN cabang_id VARCHAR(64) NULL",
       "CREATE INDEX idx_attendance_date_branch ON attendance (date, cabang_id)",
       "ALTER TABLE fleet_maintenance_costs ADD COLUMN cabang_id VARCHAR(64) NULL",
