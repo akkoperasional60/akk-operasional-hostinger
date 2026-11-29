@@ -1,4 +1,5 @@
 import { resolvePreciseCustomerGps } from '../utils/preciseCustomerGps';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout';
 
 export interface DriverHelperReport {
   id: string;
@@ -35,6 +36,9 @@ export interface DriverHelperReport {
   notes: string;
   photoUrl?: string | null;
   photoUrls?: string[];
+  hasPhoto?: boolean;
+  has_photo?: boolean;
+  photoCount?: number;
   latitude?: number;
   longitude?: number;
   gmapsUrl?: string;
@@ -149,7 +153,8 @@ class DriverReportService {
   private deletedReportIds: Set<string> = new Set<string>();
   private deletedIdsLoaded = false;
   private syncedToServerIds: Set<string> = new Set<string>();
-  private isSyncingWithServer = false;
+  private inFlightSyncMap = new Map<string, Promise<void>>();
+  private inFlightPhotoMap = new Map<string, Promise<{ photoUrl: string | null; photoUrls: string[] }>>();
   private lastServerSyncAt = 0;
   private seqCounter = 0;
   private channel: BroadcastChannel | null = null;
@@ -199,23 +204,12 @@ class DriverReportService {
   private migrateLegacyLocalStorageOnce() {
     if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
     try {
-      const rawDel = localStorage.getItem(DELETED_REPORTS_KEY);
-      if (rawDel) {
-        const parsedDel = JSON.parse(rawDel);
-        if (Array.isArray(parsedDel)) {
-          parsedDel.forEach((id) => {
-            if (id) this.deletedReportIds.add(String(id));
-          });
-        }
-        localStorage.removeItem(DELETED_REPORTS_KEY);
-      }
-      const rawReports = localStorage.getItem(STORAGE_KEY);
-      if (rawReports) {
-        const parsedReports = JSON.parse(rawReports);
-        if (Array.isArray(parsedReports) && parsedReports.length > 0) {
-          this.memoryReports = this.normalizeList(parsedReports);
-        }
-        localStorage.removeItem(STORAGE_KEY);
+      // 100% langsung ke MySQL: bersihkan cache laporan lama dari localStorage/sessionStorage tanpa membacanya
+      localStorage.removeItem(DELETED_REPORTS_KEY);
+      localStorage.removeItem(STORAGE_KEY);
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.removeItem(DELETED_REPORTS_KEY);
+        sessionStorage.removeItem(STORAGE_KEY);
       }
       this.deletedIdsLoaded = true;
     } catch {}
@@ -240,81 +234,186 @@ class DriverReportService {
     }
   }
 
-  public async syncWithServer(force: boolean = false): Promise<void> {
+  public async syncWithServer(
+    forceOrOpts:
+      | boolean
+      | { force?: boolean; date?: string; branchId?: string; category?: string } = false
+  ): Promise<void> {
     if (typeof window === 'undefined' || typeof fetch === 'undefined') return;
-    if (this.isSyncingWithServer) return;
+    const opts = typeof forceOrOpts === 'boolean' ? { force: forceOrOpts } : (forceOrOpts || {});
+    const force = Boolean(opts.force);
+    const params = new URLSearchParams();
+    if (opts.date) params.set('date', opts.date);
+    if (opts.branchId && opts.branchId !== 'ALL') params.set('branchId', opts.branchId);
+    if (opts.category) params.set('category', opts.category);
+    const qs = params.toString();
+    const requestUrl = qs ? `/api/driver-reports?${qs}` : '/api/driver-reports';
+
+    const existingPromise = this.inFlightSyncMap.get(requestUrl);
+    if (existingPromise) {
+      return existingPromise;
+    }
+
     const nowMs = Date.now();
-    if (!force && nowMs - this.lastServerSyncAt < 8000) return;
-    this.isSyncingWithServer = true;
-    this.lastServerSyncAt = nowMs;
-    try {
-      const res = await fetch('/api/driver-reports', {
-        credentials: 'include',
-        headers: this.getAuthHeaders()
-      });
-      if (!res.ok) return;
-      const json = await res.json();
-      if (Array.isArray(json.deletedIds) && json.deletedIds.length > 0) {
-        let hasNewDeleted = false;
-        json.deletedIds.forEach((delId: any) => {
-          const clean = String(delId || '').trim();
-          if (clean && !this.deletedReportIds.has(clean)) {
-            this.deletedReportIds.add(clean);
-            hasNewDeleted = true;
-          }
+    if (!force && !qs && nowMs - this.lastServerSyncAt < 8000) return;
+    if (!qs) {
+      this.lastServerSyncAt = nowMs;
+    }
+
+    const run = (async () => {
+      try {
+        const res = await fetchWithTimeout(requestUrl, {
+          credentials: 'include',
+          headers: this.getAuthHeaders(),
+          timeoutMs: 8000
         });
-        if (hasNewDeleted && this.memoryReports) {
-          this.memoryReports = this.memoryReports.filter(r => !this.deletedReportIds.has(r.id));
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('driver-report-updated'));
+        if (!res.ok) return;
+        const json = await res.json();
+        if (Array.isArray(json.deletedIds) && json.deletedIds.length > 0) {
+          let hasNewDeleted = false;
+          json.deletedIds.forEach((delId: any) => {
+            const clean = String(delId || '').trim();
+            if (clean && !this.deletedReportIds.has(clean)) {
+              this.deletedReportIds.add(clean);
+              hasNewDeleted = true;
+            }
+          });
+          if (hasNewDeleted && this.memoryReports) {
+            this.memoryReports = this.memoryReports.filter(r => !this.deletedReportIds.has(r.id));
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('driver-report-updated'));
+            }
           }
         }
-      }
-      const serverIds = new Set<string>();
-      if (Array.isArray(json.reports) && json.reports.length > 0) {
-        json.reports.forEach((r: any) => {
-          if (r?.id) {
-            serverIds.add(String(r.id));
-            this.syncedToServerIds.add(String(r.id));
+        const serverIds = new Set<string>();
+        if (Array.isArray(json.reports) && json.reports.length > 0) {
+          json.reports.forEach((r: any) => {
+            if (r?.id) {
+              serverIds.add(String(r.id));
+              this.syncedToServerIds.add(String(r.id));
+            }
+          });
+          this.mergeIncomingReports(json.reports, false);
+        }
+        if (!qs) {
+          const localList = this.getReports();
+          const unsyncedReports = localList
+            .slice(0, 25)
+            .filter(r => r?.id && !serverIds.has(r.id) && !this.syncedToServerIds.has(r.id));
+          if (unsyncedReports.length > 0) {
+            unsyncedReports.forEach(r => this.syncedToServerIds.add(r.id));
+            await fetchWithTimeout('/api/driver-reports', {
+              method: 'POST',
+              headers: this.getAuthHeaders(),
+              credentials: 'include',
+              timeoutMs: 10000,
+              body: JSON.stringify({ reports: unsyncedReports })
+            });
           }
-        });
-        this.mergeIncomingReports(json.reports, false);
+        }
+      } catch {
+        // ignore transient network errors
+      } finally {
+        this.inFlightSyncMap.delete(requestUrl);
       }
-      const localList = this.getReports();
-      const unsyncedReports = localList
-        .slice(0, 25)
-        .filter(r => r?.id && !serverIds.has(r.id) && !this.syncedToServerIds.has(r.id));
-      if (unsyncedReports.length > 0) {
-        unsyncedReports.forEach(r => this.syncedToServerIds.add(r.id));
-        await fetch('/api/driver-reports', {
-          method: 'POST',
-          headers: this.getAuthHeaders(),
-          credentials: 'include',
-          body: JSON.stringify({ reports: unsyncedReports })
-        });
-      }
-    } catch {
-      // ignore transient network errors
-    } finally {
-      this.isSyncingWithServer = false;
-    }
+    })();
+
+    this.inFlightSyncMap.set(requestUrl, run);
+    return run;
   }
 
-  private pushReportToServer(report: DriverHelperReport) {
+  public async fetchReportPhoto(id: string): Promise<{ photoUrl: string | null; photoUrls: string[] }> {
+    const cleanId = String(id || '').trim();
+    if (!cleanId) return { photoUrl: null, photoUrls: [] };
+
+    const cached = this.getReports().find(r => r.id === cleanId);
+    if (cached && (cached.photoUrl || (Array.isArray(cached.photoUrls) && cached.photoUrls.length > 0))) {
+      const urls = Array.isArray(cached.photoUrls) && cached.photoUrls.length > 0
+        ? cached.photoUrls
+        : cached.photoUrl
+        ? [cached.photoUrl]
+        : [];
+      return { photoUrl: cached.photoUrl || urls[0] || null, photoUrls: urls };
+    }
+
+    const existingPromise = this.inFlightPhotoMap.get(cleanId);
+    if (existingPromise) return existingPromise;
+
+    const run = (async () => {
+      try {
+        const res = await fetchWithTimeout(`/api/driver-reports/${encodeURIComponent(cleanId)}/photo`, {
+          method: 'GET',
+          credentials: 'include',
+          headers: this.getAuthHeaders(),
+          timeoutMs: 8000
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || json?.success === false) {
+          throw new Error(json?.error || `Gagal memuat foto laporan (${res.status})`);
+        }
+        const photoUrls: string[] = Array.isArray(json.photoUrls)
+          ? json.photoUrls.filter(Boolean)
+          : json.photoUrl
+          ? [String(json.photoUrl)]
+          : [];
+        const photoUrl: string | null = json.photoUrl || photoUrls[0] || null;
+
+        if (photoUrl || photoUrls.length > 0) {
+          const current = this.getStoredReports();
+          const idx = current.findIndex(r => r.id === cleanId);
+          if (idx >= 0) {
+            const updated = [...current];
+            updated[idx] = {
+              ...updated[idx],
+              photoUrl,
+              photoUrls,
+              hasPhoto: true,
+              photoCount: Math.max(photoUrls.length, updated[idx].photoCount || 1)
+            };
+            this.memoryReports = updated;
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('driver-report-updated', { detail: updated[idx] }));
+            }
+          }
+        }
+        return { photoUrl, photoUrls };
+      } finally {
+        this.inFlightPhotoMap.delete(cleanId);
+      }
+    })();
+
+    this.inFlightPhotoMap.set(cleanId, run);
+    return run;
+  }
+
+  public async pushReportToServerAsync(report: DriverHelperReport): Promise<void> {
     if (typeof window === 'undefined' || typeof fetch === 'undefined') return;
     if (report?.id) {
       this.syncedToServerIds.add(report.id);
     }
-    fetch('/api/driver-reports', {
-      method: 'POST',
-      headers: this.getAuthHeaders(),
-      credentials: 'include',
-      body: JSON.stringify({ report })
-    }).catch(() => {
+    const hasPhoto = Boolean(report?.photoUrl || (Array.isArray(report?.photoUrls) && report.photoUrls.length > 0));
+    try {
+      const res = await fetchWithTimeout('/api/driver-reports', {
+        method: 'POST',
+        headers: this.getAuthHeaders(),
+        credentials: 'include',
+        timeoutMs: hasPhoto ? 10000 : 8000,
+        body: JSON.stringify({ report })
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json?.error || `Gagal menyimpan laporan ke MySQL (${res.status})`);
+      }
+    } catch (err) {
       if (report?.id) {
         this.syncedToServerIds.delete(report.id);
       }
-    });
+      throw err;
+    }
+  }
+
+  private pushReportToServer(report: DriverHelperReport) {
+    void this.pushReportToServerAsync(report).catch(() => {});
   }
 
   private normalizeList(parsed: DriverHelperReport[]): DriverHelperReport[] {
@@ -409,6 +508,8 @@ class DriverReportService {
         helperName: stripHelperSelfDuplicate(r.driverName, r.helperName, r.userRole),
         photoUrl: r.photoUrl || photoUrls[0] || null,
         photoUrls,
+        hasPhoto: Boolean(r.hasPhoto || r.has_photo || r.photoUrl || photoUrls.length > 0),
+        photoCount: Math.max(Number(r.photoCount || 0), photoUrls.length, (r.hasPhoto || r.has_photo) ? 1 : 0),
         latitude: finalLat,
         longitude: finalLng,
         gmapsUrl: finalGmapsUrl,
@@ -456,6 +557,15 @@ class DriverReportService {
         const nextInvoice = inc.invoiceNumber || existing.invoiceNumber;
         const nextItemName = inc.issueItemName || existing.issueItemName;
         const nextItemQty = inc.issueQty || existing.issueQty;
+        const nextHasPhoto = Boolean(
+          inc.hasPhoto ||
+          inc.has_photo ||
+          inc.photoUrl ||
+          (Array.isArray(inc.photoUrls) && inc.photoUrls.length > 0) ||
+          existing.hasPhoto ||
+          existing.photoUrl ||
+          (Array.isArray(existing.photoUrls) && existing.photoUrls.length > 0)
+        );
 
         const isDiff =
           nextSolution !== existing.solution ||
@@ -472,7 +582,8 @@ class DriverReportService {
           nextOutlet !== existing.customerOutletName ||
           nextInvoice !== existing.invoiceNumber ||
           nextItemName !== existing.issueItemName ||
-          nextItemQty !== existing.issueQty;
+          nextItemQty !== existing.issueQty ||
+          nextHasPhoto !== Boolean(existing.hasPhoto);
 
         if (isDiff) {
           const merged: DriverHelperReport = {
@@ -497,8 +608,10 @@ class DriverReportService {
             issueQty: nextItemQty,
             fuelLocation: inc.fuelLocation || existing.fuelLocation,
             fuelUrgentReason: inc.fuelUrgentReason || existing.fuelUrgentReason,
-            photoUrl: inc.photoUrl || existing.photoUrl,
-            photoUrls: (Array.isArray(inc.photoUrls) && inc.photoUrls.length > 0) ? inc.photoUrls : existing.photoUrls
+            photoUrl: inc.photoUrl || existing.photoUrl || null,
+            photoUrls: (Array.isArray(inc.photoUrls) && inc.photoUrls.length > 0) ? inc.photoUrls : existing.photoUrls,
+            hasPhoto: nextHasPhoto,
+            photoCount: Math.max(Number(inc.photoCount || 0), Number(existing.photoCount || 0), nextHasPhoto ? 1 : 0)
           };
           map.set(inc.id, merged);
           changedReport = merged;

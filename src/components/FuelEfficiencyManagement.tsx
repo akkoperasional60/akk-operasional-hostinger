@@ -7,6 +7,7 @@ import {
   Award,
   Calculator,
   Calendar,
+  Camera,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -15,9 +16,11 @@ import {
   Edit,
   FileSpreadsheet,
   FileText,
+  Loader2,
   Plus,
   Printer,
   RefreshCw,
+  RotateCcw,
   Search,
   Trash2,
   X
@@ -55,6 +58,7 @@ import { OFFICIAL_DESTINATION_AREAS } from '../utils/areaNormalizer';
 import { FuelConsumptionReportModal } from './FuelConsumptionReportModal';
 import { FuelWeeklyReportView } from './FuelWeeklyReportView';
 import { KmRecapManagement } from './KmRecapManagement';
+import { compressImageForUpload, formatBytesKb } from '../utils/imageCompressor';
 
 interface FuelEfficiencyManagementProps {
   onNavigateToFleets?: () => void;
@@ -164,6 +168,12 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
   const [formGasStation, setFormGasStation] = useState<string>('SPBU Farly');
   const [isGasStationDropdownOpen, setIsGasStationDropdownOpen] = useState<boolean>(false);
   const [formRouteTrip, setFormRouteTrip] = useState<string>('');
+  const [formReceiptPhotoUrl, setFormReceiptPhotoUrl] = useState<string | null>(null);
+  const [isCompressingReceiptPhoto, setIsCompressingReceiptPhoto] = useState<boolean>(false);
+  const [receiptCompressionInfo, setReceiptCompressionInfo] = useState<string>('');
+  const [isLoadingDetailPhoto, setIsLoadingDetailPhoto] = useState<boolean>(false);
+  const [detailPhotoError, setDetailPhotoError] = useState<string>('');
+  const [refreshError, setRefreshError] = useState<string>('');
   const [formError, setFormError] = useState<string>('');
   const [isSavingFuelLog, setIsSavingFuelLog] = useState<boolean>(false);
   const [hoveredChartFleetId, setHoveredChartFleetId] = useState<string | null>(null);
@@ -228,17 +238,64 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
 
   const handleRefreshAll = async () => {
     setIsRefreshing(true);
+    setRefreshError('');
     try {
-      await Promise.all([
-        logisticsStore.refreshFuelLogsFromServer?.(),
+      const [fuelRes] = await Promise.all([
+        logisticsStore.refreshFuelLogsFromServer?.({
+          date: filterDate || undefined,
+          branchId: selectedBranchFilter !== 'all' ? selectedBranchFilter : undefined
+        }),
         logisticsStore.hydrateOperationalDataFromHostinger?.(true)
       ]);
+      if (fuelRes && !fuelRes.success && fuelRes.error) {
+        setRefreshError(fuelRes.error);
+      }
       setFuelLogs([...logisticsStore.getFuelLogs()]);
       setSchedules([...logisticsStore.getSchedules()]);
       setFleets([...logisticsStore.getFleets()]);
+    } catch (err: unknown) {
+      setRefreshError(err instanceof Error ? err.message : 'Gagal menyegarkan data BBM dari server.');
     } finally {
       setIsRefreshing(false);
     }
+  };
+
+  const loadDetailPhotoIfNeeded = async (log: ReconciledFuelLog) => {
+    const existingPhoto = log.receiptPhotoUrl || log.photoUrl || log.odometerPhotoUrl;
+    if (existingPhoto || !(log.hasPhoto || log.has_photo)) {
+      setIsLoadingDetailPhoto(false);
+      setDetailPhotoError('');
+      return;
+    }
+    setIsLoadingDetailPhoto(true);
+    setDetailPhotoError('');
+    try {
+      const photoRes = await logisticsStore.fetchFuelLogPhoto(log.id);
+      const resolvedUrl = photoRes.receiptPhotoUrl || photoRes.photoUrl || photoRes.odometerPhotoUrl || undefined;
+      if (resolvedUrl) {
+        setSelectedLogForDetail(prev =>
+          prev && prev.id === log.id
+            ? {
+                ...prev,
+                receiptPhotoUrl: photoRes.receiptPhotoUrl || resolvedUrl,
+                photoUrl: photoRes.photoUrl || resolvedUrl,
+                odometerPhotoUrl: photoRes.odometerPhotoUrl || prev.odometerPhotoUrl,
+                hasPhoto: true
+              }
+            : prev
+        );
+      }
+    } catch (err: unknown) {
+      setDetailPhotoError(err instanceof Error ? err.message : 'Gagal memuat foto struk BBM dari server.');
+    } finally {
+      setIsLoadingDetailPhoto(false);
+    }
+  };
+
+  const openFuelDetailModal = (log: ReconciledFuelLog) => {
+    setDetailPhotoError('');
+    setSelectedLogForDetail(log);
+    void loadDetailPhotoIfNeeded(log);
   };
 
   const resolveFleetBranchId = (fleet: Fleet): 'cab-banyuwangi' | 'cab-sidoarjo' => {
@@ -905,6 +962,8 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
     setFormStartOdo('');
     setFormEndOdo('');
     setFormGasStation('SPBU Farly');
+    setFormReceiptPhotoUrl(null);
+    setReceiptCompressionInfo('');
     setFleetSearchFilter('');
     setDriverSearchFilter('');
     setHelperSearchFilter('');
@@ -933,6 +992,18 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
     setFormStartOdo(String(log.startOdometerKm || ''));
     setFormEndOdo(String(log.endOdometerKm || ''));
     setFormGasStation(log.gasStation || 'SPBU Farly');
+    const initialPhoto = log.receiptPhotoUrl || log.photoUrl || log.odometerPhotoUrl || null;
+    setFormReceiptPhotoUrl(initialPhoto);
+    setReceiptCompressionInfo('');
+    if (!initialPhoto && (log.hasPhoto || log.has_photo)) {
+      logisticsStore
+        .fetchFuelLogPhoto(log.id)
+        .then(res => {
+          const fetched = res.receiptPhotoUrl || res.photoUrl || res.odometerPhotoUrl || null;
+          if (fetched) setFormReceiptPhotoUrl(fetched);
+        })
+        .catch(() => {});
+    }
     setFleetSearchFilter('');
     setDriverSearchFilter('');
     setHelperSearchFilter('');
@@ -941,6 +1012,31 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
     setIsGasStationDropdownOpen(false);
     setFormError('');
     setIsAddModalOpen(true);
+  };
+
+  const handleReceiptPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setFormError('');
+    setIsCompressingReceiptPhoto(true);
+    setReceiptCompressionInfo('');
+    try {
+      const compressed = await compressImageForUpload(file, {
+        maxWidth: 1024,
+        maxHeight: 1024,
+        quality: 0.72,
+        maxTargetBytes: 200 * 1024
+      });
+      setFormReceiptPhotoUrl(compressed.dataUrl);
+      setReceiptCompressionInfo(
+        `${formatBytesKb(compressed.originalBytes)} → ${formatBytesKb(compressed.compressedBytes)} (${compressed.width}×${compressed.height})`
+      );
+    } catch (err: unknown) {
+      setFormError(err instanceof Error ? err.message : 'Gagal mengompresi foto struk BBM.');
+    } finally {
+      setIsCompressingReceiptPhoto(false);
+    }
   };
 
   // Autofill KM Awal & KM Akhir from Driver Portal schedules if available on selected date/fleet, otherwise latest FuelLog endOdometerKm
@@ -1070,6 +1166,9 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
       endOdometerKm: endKm,
       gasStation: formGasStation,
       routeTrip: formRouteTrip || undefined,
+      receiptPhotoUrl: formReceiptPhotoUrl || undefined,
+      photoUrl: formReceiptPhotoUrl || undefined,
+      hasPhoto: Boolean(formReceiptPhotoUrl || editingLogObj?.hasPhoto || editingLogObj?.has_photo),
       cargoLoadTon: editingLogObj?.cargoLoadTon,
       notes: editingLogObj?.notes
     };
@@ -1389,6 +1488,35 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
           </div>
         </div>
       </div>
+
+      {(isRefreshing || refreshError) && (
+        <div
+          className={`px-4 py-2.5 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 ${
+            refreshError
+              ? 'bg-red-50 border-red-200 text-red-700'
+              : 'bg-white border-slate-200 text-slate-600'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {isRefreshing ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+            )}
+            <span>{isRefreshing ? 'Menyinkronkan data BBM & Portal Driver dari MySQL...' : refreshError}</span>
+          </span>
+          {refreshError && !isRefreshing && (
+            <button
+              type="button"
+              onClick={handleRefreshAll}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-red-200 hover:bg-red-100 text-red-700 font-semibold cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Coba Lagi</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {fuelActionError && (
         <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center justify-between gap-2">
@@ -2289,11 +2417,22 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                             <div className="inline-flex items-center gap-1">
                               <button
                                 type="button"
-                                onClick={() => setSelectedLogForDetail(log)}
-                                className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 cursor-pointer"
-                                title="Lihat Slip Detail"
+                                onClick={() => openFuelDetailModal(log)}
+                                className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                                  log.hasPhoto || log.has_photo || log.receiptPhotoUrl || log.photoUrl
+                                    ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
+                                    : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-600'
+                                }`}
+                                title={
+                                  log.hasPhoto || log.has_photo || log.receiptPhotoUrl || log.photoUrl
+                                    ? 'Lihat Slip & Foto Struk BBM'
+                                    : 'Lihat Slip Detail'
+                                }
                               >
                                 <FileText className="w-3.5 h-3.5" />
+                                {(log.hasPhoto || log.has_photo || log.receiptPhotoUrl || log.photoUrl) && (
+                                  <Camera className="w-3 h-3" />
+                                )}
                               </button>
                               <button
                                 type="button"
@@ -2379,9 +2518,19 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
 
             <form onSubmit={handleSaveFuelLog} className="p-5 space-y-4">
               {formError && (
-                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>{formError}</span>
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{formError}</span>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={isSavingFuelLog}
+                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-red-200 hover:bg-red-100 text-red-700 text-xs font-semibold cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Coba Lagi</span>
+                  </button>
                 </div>
               )}
 
@@ -2798,6 +2947,65 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                 </div>
               </div>
 
+              {/* Upload Foto Struk BBM (Kompresi Otomatis Browser) */}
+              <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-800">Foto Struk / Odometer BBM (Opsional)</div>
+                    <div className="text-[11px] text-slate-500">
+                      Foto otomatis dikompresi ke maks. 1024px (&le; 200 KB) sebelum disimpan ke MySQL.
+                    </div>
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-blue-600 text-xs font-semibold text-slate-700 cursor-pointer shrink-0">
+                    {isCompressingReceiptPhoto ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                        <span>Mengompresi...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Camera className="w-3.5 h-3.5 text-blue-600" />
+                        <span>{formReceiptPhotoUrl ? 'Ganti Foto' : 'Unggah Foto'}</span>
+                      </>
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={handleReceiptPhotoUpload}
+                      disabled={isCompressingReceiptPhoto}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {receiptCompressionInfo && (
+                  <div className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-2.5 py-1 inline-block">
+                    Terkompresi: {receiptCompressionInfo}
+                  </div>
+                )}
+
+                {formReceiptPhotoUrl && (
+                  <div className="relative rounded-lg overflow-hidden border border-slate-200 bg-white">
+                    <img
+                      src={formReceiptPhotoUrl}
+                      alt="Preview Struk BBM"
+                      className="w-full max-h-44 object-contain bg-slate-100"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormReceiptPhotoUrl(null);
+                        setReceiptCompressionInfo('');
+                      }}
+                      className="absolute top-2 right-2 px-2 py-1 rounded bg-white/95 border border-slate-200 text-red-600 text-[11px] font-semibold hover:bg-red-50 cursor-pointer"
+                    >
+                      Hapus Foto
+                    </button>
+                  </div>
+                )}
+              </div>
+
               <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
                 <button
                   type="button"
@@ -2808,10 +3016,17 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                 </button>
                 <button
                   type="submit"
-                  disabled={isSavingFuelLog}
-                  className="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                  disabled={isSavingFuelLog || isCompressingReceiptPhoto}
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50"
                 >
-                  {isSavingFuelLog ? 'Menyimpan...' : editingLogId ? 'Simpan Perubahan' : 'Simpan Catatan BBM'}
+                  {isSavingFuelLog && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>
+                    {isSavingFuelLog
+                      ? 'Menyimpan...'
+                      : editingLogId
+                      ? 'Simpan Perubahan'
+                      : 'Simpan Catatan BBM'}
+                  </span>
                 </button>
               </div>
             </form>
@@ -3015,6 +3230,64 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
               {selectedLogForDetail.notes && (
                 <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 mt-2">
                   <span className="font-semibold text-slate-900">Catatan:</span> {selectedLogForDetail.notes}
+                </div>
+              )}
+
+              {(selectedLogForDetail.receiptPhotoUrl ||
+                selectedLogForDetail.photoUrl ||
+                selectedLogForDetail.odometerPhotoUrl ||
+                selectedLogForDetail.hasPhoto ||
+                selectedLogForDetail.has_photo) && (
+                <div className="mt-3 pt-3 border-t border-slate-100 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-700">Foto Bukti / Struk BBM</span>
+                    {!isLoadingDetailPhoto &&
+                      !(
+                        selectedLogForDetail.receiptPhotoUrl ||
+                        selectedLogForDetail.photoUrl ||
+                        selectedLogForDetail.odometerPhotoUrl
+                      ) && (
+                        <button
+                          type="button"
+                          onClick={() => void loadDetailPhotoIfNeeded(selectedLogForDetail)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-blue-600 cursor-pointer"
+                        >
+                          <Camera className="w-3 h-3" />
+                          <span>Muat Foto Struk</span>
+                        </button>
+                      )}
+                  </div>
+
+                  {isLoadingDetailPhoto ? (
+                    <div className="h-36 rounded-lg border border-slate-200 bg-slate-50 flex flex-col items-center justify-center gap-2 text-xs text-slate-500">
+                      <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
+                      <span>Mengambil foto struk dari server...</span>
+                    </div>
+                  ) : detailPhotoError ? (
+                    <div className="p-3 rounded-lg border border-red-200 bg-red-50 text-xs text-red-700 flex items-center justify-between gap-2">
+                      <span>{detailPhotoError}</span>
+                      <button
+                        type="button"
+                        onClick={() => void loadDetailPhotoIfNeeded(selectedLogForDetail)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-red-200 hover:bg-red-100 text-red-700 font-semibold cursor-pointer shrink-0"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Coba Lagi</span>
+                      </button>
+                    </div>
+                  ) : (selectedLogForDetail.receiptPhotoUrl ||
+                      selectedLogForDetail.photoUrl ||
+                      selectedLogForDetail.odometerPhotoUrl) ? (
+                    <img
+                      src={
+                        selectedLogForDetail.receiptPhotoUrl ||
+                        selectedLogForDetail.photoUrl ||
+                        selectedLogForDetail.odometerPhotoUrl
+                      }
+                      alt="Foto Struk Pengisian BBM"
+                      className="w-full max-h-56 object-contain rounded-lg border border-slate-200 bg-slate-50"
+                    />
+                  ) : null}
                 </div>
               )}
             </div>

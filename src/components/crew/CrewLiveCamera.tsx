@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Camera, CheckCircle2, LoaderCircle, MapPin, RefreshCw, RotateCcw, Smartphone, VideoOff } from 'lucide-react';
 import { Button, Dialog } from './CrewFieldUI';
 import { CAMERA_MAX_ACCURACY_METERS, CAMERA_MAX_DATA_URL, validateCameraEvidence, type CameraEvidence } from './crewCaptureEvidence';
+import { compressImageForUpload } from '../../utils/imageCompressor';
 
 interface Props { title?: string; onClose: () => void; onCapture: (value: CameraEvidence) => void; }
 
@@ -83,9 +84,10 @@ function getCapturePosition(): Promise<{ latitude: number; longitude: number; ac
 }
 
 function compressCanvasToJpeg(canvas: HTMLCanvasElement): string {
-  let jpeg = canvas.toDataURL('image/jpeg', 0.82);
-  for (const q of [0.7, 0.58, 0.45, 0.33, 0.25]) {
-    if (jpeg.length <= CAMERA_MAX_DATA_URL) break;
+  const targetMaxChars = Math.min(CAMERA_MAX_DATA_URL, 275_000);
+  let jpeg = canvas.toDataURL('image/jpeg', 0.72);
+  for (const q of [0.64, 0.56, 0.48, 0.4, 0.32]) {
+    if (jpeg.length <= targetMaxChars) break;
     jpeg = canvas.toDataURL('image/jpeg', q);
   }
   if (jpeg.length > CAMERA_MAX_DATA_URL || !jpeg.startsWith('data:image/jpeg;base64,/')) {
@@ -101,7 +103,7 @@ function captureJpeg(video: HTMLVideoElement): string {
     throw new Error('Kamera belum siap. Tunggu 1 detik atau gunakan tombol "Gunakan Kamera HP".');
   }
   const canvas = document.createElement('canvas');
-  const scale = Math.min(1, 1280 / Math.max(rawW, rawH));
+  const scale = Math.min(1, 1024 / Math.max(rawW, rawH));
   canvas.width = Math.max(1, Math.round(rawW * scale));
   canvas.height = Math.max(1, Math.round(rawH * scale));
   const ctx = canvas.getContext('2d', { alpha: false });
@@ -110,43 +112,14 @@ function captureJpeg(video: HTMLVideoElement): string {
   return compressCanvasToJpeg(canvas);
 }
 
-function convertFileToJpeg(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Gagal membaca file foto dari kamera HP.'));
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl) {
-        reject(new Error('Hasil foto kamera HP kosong.'));
-        return;
-      }
-      const img = new Image();
-      img.onerror = () => reject(new Error('Format gambar kamera HP tidak dapat diproses.'));
-      img.onload = () => {
-        try {
-          const rawW = img.naturalWidth || img.width || 800;
-          const rawH = img.naturalHeight || img.height || 600;
-          const scale = Math.min(1, 1280 / Math.max(rawW, rawH));
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.max(1, Math.round(rawW * scale));
-          canvas.height = Math.max(1, Math.round(rawH * scale));
-          const ctx = canvas.getContext('2d', { alpha: false });
-          if (!ctx) {
-            reject(new Error('Gagal mengompresi foto kamera HP.'));
-            return;
-          }
-          ctx.fillStyle = '#000000';
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          resolve(compressCanvasToJpeg(canvas));
-        } catch (err) {
-          reject(err);
-        }
-      };
-      img.src = dataUrl;
-    };
-    reader.readAsDataURL(file);
+async function convertFileToJpeg(file: File): Promise<string> {
+  const result = await compressImageForUpload(file, {
+    maxWidth: 1024,
+    maxHeight: 1024,
+    quality: 0.72,
+    maxTargetBytes: 200 * 1024
   });
+  return result.dataUrl;
 }
 
 export function CrewLiveCamera({ title = 'Kamera', onClose, onCapture }: Props) {
@@ -418,7 +391,7 @@ export function CrewLiveCamera({ title = 'Kamera', onClose, onCapture }: Props) 
       )}
       {locating && (
         <p className="flex items-center gap-2 text-sm! font-medium" role="status">
-          <MapPin size={18}/>Menyimpan foto &amp; titik GPS...
+          <MapPin size={18}/>Mengompresi &amp; menyimpan foto + GPS...
         </p>
       )}
 
@@ -426,7 +399,7 @@ export function CrewLiveCamera({ title = 'Kamera', onClose, onCapture }: Props) 
         {ready ? (
           <Button disabled={locating} loading={locating} onClick={() => void shutter()}>
             <Camera size={20}/>
-            {locating ? 'Menyimpan Foto...' : 'Ambil Foto'}
+            {locating ? 'Mengompresi & Menyimpan...' : 'Ambil Foto'}
           </Button>
         ) : (
           !opening && (

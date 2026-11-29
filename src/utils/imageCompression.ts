@@ -1,3 +1,5 @@
+import { compressImageForUpload } from './imageCompressor';
+
 export interface ImageCompressionOptions {
   maxWidth?: number;
   maxHeight?: number;
@@ -5,35 +7,17 @@ export interface ImageCompressionOptions {
   maxDataUrlLength?: number;
 }
 
-const DEFAULT_MAX_DATA_URL_LENGTH = 360_000;
-
-function readBlobAsDataUrl(file: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
-    reader.readAsDataURL(file);
-  });
-}
-
-function loadImageElement(src: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('Format gambar tidak didukung oleh browser.'));
-    img.src = src;
-  });
-}
+const DEFAULT_MAX_DATA_URL_LENGTH = 280_000;
 
 export function compressCanvasToJpegDataUrl(
   canvas: HTMLCanvasElement,
-  initialQuality = 0.75,
+  initialQuality = 0.72,
   maxDataUrlLength = DEFAULT_MAX_DATA_URL_LENGTH
 ): string {
   const candidates = Array.from(
-    new Set([initialQuality, 0.65, 0.55, 0.45, 0.35].filter(q => q <= initialQuality && q > 0))
+    new Set([initialQuality, 0.62, 0.52, 0.42, 0.35].filter(q => q <= initialQuality && q > 0))
   );
-  let output = canvas.toDataURL('image/jpeg', candidates[0] ?? 0.75);
+  let output = canvas.toDataURL('image/jpeg', candidates[0] ?? 0.72);
   for (const q of candidates.slice(1)) {
     if (output.length <= maxDataUrlLength) break;
     output = canvas.toDataURL('image/jpeg', q);
@@ -46,45 +30,23 @@ export function compressCanvasToJpegDataUrl(
 
 /**
  * Compresses camera / gallery photos client-side before upload:
- * resizes longest edge to max 1024px and encodes JPEG at quality ~0.75
- * so mobile 4G uploads shrink from ~2-5MB down to ~80-220KB.
+ * resizes longest edge to max 1024px and encodes JPEG at quality ~0.72
+ * so mobile 4G uploads shrink from ~3-8MB down to ~120-200KB.
  */
 export async function compressImageToJpeg(
   source: File | Blob | string,
   options: ImageCompressionOptions = {}
 ): Promise<string> {
-  const {
-    maxWidth = 1024,
-    maxHeight = 1024,
-    quality = 0.75,
-    maxDataUrlLength = DEFAULT_MAX_DATA_URL_LENGTH
-  } = options;
-
-  const rawDataUrl = typeof source === 'string' ? source : await readBlobAsDataUrl(source);
-  if (!rawDataUrl) {
-    throw new Error('Data gambar kosong.');
-  }
-
-  const img = await loadImageElement(rawDataUrl);
-  const srcWidth = img.naturalWidth || img.width || 800;
-  const srcHeight = img.naturalHeight || img.height || 600;
-  const scale = Math.min(1, maxWidth / srcWidth, maxHeight / srcHeight);
-  const targetWidth = Math.max(160, Math.round(srcWidth * scale));
-  const targetHeight = Math.max(160, Math.round(srcHeight * scale));
-
-  const canvas = document.createElement('canvas');
-  canvas.width = targetWidth;
-  canvas.height = targetHeight;
-
-  const ctx = canvas.getContext('2d', { alpha: false });
-  if (!ctx) {
-    throw new Error('Kanvas pemrosesan foto tidak tersedia.');
-  }
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, targetWidth, targetHeight);
-  ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
-
-  return compressCanvasToJpegDataUrl(canvas, quality, maxDataUrlLength);
+  const maxTargetBytes = options.maxDataUrlLength
+    ? Math.round((options.maxDataUrlLength * 3) / 4)
+    : 200 * 1024;
+  const result = await compressImageForUpload(source, {
+    maxWidth: options.maxWidth ?? 1024,
+    maxHeight: options.maxHeight ?? 1024,
+    quality: options.quality ?? 0.72,
+    maxTargetBytes
+  });
+  return result.dataUrl;
 }
 
 /**

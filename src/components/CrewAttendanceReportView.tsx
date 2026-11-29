@@ -20,13 +20,16 @@ import {
   ShieldCheck,
   Trash2,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  Loader2,
+  AlertCircle
 } from 'lucide-react';
 import { driverReportService, DriverHelperReport, getLocalDateStr } from '../services/driverReportService';
 import { logisticsStore } from '../services/store';
 import { Schedule } from '../types';
 import { useToast } from '../context/ToastContext';
 import { resolvePreciseCustomerGps } from '../utils/preciseCustomerGps';
+import { compressImageForUpload, formatBytesKb } from '../utils/imageCompressor';
 import { listenCrewChanged } from './crew/crewApi';
 
 interface CrewAttendanceReportViewProps {
@@ -100,6 +103,12 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
   const [formCustomerName, setFormCustomerName] = useState<string>('');
   const [formNotes, setFormNotes] = useState<string>('');
   const [formPhotoDataUrl, setFormPhotoDataUrl] = useState<string | null>(null);
+  const [isCompressingPhoto, setIsCompressingPhoto] = useState<boolean>(false);
+  const [photoCompressionLabel, setPhotoCompressionLabel] = useState<string>('');
+  const [isSavingAttendance, setIsSavingAttendance] = useState<boolean>(false);
+  const [saveAttendanceError, setSaveAttendanceError] = useState<string>('');
+  const [isLoadingModalPhoto, setIsLoadingModalPhoto] = useState<boolean>(false);
+  const [modalPhotoError, setModalPhotoError] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const crews = useMemo(() => logisticsStore.getCrews(), [storeTick]);
@@ -116,8 +125,42 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
     setFormCustomerName('');
     setFormNotes('');
     setFormPhotoDataUrl(null);
+    setIsCompressingPhoto(false);
+    setPhotoCompressionLabel('');
+    setSaveAttendanceError('');
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
+    }
+  };
+
+  const openAttendancePhotoModal = async (item: DriverHelperReport) => {
+    setSelectedPhotoModal(item);
+    setModalPhotoError('');
+    if (item.photoUrl || (item.photoUrls && item.photoUrls.length > 0)) {
+      setIsLoadingModalPhoto(false);
+      return;
+    }
+    if (!item.hasPhoto && !item.has_photo && !(item.photoCount && item.photoCount > 0)) {
+      setIsLoadingModalPhoto(false);
+      return;
+    }
+    setIsLoadingModalPhoto(true);
+    try {
+      const loaded = await driverReportService.fetchReportPhoto(item.id);
+      setSelectedPhotoModal(prev =>
+        prev && prev.id === item.id
+          ? {
+              ...prev,
+              photoUrl: loaded.photoUrl || prev.photoUrl,
+              photoUrls: loaded.photoUrls.length > 0 ? loaded.photoUrls : prev.photoUrls
+            }
+          : prev
+      );
+      loadAttendanceReports();
+    } catch (err: any) {
+      setModalPhotoError(err?.message || 'Gagal memuat foto absen dari MySQL.');
+    } finally {
+      setIsLoadingModalPhoto(false);
     }
   };
 
@@ -191,7 +234,7 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
   }, [allCustomerAttendanceReports]);
 
   const withPhotoCount = useMemo(
-    () => allCustomerAttendanceReports.filter(r => Boolean(r.photoUrl)).length,
+    () => allCustomerAttendanceReports.filter(r => Boolean(r.photoUrl || r.hasPhoto || r.has_photo)).length,
     [allCustomerAttendanceReports]
   );
 
@@ -479,34 +522,41 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
     );
   };
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setFormPhotoDataUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    setIsCompressingPhoto(true);
+    setPhotoCompressionLabel('');
+    setSaveAttendanceError('');
+    try {
+      const compressed = await compressImageForUpload(file, {
+        maxWidth: 1024,
+        maxHeight: 1024,
+        quality: 0.72,
+        maxTargetBytes: 200 * 1024
+      });
+      setFormPhotoDataUrl(compressed.dataUrl);
+      setPhotoCompressionLabel(
+        `Terkompresi ${formatBytesKb(compressed.compressedBytes)} (dari ${formatBytesKb(compressed.originalBytes)})`
+      );
+    } catch (err: any) {
+      setSaveAttendanceError(err?.message || 'Gagal mengompresi foto absen.');
+    } finally {
+      setIsCompressingPhoto(false);
+    }
   };
 
-  const handleCreateAttendance = (e: React.FormEvent) => {
+  const handleCreateAttendance = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingAttendance || isCompressingPhoto) return;
+    setSaveAttendanceError('');
     if (!formCustomerName.trim()) {
-      addNotification(
-        'sla_warning',
-        'Nama Pelanggan Wajib Diisi',
-        'Harap isi nama pelanggan atau toko tujuan kiriman.'
-      );
+      setSaveAttendanceError('Harap isi nama pelanggan atau toko tujuan kiriman.');
       return;
     }
     if (!formPhotoDataUrl) {
-      addNotification(
-        'sla_warning',
-        'Foto Bukti Absen Wajib Diunggah',
-        'Harap ambil atau unggah foto bukti kiriman di lokasi pelanggan.'
-      );
+      setSaveAttendanceError('Harap ambil atau unggah foto bukti kiriman di lokasi pelanggan.');
       return;
     }
 
@@ -520,32 +570,46 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
       formNotes.trim() || `Sudah tiba dan absen kiriman di pelanggan ${cleanCustomer}`
     }`;
 
-    driverReportService.addReport({
-      driverId: `drv-${Date.now()}`,
-      driverName: formDriverName.trim() || '-',
-      userRole: 'Driver',
-      helperName: formHelperName.trim() && formHelperName !== '-' ? formHelperName.trim() : undefined,
-      plateNumber: formPlateNumber.trim() || '-',
-      category: 'istirahat',
-      areaName: cleanArea,
-      customerOutletName: cleanCustomer,
-      notes: noteText,
-      photoUrl: formPhotoDataUrl,
-      latitude: preciseGps.latitude,
-      longitude: preciseGps.longitude,
-      gmapsUrl: preciseGps.gmapsUrl,
-      status: 'verified',
-      verifiedBy: currentUser?.fullName || 'Sistem Absen Kiriman'
-    });
-
-    resetAddForm();
-    setIsAddModalOpen(false);
-    loadAttendanceReports();
-    addNotification(
-      'delivery',
-      'Absen Kiriman Pelanggan Tersimpan',
-      `Data absen kiriman ke pelanggan "${cleanCustomer}" (${preciseGps.coordsFormatted}) berhasil dicatat.`
-    );
+    setIsSavingAttendance(true);
+    let createdReport: DriverHelperReport | null = null;
+    try {
+      createdReport = driverReportService.addReport({
+        driverId: `drv-${Date.now()}`,
+        driverName: formDriverName.trim() || '-',
+        userRole: 'Driver',
+        helperName: formHelperName.trim() && formHelperName !== '-' ? formHelperName.trim() : undefined,
+        plateNumber: formPlateNumber.trim() || '-',
+        category: 'istirahat',
+        areaName: cleanArea,
+        customerOutletName: cleanCustomer,
+        notes: noteText,
+        photoUrl: formPhotoDataUrl,
+        latitude: preciseGps.latitude,
+        longitude: preciseGps.longitude,
+        gmapsUrl: preciseGps.gmapsUrl,
+        status: 'verified',
+        verifiedBy: currentUser?.fullName || 'Sistem Absen Kiriman'
+      });
+      await driverReportService.pushReportToServerAsync(createdReport);
+      resetAddForm();
+      setIsAddModalOpen(false);
+      loadAttendanceReports();
+      addNotification(
+        'delivery',
+        'Absen Kiriman Pelanggan Tersimpan',
+        `Data absen kiriman ke pelanggan "${cleanCustomer}" (${preciseGps.coordsFormatted}) berhasil dicatat ke MySQL.`
+      );
+    } catch (err: any) {
+      if (createdReport) {
+        driverReportService.deleteReport(createdReport.id);
+        loadAttendanceReports();
+      }
+      setSaveAttendanceError(
+        err?.message || 'Gagal menyimpan absen pelanggan ke MySQL. Data form tetap aman, tekan Coba Lagi.'
+      );
+    } finally {
+      setIsSavingAttendance(false);
+    }
   };
 
   const handleExportCsv = () => {
@@ -1123,17 +1187,26 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
                                     src={item.photoUrl}
                                     alt={customerName}
                                     className="w-full h-full object-cover cursor-pointer group-hover:scale-105 transition"
-                                    onClick={() => setSelectedPhotoModal(item)}
+                                    onClick={() => void openAttendancePhotoModal(item)}
                                   />
                                   <button
                                     type="button"
-                                    onClick={() => setSelectedPhotoModal(item)}
+                                    onClick={() => void openAttendancePhotoModal(item)}
                                     className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white cursor-pointer"
                                     title="Perbesar Foto Absen Pelanggan"
                                   >
                                     <Eye className="w-4 h-4" />
                                   </button>
                                 </div>
+                              ) : item.hasPhoto || item.has_photo || (item.photoCount || 0) > 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void openAttendancePhotoModal(item)}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold cursor-pointer transition whitespace-nowrap"
+                                >
+                                  <Camera className="w-3.5 h-3.5" />
+                                  <span>Lihat Foto</span>
+                                </button>
                               ) : (
                                 <span className="text-slate-400 text-xs">-</span>
                               )}
@@ -1352,6 +1425,21 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
                     <span>Pilih / Ambil Foto</span>
                   </button>
                 </div>
+                {saveAttendanceError && (
+                  <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{saveAttendanceError}</span>
+                    </span>
+                    <button
+                      type="submit"
+                      className="px-2.5 py-1 rounded-md bg-white border border-rose-300 text-rose-700 hover:bg-rose-100 font-bold shrink-0 cursor-pointer"
+                    >
+                      Coba Lagi
+                    </button>
+                  </div>
+                )}
+
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -1360,23 +1448,36 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
                   onChange={handlePhotoUpload}
                   className="hidden"
                 />
-                {formPhotoDataUrl ? (
-                  <div className="relative rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-slate-950 h-40 flex items-center justify-center">
-                    <img
-                      src={formPhotoDataUrl}
-                      alt="Preview Bukti Absen"
-                      className="max-h-full w-auto object-contain"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFormPhotoDataUrl(null);
-                        if (fileInputRef.current) fileInputRef.current.value = '';
-                      }}
-                      className="absolute top-2 right-2 px-2.5 py-1 rounded-lg bg-slate-900/80 text-white text-[10px] font-bold hover:bg-slate-900 cursor-pointer"
-                    >
-                      Ganti Foto
-                    </button>
+                {isCompressingPhoto ? (
+                  <div className="border border-blue-200 bg-blue-50 rounded-xl p-4 text-center text-xs font-semibold text-blue-700 flex items-center justify-center gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Mengompresi foto agar unggahan cepat...</span>
+                  </div>
+                ) : formPhotoDataUrl ? (
+                  <div className="space-y-1.5">
+                    <div className="relative rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-slate-950 h-40 flex items-center justify-center">
+                      <img
+                        src={formPhotoDataUrl}
+                        alt="Preview Bukti Absen"
+                        className="max-h-full w-auto object-contain"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFormPhotoDataUrl(null);
+                          setPhotoCompressionLabel('');
+                          if (fileInputRef.current) fileInputRef.current.value = '';
+                        }}
+                        className="absolute top-2 right-2 px-2.5 py-1 rounded-lg bg-slate-900/80 text-white text-[10px] font-bold hover:bg-slate-900 cursor-pointer"
+                      >
+                        Ganti Foto
+                      </button>
+                    </div>
+                    {photoCompressionLabel && (
+                      <div className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1">
+                        {photoCompressionLabel}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div
@@ -1388,7 +1489,7 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
                       Klik untuk Ambil Foto Bukti Kiriman Pelanggan
                     </div>
                     <p className="text-[10px] text-slate-500 mt-0.5">
-                      Wajib melampirkan foto kiriman di lokasi pelanggan
+                      Otomatis dikompresi (~150 KB) sebelum dikirim ke MySQL
                     </p>
                   </div>
                 )}
@@ -1410,20 +1511,31 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
               <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
                 <button
                   type="button"
+                  disabled={isSavingAttendance}
                   onClick={() => {
                     resetAddForm();
                     setIsAddModalOpen(false);
                   }}
-                  className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-xs cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-xs cursor-pointer disabled:opacity-50"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-xs"
+                  disabled={isSavingAttendance || isCompressingPhoto}
+                  className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                 >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>Simpan Absen Pelanggan</span>
+                  {isSavingAttendance ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Menyimpan ke MySQL...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Simpan Absen Pelanggan</span>
+                    </>
+                  )}
                 </button>
               </div>
             </form>
@@ -1455,12 +1567,30 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
             </div>
 
             <div className="p-4 flex-1 overflow-y-auto flex flex-col items-center justify-center bg-black/40">
-              {selectedPhotoModal.photoUrl && (
+              {isLoadingModalPhoto ? (
+                <div className="py-12 flex flex-col items-center gap-2 text-xs text-slate-300">
+                  <Loader2 className="w-6 h-6 animate-spin text-blue-400" />
+                  <span>Memuat foto bukti absen dari MySQL...</span>
+                </div>
+              ) : modalPhotoError ? (
+                <div className="py-8 flex flex-col items-center gap-3 text-center">
+                  <p className="text-xs text-rose-300">{modalPhotoError}</p>
+                  <button
+                    type="button"
+                    onClick={() => selectedPhotoModal && void openAttendancePhotoModal(selectedPhotoModal)}
+                    className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Coba Lagi
+                  </button>
+                </div>
+              ) : selectedPhotoModal.photoUrl ? (
                 <img
                   src={selectedPhotoModal.photoUrl}
                   alt="Bukti Absen Kiriman"
                   className="max-h-[60vh] w-auto max-w-full rounded-xl object-contain border border-slate-800"
                 />
+              ) : (
+                <div className="py-8 text-xs text-slate-400">Foto bukti tidak tersedia</div>
               )}
               <div className="w-full mt-4 bg-slate-950 p-3.5 rounded-xl border border-slate-800 text-xs space-y-1.5">
                 {(() => {

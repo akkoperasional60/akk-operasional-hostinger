@@ -123,10 +123,10 @@ async function connectCrewSse() {
 
 export function canClaimLive(): boolean { return CREW_CLAIM_LIVE_ENABLED; }
 
-async function jsonRequest(url: string, method: string, body: any): Promise<any> {
+async function jsonRequest(url: string, method: string, body: any, timeoutMs = 8000): Promise<any> {
   const runFetch = async () => {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 8000);
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
       return await fetch(url, {
         method,
@@ -138,7 +138,7 @@ async function jsonRequest(url: string, method: string, body: any): Promise<any>
       });
     } catch (err: any) {
       if (err?.name === 'AbortError') {
-        throw new Error('Koneksi lambat (batas waktu 8000ms). Tekan Coba Lagi.');
+        throw new Error(`Koneksi lambat (batas waktu ${timeoutMs}ms). Tekan Coba Lagi.`);
       }
       throw err;
     } finally {
@@ -440,23 +440,33 @@ export async function markTask(
   }
   if (!isQaAccount(user)) {
     const gps = await freshGps();
-    await jsonRequest(`/api/crew-assignments/${encodeURIComponent(tripId)}/task`, 'POST', {
-      action: task,
-      gps,
-      ...(task === 'inspection' ? { checklist } : {}),
-      ...(task === 'waybill' && departureValidation ? { departureValidation } : {})
-    });
+    await jsonRequest(
+      `/api/crew-assignments/${encodeURIComponent(tripId)}/task`,
+      'POST',
+      {
+        action: task,
+        gps,
+        ...(task === 'inspection' ? { checklist } : {}),
+        ...(task === 'waybill' && departureValidation ? { departureValidation } : {})
+      },
+      10000
+    );
     if (task === 'inspection') {
       void driverChecklistService.syncFromServer(true);
     }
     notifyCrewChanged();
     return;
   }
-  const res = await jsonRequest(`/api/crew-qa/trips/${encodeURIComponent(tripId)}/action`, 'POST', {
-    action: task,
-    ...(task === 'inspection' ? { checklist } : {}),
-    ...(task === 'waybill' && departureValidation ? { departureValidation } : {})
-  });
+  const res = await jsonRequest(
+    `/api/crew-qa/trips/${encodeURIComponent(tripId)}/action`,
+    'POST',
+    {
+      action: task,
+      ...(task === 'inspection' ? { checklist } : {}),
+      ...(task === 'waybill' && departureValidation ? { departureValidation } : {})
+    },
+    10000
+  );
   if (task === 'inspection' && checklist) {
     const qaTrip = (await fetchQaTrips()).find(t => t.id === tripId) || res?.trip;
     if (qaTrip) {
@@ -670,43 +680,48 @@ export async function submitWorkReport(
   }
   const gps = evidence?.gps || gpsFix!;
   const resolvedPlate = live.schedule?.fleet?.plateNumber || live.fleetLabel;
-  await jsonRequest(`/api/crew-assignments/${encodeURIComponent(tripId)}/report`, 'POST', {
-    report: {
-      id: `crew-v68-${Date.now()}-${Math.random().toString(36).slice(2,8)}`,
-      scheduleId: tripId,
-      trackingNumber: live.trackingNumber,
-      driverName: live.driver?.name || '-',
-      helperName: live.helper?.name || '-',
-      userId: user.id,
-      userRole: slot === 'driver' ? 'Driver' : 'Helper',
-      reportType: kind,
-      type: kind,
-      area: live.area,
-      plateNumber: resolvedPlate,
-      notes: note.trim(),
-      note: note.trim(),
-      ...(kind === 'bbm' ? {
-        fuelLocation: extra?.fuelLocation || 'Farly',
-        fuelUrgentReason: extra?.fuelUrgentReason?.trim() || undefined
-      } : {}),
-      ...(mergedPhotos.length > 0 ? { photoUrls: mergedPhotos } : {}),
-      ...(cleanOutlet ? { customerOutletName: cleanOutlet } : {}),
-      ...(cleanInvoice ? { invoiceNumber: cleanInvoice } : {}),
-      ...(cleanItemName ? { issueItemName: cleanItemName } : {}),
-      ...(cleanItemQty ? { issueQty: cleanItemQty } : {}),
-      ...(cleanKendalaSub ? { kendalaSubType: cleanKendalaSub } : {}),
-      photoUrl: evidence?.photo || mergedPhotos[0] || '',
-      photoSource: evidence ? evidence.source : 'manifest_no_photo',
-      photoCapturedAt: evidence?.capturedAt || manifestCapturedAt,
-      gpsCapturedAt: evidence?.gpsCapturedAt || manifestCapturedAt,
-      gpsLatitude: gps.latitude,
-      gpsLongitude: gps.longitude,
-      gpsAccuracy: gps.accuracy,
-      timestamp: new Date().toISOString(),
-      status: 'submitted',
-      source: 'crew_v65'
-    }
-  });
+  await jsonRequest(
+    `/api/crew-assignments/${encodeURIComponent(tripId)}/report`,
+    'POST',
+    {
+      report: {
+        id: `crew-v68-${Date.now()}-${Math.random().toString(36).slice(2,8)}`,
+        scheduleId: tripId,
+        trackingNumber: live.trackingNumber,
+        driverName: live.driver?.name || '-',
+        helperName: live.helper?.name || '-',
+        userId: user.id,
+        userRole: slot === 'driver' ? 'Driver' : 'Helper',
+        reportType: kind,
+        type: kind,
+        area: live.area,
+        plateNumber: resolvedPlate,
+        notes: note.trim(),
+        note: note.trim(),
+        ...(kind === 'bbm' ? {
+          fuelLocation: extra?.fuelLocation || 'Farly',
+          fuelUrgentReason: extra?.fuelUrgentReason?.trim() || undefined
+        } : {}),
+        ...(mergedPhotos.length > 0 ? { photoUrls: mergedPhotos } : {}),
+        ...(cleanOutlet ? { customerOutletName: cleanOutlet } : {}),
+        ...(cleanInvoice ? { invoiceNumber: cleanInvoice } : {}),
+        ...(cleanItemName ? { issueItemName: cleanItemName } : {}),
+        ...(cleanItemQty ? { issueQty: cleanItemQty } : {}),
+        ...(cleanKendalaSub ? { kendalaSubType: cleanKendalaSub } : {}),
+        photoUrl: evidence?.photo || mergedPhotos[0] || '',
+        photoSource: evidence ? evidence.source : 'manifest_no_photo',
+        photoCapturedAt: evidence?.capturedAt || manifestCapturedAt,
+        gpsCapturedAt: evidence?.gpsCapturedAt || manifestCapturedAt,
+        gpsLatitude: gps.latitude,
+        gpsLongitude: gps.longitude,
+        gpsAccuracy: gps.accuracy,
+        timestamp: new Date().toISOString(),
+        status: 'submitted',
+        source: 'crew_v65'
+      }
+    },
+    10000
+  );
   void driverReportService.syncWithServer(true);
   notifyCrewChanged();
 }

@@ -23,6 +23,7 @@ import {
   extractExifFromFile,
   drawExifMetadataOnCanvas
 } from '../utils/exifMetadata';
+import { compressImageForUpload } from '../utils/imageCompressor';
 
 function calculateDistanceMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371e3;
@@ -585,33 +586,23 @@ export const DriverPodCameraModal: React.FC<DriverPodCameraModalProps> = ({
     setCameraError(null);
     extractExifFromFile(file)
       .catch(() => createExifMetadataFromDate(new Date(), 'CAMERA_CAPTURE_SENSOR'))
-      .then(exifMeta => {
-        const reader = new FileReader();
-        reader.onerror = () => {
-          setIsProcessing(false);
-          setCameraError('Gagal membaca file foto dari perangkat. Silakan coba ulangi.');
-        };
-        reader.onload = () => {
+      .then(async exifMeta => {
+        try {
+          const compressed = await compressImageForUpload(file, {
+            maxWidth: 1024,
+            maxHeight: 1024,
+            quality: 0.72,
+            maxTargetBytes: 200 * 1024
+          });
           const img = new Image();
           img.onerror = () => {
             setIsProcessing(false);
             setCameraError('Format foto tidak didukung. Silakan pilih atau ambil foto ulang.');
           };
           img.onload = () => {
+            const w = img.width || compressed.width || 800;
+            const h = img.height || compressed.height || 600;
             const canvas = document.createElement('canvas');
-            // Limit max dimension to 800px for compact storage & fast upload
-            const maxDim = 800;
-            let w = img.width || 800;
-            let h = img.height || 600;
-            if (w > maxDim || h > maxDim) {
-              if (w > h) {
-                h = Math.round((h * maxDim) / w);
-                w = maxDim;
-              } else {
-                w = Math.round((w * maxDim) / h);
-                h = maxDim;
-              }
-            }
             canvas.width = w;
             canvas.height = h;
 
@@ -620,7 +611,7 @@ export const DriverPodCameraModal: React.FC<DriverPodCameraModalProps> = ({
               ctx.drawImage(img, 0, 0, w, h);
               const now = new Date();
               stampWatermark(ctx, w, h, now, exifMeta);
-              const dataUrl = canvas.toDataURL('image/jpeg', 0.58);
+              const dataUrl = canvas.toDataURL('image/jpeg', 0.65);
               setCapturedImage(dataUrl);
               setCapturedExif(exifMeta);
               setCapturedTimestamp(now.toISOString());
@@ -628,9 +619,11 @@ export const DriverPodCameraModal: React.FC<DriverPodCameraModalProps> = ({
             }
             setIsProcessing(false);
           };
-          img.src = reader.result as string;
-        };
-        reader.readAsDataURL(file);
+          img.src = compressed.dataUrl;
+        } catch {
+          setIsProcessing(false);
+          setCameraError('Gagal membaca atau mengompresi file foto dari perangkat. Silakan coba ulangi.');
+        }
       });
     e.target.value = '';
   };

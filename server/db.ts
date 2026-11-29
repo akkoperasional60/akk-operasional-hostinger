@@ -7,7 +7,7 @@ let pool: mysql.Pool | null = null;
 let circuitOpenUntil = 0;
 let consecutiveFailures = 0;
 let localLoopbackRefusedInPreview = false;
-const CIRCUIT_BREAKER_COOLDOWN_MS = 20000;
+const CIRCUIT_BREAKER_COOLDOWN_MS = 5000;
 
 function isPreviewOrCloudRun(): boolean {
   return Boolean(process.env.K_SERVICE) || process.env.NODE_ENV !== 'production';
@@ -43,16 +43,42 @@ export function resetCircuitBreaker(): void {
   localLoopbackRefusedInPreview = false;
 }
 
+async function resetPoolQuietly(): Promise<void> {
+  const prev = pool;
+  pool = null;
+  if (prev) {
+    try {
+      await prev.end();
+    } catch {}
+  }
+}
+
+function isTransientConnectionError(err: any): boolean {
+  const errCode = String(err?.code || '');
+  const errMsg = String(err?.message || '').toLowerCase();
+  return (
+    errCode === 'PROTOCOL_CONNECTION_LOST' ||
+    errCode === 'ECONNRESET' ||
+    errCode === 'EPIPE' ||
+    errCode === 'ER_SERVER_SHUTDOWN' ||
+    errCode === 'ETIMEDOUT' ||
+    errCode === 'ECONNREFUSED' ||
+    errCode === 'PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR' ||
+    errMsg.includes('connection lost') ||
+    errMsg.includes('pool is closed') ||
+    errMsg.includes('closed state') ||
+    errMsg.includes('econnreset')
+  );
+}
+
 function handleConnectionFailure(err: any): void {
   consecutiveFailures++;
   const errCode = String(err?.code || '');
   const errMsg = String(err?.message || '');
   const isConnErr =
-    errCode === 'ECONNREFUSED' ||
-    errCode === 'ETIMEDOUT' ||
+    isTransientConnectionError(err) ||
     errCode === 'ENOTFOUND' ||
     errCode === 'EHOSTUNREACH' ||
-    errMsg.includes('ECONNREFUSED') ||
     errMsg.includes('connect');
 
   if (isConnErr && isPreviewOrCloudRun() && isLoopbackDbHost()) {
@@ -61,11 +87,11 @@ function handleConnectionFailure(err: any): void {
     return;
   }
 
-  if (isConnErr || consecutiveFailures >= 2) {
+  if (isConnErr && consecutiveFailures >= 4) {
     circuitOpenUntil = Date.now() + CIRCUIT_BREAKER_COOLDOWN_MS;
     if (!isPreviewOrCloudRun()) {
       console.warn(
-        `[Database] Koneksi terganggu (${errMsg || errCode}). Cooldown aktif ${CIRCUIT_BREAKER_COOLDOWN_MS / 1000}s.`
+        `[Database] Koneksi terputus (${errMsg || errCode}). Pool akan mencoba menyambung ulang otomatis.`
       );
     }
   }
@@ -98,33 +124,60 @@ export function getDbPool(): mysql.Pool {
     user,
     password,
     waitForConnections: true,
-    connectionLimit: 10,
+    connectionLimit: 15,
+    maxIdle: 10,
+    idleTimeout: 60000,
     queueLimit: 0,
-    connectTimeout: 2500,
+    connectTimeout: 4000,
     enableKeepAlive: true,
-    keepAliveInitialDelay: 0,
+    keepAliveInitialDelay: 10000,
     charset: 'utf8mb4'
+  });
+
+  // Auto-recover pool if MySQL drops idle connections
+  (pool as any).on?.('error', (poolErr: any) => {
+    if (isTransientConnectionError(poolErr)) {
+      void resetPoolQuietly();
+    }
   });
 
   return pool;
 }
 
 export async function query<T = any>(sql: string, params: any[] = []): Promise<T> {
+  if (localLoopbackRefusedInPreview && isPreviewOrCloudRun()) {
+    throw new Error('Database lokal preview belum tersedia.');
+  }
   if (isCircuitOpen()) {
-    throw new Error('Circuit breaker database aktif sementara. Klik "Coba Hubungkan Ulang" atau periksa konfigurasi MySQL.');
+    // Allow automatic half-open probe instead of blocking indefinitely
+    circuitOpenUntil = 0;
   }
 
-  try {
-    const p = getDbPool();
-    const [rows] = await p.execute(sql, params);
-    consecutiveFailures = 0;
-    circuitOpenUntil = 0;
-    localLoopbackRefusedInPreview = false;
-    return rows as T;
-  } catch (err: any) {
-    handleConnectionFailure(err);
-    throw err;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const p = getDbPool();
+      const [rows] = await p.execute(sql, params);
+      consecutiveFailures = 0;
+      circuitOpenUntil = 0;
+      localLoopbackRefusedInPreview = false;
+      return rows as T;
+    } catch (err: any) {
+      const shouldRetry =
+        attempt === 0 &&
+        isTransientConnectionError(err) &&
+        !(isPreviewOrCloudRun() && isLoopbackDbHost());
+
+      if (shouldRetry) {
+        await resetPoolQuietly();
+        continue;
+      }
+
+      handleConnectionFailure(err);
+      throw err;
+    }
   }
+
+  throw new Error('Gagal mengeksekusi query database MySQL.');
 }
 
 export async function testConnection(): Promise<{ success: boolean; configured: boolean; message: string }> {
@@ -136,6 +189,7 @@ export async function testConnection(): Promise<{ success: boolean; configured: 
     };
   }
   try {
+    resetCircuitBreaker();
     const p = getDbPool();
     const connection = await p.getConnection();
     await connection.ping();
@@ -151,6 +205,7 @@ export async function testConnection(): Promise<{ success: boolean; configured: 
       message: `Connected successfully at ${host}:${port}`
     };
   } catch (err: any) {
+    await resetPoolQuietly();
     handleConnectionFailure(err);
     return {
       success: false,

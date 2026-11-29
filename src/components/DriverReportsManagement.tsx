@@ -40,7 +40,8 @@ import {
   LogOut,
   Trash2,
   ChevronDown,
-  FileCheck2
+  FileCheck2,
+  Loader2
 } from 'lucide-react';
 import { driverReportService, DriverHelperReport, getLocalDateStr } from '../services/driverReportService';
 import { SchedulePortalValidationReport } from './SchedulePortalValidationReport';
@@ -325,6 +326,8 @@ export const DriverReportsManagement: React.FC = () => {
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'kendala_umum' | 'antri_customer'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'verified' | 'follow_up' | 'resolved'>('all');
   const [selectedPhotoModal, setSelectedPhotoModal] = useState<DriverHelperReport | null>(null);
+  const [isLoadingModalPhoto, setIsLoadingModalPhoto] = useState(false);
+  const [modalPhotoError, setModalPhotoError] = useState('');
   const [revealedPinIds, setRevealedPinIds] = useState<Record<string, boolean>>({});
 
   // Calendar Date Filter State: Fokus Pertanggal saat diklik
@@ -439,6 +442,39 @@ export const DriverReportsManagement: React.FC = () => {
           setCalendarYear(dObj.getFullYear());
         }
       }
+    }
+  };
+
+  const openReportPhotoModal = async (rep: DriverHelperReport) => {
+    setSelectedPhotoModal(rep);
+    setModalPhotoError('');
+    const hasLoadedImage = Boolean(rep.photoUrl || (rep.photoUrls && rep.photoUrls.length > 0));
+    if (hasLoadedImage) {
+      setIsLoadingModalPhoto(false);
+      return;
+    }
+    const hasRemotePhoto = Boolean(rep.hasPhoto || rep.has_photo || (rep.photoCount && rep.photoCount > 0));
+    if (!hasRemotePhoto) {
+      setIsLoadingModalPhoto(false);
+      return;
+    }
+    setIsLoadingModalPhoto(true);
+    try {
+      const loaded = await driverReportService.fetchReportPhoto(rep.id);
+      setSelectedPhotoModal(prev =>
+        prev && prev.id === rep.id
+          ? {
+              ...prev,
+              photoUrl: loaded.photoUrl || prev.photoUrl,
+              photoUrls: loaded.photoUrls.length > 0 ? loaded.photoUrls : prev.photoUrls
+            }
+          : prev
+      );
+      loadReports();
+    } catch (err: any) {
+      setModalPhotoError(err?.message || 'Gagal memuat foto laporan dari MySQL.');
+    } finally {
+      setIsLoadingModalPhoto(false);
     }
   };
 
@@ -2160,7 +2196,7 @@ export const DriverReportsManagement: React.FC = () => {
                   const rows = fuelReportsList.map(r => {
                     const loc = resolveFuelLocation(r);
                     const areaKirim = resolveFuelAreaKirim(r);
-                    const photoCnt = r.photoUrls?.length || (r.photoUrl ? 1 : 0);
+                    const photoCnt = r.photoUrls?.length || (r.photoUrl ? 1 : 0) || r.photoCount || (r.hasPhoto || r.has_photo ? 1 : 0);
                     return [
                       r.date || getLocalDateStr(r.timestamp),
                       new Date(r.timestamp).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
@@ -2280,7 +2316,7 @@ export const DriverReportsManagement: React.FC = () => {
                     fuelReportsList.map((rep, idx) => {
                       const loc = resolveFuelLocation(rep);
                       const areaKirim = resolveFuelAreaKirim(rep);
-                      const fuelPhotoCount = rep.photoUrls?.length || (rep.photoUrl ? 1 : 0);
+                      const fuelPhotoCount = rep.photoUrls?.length || (rep.photoUrl ? 1 : 0) || rep.photoCount || (rep.hasPhoto || rep.has_photo ? 1 : 0);
                       return (
                         <tr key={rep.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition">
                           <td className="py-3.5 px-4 text-center font-mono text-slate-500 font-semibold">{idx + 1}</td>
@@ -2324,7 +2360,7 @@ export const DriverReportsManagement: React.FC = () => {
                             {fuelPhotoCount > 0 ? (
                               <button
                                 type="button"
-                                onClick={() => setSelectedPhotoModal(rep)}
+                                onClick={() => void openReportPhotoModal(rep)}
                                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 text-xs font-bold cursor-pointer transition"
                               >
                                 <Camera className="w-3.5 h-3.5" />
@@ -3429,17 +3465,26 @@ export const DriverReportsManagement: React.FC = () => {
                                   src={item.photoUrl}
                                   alt="Bukti Kiriman"
                                   className="w-full h-full object-cover cursor-pointer group-hover:scale-105 transition"
-                                  onClick={() => setSelectedPhotoModal(item)}
+                                  onClick={() => void openReportPhotoModal(item)}
                                 />
                                 <button
                                   type="button"
-                                  onClick={() => setSelectedPhotoModal(item)}
+                                  onClick={() => void openReportPhotoModal(item)}
                                   className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white"
                                   title="Perbesar foto"
                                 >
                                   <Eye className="w-4 h-4" />
                                 </button>
                               </div>
+                            ) : item.hasPhoto || item.has_photo || (item.photoCount || 0) > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => void openReportPhotoModal(item)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 text-xs font-semibold cursor-pointer transition whitespace-nowrap"
+                              >
+                                <Camera className="w-3.5 h-3.5" />
+                                <span>Lihat Foto</span>
+                              </button>
                             ) : (
                               <span className="text-xs text-slate-400">—</span>
                             )}
@@ -3699,7 +3744,23 @@ export const DriverReportsManagement: React.FC = () => {
             </div>
 
             <div className="p-4 flex-1 overflow-y-auto flex flex-col items-center justify-center bg-black/40 space-y-3">
-              {selectedPhotoModal.photoUrls && selectedPhotoModal.photoUrls.length > 1 ? (
+              {isLoadingModalPhoto ? (
+                <div className="p-10 flex flex-col items-center gap-2 text-xs text-slate-300">
+                  <Loader2 className="w-6 h-6 animate-spin text-blue-400" />
+                  <span>Memuat foto bukti dari MySQL...</span>
+                </div>
+              ) : modalPhotoError ? (
+                <div className="p-8 flex flex-col items-center gap-3 text-center">
+                  <p className="text-xs text-rose-300">{modalPhotoError}</p>
+                  <button
+                    type="button"
+                    onClick={() => selectedPhotoModal && void openReportPhotoModal(selectedPhotoModal)}
+                    className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Coba Lagi
+                  </button>
+                </div>
+              ) : selectedPhotoModal.photoUrls && selectedPhotoModal.photoUrls.length > 1 ? (
                 <div className="w-full space-y-3">
                   <div className="flex items-center justify-between px-1">
                     <span className="text-xs font-black text-amber-400">

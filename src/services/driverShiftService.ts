@@ -3,6 +3,7 @@ import { DriverShiftCheckin, ShiftVerificationMethod } from '../types';
 import { driverReportService, getLocalDateStr } from './driverReportService';
 import { logisticsStore } from './store';
 import { getUserRoleDisplayTitle } from '../utils/rbac';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout';
 
 const SHIFTS_STORAGE_KEY = 'akk_driver_shifts_v2';
 const PINS_STORAGE_KEY = 'akk_driver_pins_v2';
@@ -101,25 +102,13 @@ function isSameDriverIdentity(
 class DriverShiftService {
   private memoryShifts: DriverShiftCheckin[] | null = null;
   private memoryPins: Record<string, string> | null = null;
-  private isSyncing = false;
+  private inFlightSyncMap = new Map<string, Promise<void>>();
 
   constructor() {
     if (typeof window !== 'undefined') {
       try {
-        const legacyShifts = localStorage.getItem(SHIFTS_STORAGE_KEY);
-        if (legacyShifts) {
-          const parsed = JSON.parse(legacyShifts);
-          if (Array.isArray(parsed)) {
-            this.memoryShifts = parsed;
-          }
+        if (typeof localStorage !== 'undefined') {
           localStorage.removeItem(SHIFTS_STORAGE_KEY);
-        }
-        const legacyPins = localStorage.getItem(PINS_STORAGE_KEY);
-        if (legacyPins) {
-          const parsedPins = JSON.parse(legacyPins);
-          if (parsedPins && typeof parsedPins === 'object') {
-            this.memoryPins = parsedPins;
-          }
           localStorage.removeItem(PINS_STORAGE_KEY);
         }
         if (typeof sessionStorage !== 'undefined') {
@@ -147,82 +136,96 @@ class DriverShiftService {
     return headers;
   }
 
-  public async syncFromServer(): Promise<void> {
-    if (typeof window === 'undefined' || typeof fetch === 'undefined' || this.isSyncing) return;
-    this.isSyncing = true;
-    try {
-      const res = await fetch('/api/driver-shifts', {
-        credentials: 'include',
-        headers: this.getAuthHeaders()
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      const prevSig = JSON.stringify(
-        (this.memoryShifts || []).map(
-          s => `${s.id}:${s.status}:${s.checkinRole}:${s.driverName}:${s.pairedDriverName || ''}:${s.helper1Name || ''}:${s.helper2Name || ''}:${s.selectedArea || ''}:${s.plateNumber || ''}:${s.checklistCompletedAt || ''}:${s.gateOutAt || ''}:${s.arrivedAtWarehouseAt || ''}`
-        )
-      );
-      if (Array.isArray(data?.shifts)) {
-        const prevMap = new Map<string, DriverShiftCheckin>();
-        for (const prevS of this.memoryShifts || []) {
-          if (prevS && prevS.id) {
-            prevMap.set(String(prevS.id), normalizeShiftRecord(prevS));
-          }
-        }
-        const mergedMap = new Map<string, DriverShiftCheckin>();
-        for (const rawS of [...data.shifts, ...(this.memoryShifts || [])]) {
-          if (!rawS || !rawS.id) continue;
-          const sid = String(rawS.id);
-          const normIncoming = normalizeShiftRecord(rawS);
-          const prevLocal = prevMap.get(sid);
-          if (!mergedMap.has(sid)) {
-            if (prevLocal) {
-              const localIsCheckedOut = prevLocal.status === 'checked_out';
-              const incomingIsCheckedOut = normIncoming.status === 'checked_out';
-              if (localIsCheckedOut && !incomingIsCheckedOut) {
-                mergedMap.set(sid, {
-                  ...normIncoming,
-                  status: 'checked_out',
-                  arrivedAtWarehouseAt: prevLocal.arrivedAtWarehouseAt || normIncoming.arrivedAtWarehouseAt,
-                  gateOutAt: prevLocal.gateOutAt || normIncoming.gateOutAt,
-                  checklistCompletedAt: prevLocal.checklistCompletedAt || normIncoming.checklistCompletedAt,
-                  securityValidatedAt: prevLocal.securityValidatedAt || normIncoming.securityValidatedAt,
-                  securityValidatedBy: prevLocal.securityValidatedBy || normIncoming.securityValidatedBy,
-                  notes: prevLocal.notes || normIncoming.notes
-                });
-              } else {
-                mergedMap.set(sid, {
-                  ...normIncoming,
-                  arrivedAtWarehouseAt: normIncoming.arrivedAtWarehouseAt || prevLocal.arrivedAtWarehouseAt,
-                  gateOutAt: normIncoming.gateOutAt || prevLocal.gateOutAt,
-                  checklistCompletedAt: normIncoming.checklistCompletedAt || prevLocal.checklistCompletedAt,
-                  securityValidatedAt: normIncoming.securityValidatedAt || prevLocal.securityValidatedAt,
-                  securityValidatedBy: normIncoming.securityValidatedBy || prevLocal.securityValidatedBy
-                });
-              }
-            } else {
-              mergedMap.set(sid, normIncoming);
+  public async syncFromServer(opts?: { date?: string; branchId?: string }): Promise<void> {
+    if (typeof window === 'undefined' || typeof fetch === 'undefined') return;
+    const params = new URLSearchParams();
+    if (opts?.date) params.set('date', opts.date);
+    if (opts?.branchId && opts.branchId !== 'ALL') params.set('branchId', opts.branchId);
+    const qs = params.toString();
+    const requestUrl = qs ? `/api/driver-shifts?${qs}` : '/api/driver-shifts';
+
+    const existingPromise = this.inFlightSyncMap.get(requestUrl);
+    if (existingPromise) return existingPromise;
+
+    const run = (async () => {
+      try {
+        const res = await fetchWithTimeout(requestUrl, {
+          credentials: 'include',
+          headers: this.getAuthHeaders(),
+          timeoutMs: 8000
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        const prevSig = JSON.stringify(
+          (this.memoryShifts || []).map(
+            s => `${s.id}:${s.status}:${s.checkinRole}:${s.driverName}:${s.pairedDriverName || ''}:${s.helper1Name || ''}:${s.helper2Name || ''}:${s.selectedArea || ''}:${s.plateNumber || ''}:${s.checklistCompletedAt || ''}:${s.gateOutAt || ''}:${s.arrivedAtWarehouseAt || ''}`
+          )
+        );
+        if (Array.isArray(data?.shifts)) {
+          const prevMap = new Map<string, DriverShiftCheckin>();
+          for (const prevS of this.memoryShifts || []) {
+            if (prevS && prevS.id) {
+              prevMap.set(String(prevS.id), normalizeShiftRecord(prevS));
             }
           }
+          const mergedMap = new Map<string, DriverShiftCheckin>();
+          for (const rawS of [...data.shifts, ...(this.memoryShifts || [])]) {
+            if (!rawS || !rawS.id) continue;
+            const sid = String(rawS.id);
+            const normIncoming = normalizeShiftRecord(rawS);
+            const prevLocal = prevMap.get(sid);
+            if (!mergedMap.has(sid)) {
+              if (prevLocal) {
+                const localIsCheckedOut = prevLocal.status === 'checked_out';
+                const incomingIsCheckedOut = normIncoming.status === 'checked_out';
+                if (localIsCheckedOut && !incomingIsCheckedOut) {
+                  mergedMap.set(sid, {
+                    ...normIncoming,
+                    status: 'checked_out',
+                    arrivedAtWarehouseAt: prevLocal.arrivedAtWarehouseAt || normIncoming.arrivedAtWarehouseAt,
+                    gateOutAt: prevLocal.gateOutAt || normIncoming.gateOutAt,
+                    checklistCompletedAt: prevLocal.checklistCompletedAt || normIncoming.checklistCompletedAt,
+                    securityValidatedAt: prevLocal.securityValidatedAt || normIncoming.securityValidatedAt,
+                    securityValidatedBy: prevLocal.securityValidatedBy || normIncoming.securityValidatedBy,
+                    notes: prevLocal.notes || normIncoming.notes
+                  });
+                } else {
+                  mergedMap.set(sid, {
+                    ...normIncoming,
+                    arrivedAtWarehouseAt: normIncoming.arrivedAtWarehouseAt || prevLocal.arrivedAtWarehouseAt,
+                    gateOutAt: normIncoming.gateOutAt || prevLocal.gateOutAt,
+                    checklistCompletedAt: normIncoming.checklistCompletedAt || prevLocal.checklistCompletedAt,
+                    securityValidatedAt: normIncoming.securityValidatedAt || prevLocal.securityValidatedAt,
+                    securityValidatedBy: normIncoming.securityValidatedBy || prevLocal.securityValidatedBy
+                  });
+                }
+              } else {
+                mergedMap.set(sid, normIncoming);
+              }
+            }
+          }
+          this.memoryShifts = Array.from(mergedMap.values())
+            .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+            .slice(0, 150);
         }
-        this.memoryShifts = Array.from(mergedMap.values())
-          .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
-          .slice(0, 150);
+        if (data?.pins && typeof data.pins === 'object') {
+          this.memoryPins = { ...(this.memoryPins || {}), ...data.pins };
+        }
+        const nextSig = JSON.stringify(
+          (this.memoryShifts || []).map(
+            s => `${s.id}:${s.status}:${s.checkinRole}:${s.driverName}:${s.pairedDriverName || ''}:${s.helper1Name || ''}:${s.helper2Name || ''}:${s.selectedArea || ''}:${s.plateNumber || ''}:${s.checklistCompletedAt || ''}:${s.gateOutAt || ''}:${s.arrivedAtWarehouseAt || ''}`
+          )
+        );
+        if (typeof window !== 'undefined' && prevSig !== nextSig) {
+          window.dispatchEvent(new CustomEvent('driver-shift-updated', { detail: { changed: true } }));
+        }
+      } catch {} finally {
+        this.inFlightSyncMap.delete(requestUrl);
       }
-      if (data?.pins && typeof data.pins === 'object') {
-        this.memoryPins = { ...(this.memoryPins || {}), ...data.pins };
-      }
-      const nextSig = JSON.stringify(
-        (this.memoryShifts || []).map(
-          s => `${s.id}:${s.status}:${s.checkinRole}:${s.driverName}:${s.pairedDriverName || ''}:${s.helper1Name || ''}:${s.helper2Name || ''}:${s.selectedArea || ''}:${s.plateNumber || ''}:${s.checklistCompletedAt || ''}:${s.gateOutAt || ''}:${s.arrivedAtWarehouseAt || ''}`
-        )
-      );
-      if (typeof window !== 'undefined' && prevSig !== nextSig) {
-        window.dispatchEvent(new CustomEvent('driver-shift-updated', { detail: { changed: true } }));
-      }
-    } catch {} finally {
-      this.isSyncing = false;
-    }
+    })();
+
+    this.inFlightSyncMap.set(requestUrl, run);
+    return run;
   }
 
   private async persistShiftsToServer(shifts: DriverShiftCheckin[]): Promise<boolean> {
@@ -230,10 +233,11 @@ class DriverShiftService {
     this.memoryShifts = trimmed;
     if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
       try {
-        const res = await fetch('/api/driver-shifts', {
+        const res = await fetchWithTimeout('/api/driver-shifts', {
           method: 'POST',
           credentials: 'include',
           headers: this.getAuthHeaders(),
+          timeoutMs: 8000,
           body: JSON.stringify({ shifts: trimmed })
         });
         return res.ok;

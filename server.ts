@@ -1,4 +1,5 @@
 import express from "express";
+import compression from "compression";
 import path from "path";
 import fs from "fs";
 import crypto from "crypto";
@@ -6,7 +7,7 @@ import zlib from "zlib";
 import dotenv from "dotenv";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import * as XLSX from "xlsx";
-import { query as mysqlQuery, testConnection as testMysqlConnection, isDatabaseConfigured, resetCircuitBreaker as resetMysqlCircuitBreaker, isCircuitOpen as isMysqlCircuitOpen } from "./server/db";
+import { query as mysqlQuery, getDbPool, testConnection as testMysqlConnection, isDatabaseConfigured, resetCircuitBreaker as resetMysqlCircuitBreaker, isCircuitOpen as isMysqlCircuitOpen } from "./server/db";
 import { registerCrewClaimRoutes } from './server/crewClaims';
 import { registerCrewQaRoutes, setCrewQaChangedListener } from './server/crewQa';
 
@@ -167,6 +168,17 @@ Silakan gunakan data pada Dashboard/Jadwal/Armada yang berasal dari Hostinger My
 async function startServer() {
   const app = express();
 
+  app.use(
+    compression({
+      threshold: 1024,
+      filter: (req, res) => {
+        if (String(req.headers.accept || '').includes('text/event-stream')) {
+          return false;
+        }
+        return compression.filter(req, res);
+      }
+    })
+  );
   app.use(express.json({ limit: '100mb' }));
   app.use(express.urlencoded({ limit: '35mb', extended: true }));
 
@@ -1308,6 +1320,31 @@ async function startServer() {
         await mysqlQuery("ALTER TABLE fuel_logs ADD COLUMN payload_json LONGTEXT NULL");
       }
     } catch {}
+
+    // Pastikan kolom & composite index performa untuk query cepat berdasarkan tanggal dan cabang
+    const safeAlterOrIndex: string[] = [
+      "ALTER TABLE fuel_logs ADD COLUMN log_date DATE NULL",
+      "ALTER TABLE fuel_logs ADD COLUMN cabang_id VARCHAR(64) NULL",
+      "UPDATE fuel_logs SET log_date = DATE(logged_at) WHERE log_date IS NULL AND logged_at IS NOT NULL",
+      "CREATE INDEX idx_date_branch ON fuel_logs (log_date, cabang_id)",
+      "CREATE INDEX idx_fuel_logged_at_fleet ON fuel_logs (logged_at, fleet_id)",
+      "ALTER TABLE schedules ADD COLUMN schedule_date DATE NULL",
+      "ALTER TABLE schedules ADD COLUMN cabang_id VARCHAR(64) NULL",
+      "UPDATE schedules SET schedule_date = DATE(departure_date) WHERE schedule_date IS NULL AND departure_date IS NOT NULL",
+      "CREATE INDEX idx_schedule_date ON schedules (schedule_date, cabang_id)",
+      "CREATE INDEX idx_schedules_dep_status ON schedules (departure_date, status)",
+      "ALTER TABLE attendance ADD COLUMN cabang_id VARCHAR(64) NULL",
+      "CREATE INDEX idx_attendance_date_branch ON attendance (date, cabang_id)",
+      "ALTER TABLE fleet_maintenance_costs ADD COLUMN cabang_id VARCHAR(64) NULL",
+      "CREATE INDEX idx_fmc_date_branch ON fleet_maintenance_costs (service_date, cabang_id)"
+    ];
+    for (const ddl of safeAlterOrIndex) {
+      try {
+        await mysqlQuery(ddl);
+      } catch {
+        // Ignore if column or index already exists
+      }
+    }
   };
 
   const ensureBootstrapAdmin = async (): Promise<void> => {
@@ -3688,15 +3725,73 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
     }
   };
 
-  app.get("/api/driver-shifts", async (_req, res) => {
+  const isInlineBase64Image = (val: unknown): boolean =>
+    typeof val === 'string' && val.trim().startsWith('data:image/');
+
+  const stripShiftPhotos = (shift: any) => {
+    if (!shift || typeof shift !== 'object') return shift;
+    const hasPhoto = Boolean(
+      shift.photoUrl ||
+        shift.checkinPhotoUrl ||
+        shift.checkoutPhotoUrl ||
+        shift.hasPhoto ||
+        shift.has_photo
+    );
+    const { photoUrl, checkinPhotoUrl, checkoutPhotoUrl, ...rest } = shift;
+    return {
+      ...rest,
+      ...(photoUrl && !isInlineBase64Image(photoUrl) ? { photoUrl } : {}),
+      ...(checkinPhotoUrl && !isInlineBase64Image(checkinPhotoUrl) ? { checkinPhotoUrl } : {}),
+      ...(checkoutPhotoUrl && !isInlineBase64Image(checkoutPhotoUrl) ? { checkoutPhotoUrl } : {}),
+      hasPhoto,
+      has_photo: hasPhoto
+    };
+  };
+
+  const handleGetCheckInsOrShifts = async (req: any, res: any) => {
     const { shifts, pins } = await loadDriverShiftsFromDbIfNeeded();
+    const dateFilter = String(req.query?.date || '').trim().slice(0, 10);
+    const branchFilter = String(req.query?.branchId || req.query?.cabangId || '').trim().toLowerCase();
+    const filtered = shifts.filter((s: any) => {
+      if (!s) return false;
+      if (dateFilter && String(s.date || '').slice(0, 10) !== dateFilter) return false;
+      if (branchFilter && branchFilter !== 'all') {
+        const sb = String(s.branchId || s.cabangId || '').trim().toLowerCase();
+        if (sb && sb !== branchFilter) return false;
+      }
+      return true;
+    });
+    const lightweight = filtered.map(stripShiftPhotos);
     return res.json({
       success: true,
-      shifts,
+      shifts: lightweight,
+      checkIns: lightweight,
       pins,
-      count: shifts.length
+      count: lightweight.length
     });
-  });
+  };
+
+  app.get("/api/driver-shifts", handleGetCheckInsOrShifts);
+  app.get("/api/check-ins", handleGetCheckInsOrShifts);
+
+  const handleGetShiftPhoto = async (req: any, res: any) => {
+    const { shifts } = await loadDriverShiftsFromDbIfNeeded();
+    const id = String(req.params.id || '').trim();
+    const target = shifts.find((s: any) => s && String(s.id) === id);
+    if (!target) {
+      return res.status(404).json({ success: false, error: 'Data check-in tidak ditemukan' });
+    }
+    return res.json({
+      success: true,
+      id,
+      photoUrl: target.photoUrl || target.checkinPhotoUrl || target.checkoutPhotoUrl || null,
+      checkinPhotoUrl: target.checkinPhotoUrl || null,
+      checkoutPhotoUrl: target.checkoutPhotoUrl || null
+    });
+  };
+
+  app.get("/api/driver-shifts/:id/photo", handleGetShiftPhoto);
+  app.get("/api/check-ins/:id/photo", handleGetShiftPhoto);
 
   app.post("/api/driver-shifts", express.json({ limit: '5mb' }), async (req, res) => {
     await loadDriverShiftsFromDbIfNeeded();
@@ -5217,13 +5312,71 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
     }
   });
 
-  app.get("/api/driver-reports", async (_req, res) => {
+  const stripDriverReportPhotos = (report: any) => {
+    if (!report || typeof report !== 'object') return report;
+    const rawUrls = Array.isArray(report.photoUrls) ? report.photoUrls.filter(Boolean) : [];
+    const rawMain = report.photoUrl ? String(report.photoUrl) : '';
+    const photoCount = rawUrls.length > 0 ? rawUrls.length : rawMain ? 1 : (Number(report.photoCount) || 0);
+    const hasPhoto = Boolean(photoCount > 0 || report.hasPhoto || report.has_photo);
+    const { photoUrl, photoUrls, ...rest } = report;
+    return {
+      ...rest,
+      ...(photoUrl && !isInlineBase64Image(photoUrl) ? { photoUrl } : {}),
+      ...(Array.isArray(photoUrls) && photoUrls.length > 0 && photoUrls.every((u: any) => !isInlineBase64Image(u))
+        ? { photoUrls }
+        : {}),
+      photoCount,
+      hasPhoto,
+      has_photo: hasPhoto
+    };
+  };
+
+  app.get("/api/driver-reports", async (req, res) => {
     const list = await loadDriverReportsFromDbIfNeeded();
+    const dateFilter = String(req.query?.date || '').trim().slice(0, 10);
+    const branchFilter = String(req.query?.branchId || req.query?.cabangId || '').trim().toLowerCase();
+    const categoryFilter = String(req.query?.category || '').trim().toLowerCase();
+    const filtered = list.filter((r: any) => {
+      if (!r) return false;
+      if (dateFilter) {
+        const repDate = String(r.date || (r.timestamp ? String(r.timestamp).slice(0, 10) : '')).slice(0, 10);
+        if (repDate !== dateFilter) return false;
+      }
+      if (branchFilter && branchFilter !== 'all') {
+        const rb = String(r.branchId || r.cabangId || '').trim().toLowerCase();
+        if (rb && rb !== branchFilter) return false;
+      }
+      if (categoryFilter && String(r.category || '').toLowerCase() !== categoryFilter) {
+        return false;
+      }
+      return true;
+    });
+    const lightweight = filtered.map(stripDriverReportPhotos);
     return res.json({
       success: true,
-      reports: list,
+      reports: lightweight,
       deletedIds: Array.from(deletedDriverReportIds),
-      count: list.length
+      count: lightweight.length
+    });
+  });
+
+  app.get("/api/driver-reports/:id/photo", async (req, res) => {
+    const list = await loadDriverReportsFromDbIfNeeded();
+    const id = String(req.params.id || '').trim();
+    const target = list.find((r: any) => r && String(r.id) === id);
+    if (!target) {
+      return res.status(404).json({ success: false, error: 'Foto laporan tidak ditemukan' });
+    }
+    const photoUrls = Array.isArray(target.photoUrls)
+      ? target.photoUrls.filter(Boolean)
+      : target.photoUrl
+      ? [target.photoUrl]
+      : [];
+    return res.json({
+      success: true,
+      id,
+      photoUrl: target.photoUrl || photoUrls[0] || null,
+      photoUrls
     });
   });
 
@@ -6093,12 +6246,76 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
     );
   };
 
-  app.get("/api/fleet-checklists", async (_req, res) => {
+  const stripChecklistPhotos = (chk: any) => {
+    if (!chk || typeof chk !== 'object') return chk;
+    const rawItems = Array.isArray(chk.items) ? chk.items : [];
+    let photoCount = 0;
+    const items = rawItems.map((it: any) => {
+      if (!it || typeof it !== 'object') return it;
+      const itemHasPhoto = Boolean(it.photoUrl || it.hasPhoto || it.has_photo);
+      if (itemHasPhoto) photoCount += 1;
+      const { photoUrl, ...itemRest } = it;
+      return {
+        ...itemRest,
+        ...(photoUrl && !isInlineBase64Image(photoUrl) ? { photoUrl } : {}),
+        hasPhoto: itemHasPhoto,
+        has_photo: itemHasPhoto
+      };
+    });
+    const hasPhoto = Boolean(photoCount > 0 || chk.hasPhoto || chk.has_photo);
+    return {
+      ...chk,
+      items,
+      photoCount,
+      hasPhoto,
+      has_photo: hasPhoto
+    };
+  };
+
+  app.get("/api/fleet-checklists", async (req, res) => {
     try {
       const list = await getPersistedChecklists();
-      return res.json({ success: true, count: list.length, data: list, checklists: list });
+      const dateFilter = String(req.query?.date || '').trim().slice(0, 10);
+      const branchFilter = String(req.query?.branchId || req.query?.cabangId || '').trim().toLowerCase();
+      const filtered = list.filter((c: any) => {
+        if (!c) return false;
+        if (dateFilter && String(c.date || '').slice(0, 10) !== dateFilter) return false;
+        if (branchFilter && branchFilter !== 'all') {
+          const cb = String(c.branchId || c.cabangId || '').trim().toLowerCase();
+          if (cb && cb !== branchFilter) return false;
+        }
+        return true;
+      });
+      const lightweight = filtered.map(stripChecklistPhotos);
+      return res.json({ success: true, count: lightweight.length, data: lightweight, checklists: lightweight });
     } catch (err: any) {
-      return res.json({ success: true, count: inMemoryFleetChecklists.length, data: inMemoryFleetChecklists, checklists: inMemoryFleetChecklists, warning: err?.message });
+      const lightweight = inMemoryFleetChecklists.map(stripChecklistPhotos);
+      return res.json({ success: true, count: lightweight.length, data: lightweight, checklists: lightweight, warning: err?.message });
+    }
+  });
+
+  app.get("/api/fleet-checklists/:id/photo", async (req, res) => {
+    try {
+      const list = await getPersistedChecklists();
+      const id = String(req.params.id || '').trim();
+      const target = list.find((c: any) => c && String(c.id) === id);
+      if (!target) {
+        return res.status(404).json({ success: false, error: 'Checklist tidak ditemukan' });
+      }
+      const photosByItemId: Record<string, string> = {};
+      (Array.isArray(target.items) ? target.items : []).forEach((it: any) => {
+        if (it?.id && it?.photoUrl) {
+          photosByItemId[String(it.id)] = String(it.photoUrl);
+        }
+      });
+      return res.json({
+        success: true,
+        id,
+        photosByItemId,
+        items: target.items || []
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'Gagal memuat foto checklist' });
     }
   });
 
@@ -6392,34 +6609,137 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
     return requestedFleetId;
   };
 
-  app.get("/api/fuel-logs", requireAuth, async (_req, res) => {
+  const stripFuelLogPhotos = (log: any) => {
+    if (!log || typeof log !== 'object') return log;
+    const hasPhoto = Boolean(
+      log.receiptPhotoUrl ||
+        log.photoUrl ||
+        log.odometerPhotoUrl ||
+        log.hasPhoto ||
+        log.has_photo
+    );
+    const { receiptPhotoUrl, photoUrl, odometerPhotoUrl, ...rest } = log;
+    return {
+      ...rest,
+      ...(photoUrl && !isInlineBase64Image(photoUrl) ? { photoUrl } : {}),
+      ...(receiptPhotoUrl && !isInlineBase64Image(receiptPhotoUrl) ? { receiptPhotoUrl } : {}),
+      ...(odometerPhotoUrl && !isInlineBase64Image(odometerPhotoUrl) ? { odometerPhotoUrl } : {}),
+      hasPhoto,
+      has_photo: hasPhoto
+    };
+  };
+
+  app.get("/api/fuel-logs", requireAuth, async (req, res) => {
+    const dateFilter = String(req.query?.date || '').trim().slice(0, 10);
+    const startDateFilter = String(req.query?.startDate || '').trim().slice(0, 10);
+    const endDateFilter = String(req.query?.endDate || '').trim().slice(0, 10);
+    const branchFilter = String(req.query?.branchId || req.query?.cabangId || '').trim();
+
     try {
       if (isDatabaseConfigured()) {
-        const rows = await mysqlQuery<any[]>("SELECT * FROM fuel_logs ORDER BY logged_at DESC");
+        const whereClauses: string[] = [];
+        const params: any[] = [];
+        if (dateFilter) {
+          whereClauses.push("(log_date = ? OR DATE(logged_at) = ?)");
+          params.push(dateFilter, dateFilter);
+        } else {
+          if (startDateFilter) {
+            whereClauses.push("COALESCE(log_date, DATE(logged_at)) >= ?");
+            params.push(startDateFilter);
+          }
+          if (endDateFilter) {
+            whereClauses.push("COALESCE(log_date, DATE(logged_at)) <= ?");
+            params.push(endDateFilter);
+          }
+        }
+        if (branchFilter && branchFilter.toUpperCase() !== 'ALL') {
+          whereClauses.push("(cabang_id = ? OR cabang_id IS NULL)");
+          params.push(branchFilter);
+        }
+        const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+        const rows = await mysqlQuery<any[]>(
+          `SELECT id, fleet_id, driver_name, fuel_liters, cost_rupiah, odometer_km, spbu_location, log_date, cabang_id, logged_at,
+                  JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.plateNumber')) AS json_plate,
+                  JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.initialCode')) AS json_initial_code,
+                  JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.driverId')) AS json_driver_id,
+                  JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.helperId')) AS json_helper_id,
+                  JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.helperName')) AS json_helper_name,
+                  JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.branchId')) AS json_branch_id,
+                  JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.fuelType')) AS json_fuel_type,
+                  JSON_EXTRACT(payload_json, '$.costPerLiter') AS json_cost_per_liter,
+                  JSON_EXTRACT(payload_json, '$.startOdometerKm') AS json_start_odo,
+                  JSON_EXTRACT(payload_json, '$.endOdometerKm') AS json_end_odo,
+                  JSON_EXTRACT(payload_json, '$.distanceKm') AS json_distance_km,
+                  JSON_EXTRACT(payload_json, '$.ratioKmPerLiter') AS json_ratio,
+                  JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.efficiencyStatus')) AS json_eff_status,
+                  JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.routeTrip')) AS json_route_trip,
+                  JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.date')) AS json_date,
+                  JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.notes')) AS json_notes,
+                  JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.createdAt')) AS json_created_at,
+                  JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.distanceSource')) AS json_distance_source,
+                  (CASE
+                    WHEN JSON_LENGTH(JSON_EXTRACT(payload_json, '$.receiptPhotoUrl')) IS NOT NULL
+                      OR JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.receiptPhotoUrl')) LIKE 'data:image/%'
+                      OR JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.photoUrl')) LIKE 'data:image/%'
+                      OR JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.odometerPhotoUrl')) LIKE 'data:image/%'
+                      OR JSON_EXTRACT(payload_json, '$.hasPhoto') = true
+                    THEN 1 ELSE 0
+                  END) AS has_photo
+           FROM fuel_logs
+           ${whereSql}
+           ORDER BY logged_at DESC
+           LIMIT 1000`,
+          params
+        );
         const mapped = (Array.isArray(rows) ? rows : []).map((r) => {
-          const extra = parseJsonColumn(r.payload_json) || {};
           const loggedIso = r.logged_at instanceof Date ? r.logged_at.toISOString() : String(r.logged_at || '');
-          return {
-            ...extra,
+          const logDateStr = r.log_date instanceof Date ? r.log_date.toISOString().slice(0, 10) : String(r.log_date || '').slice(0, 10);
+          const cleanJsonVal = (v: any) => (v === null || v === undefined || v === 'null' ? '' : String(v));
+          const liters = Number(r.fuel_liters ?? 0);
+          const startOdo = Number(r.json_start_odo ?? 0) || 0;
+          const endOdo = Number(r.json_end_odo ?? r.odometer_km ?? 0) || 0;
+          const dist = Number(r.json_distance_km ?? Math.max(0, endOdo - startOdo)) || 0;
+          const hasPhoto = Boolean(Number(r.has_photo || 0) === 1);
+          return stripFuelLogPhotos({
             id: r.id,
-            fleetId: r.fleet_id || extra.fleetId,
-            driverName: extra.driverName || r.driver_name,
-            liters: Number(extra.liters ?? r.fuel_liters ?? 0),
-            totalCost: Number(extra.totalCost ?? r.cost_rupiah ?? 0),
-            endOdometerKm: Number(extra.endOdometerKm ?? r.odometer_km ?? 0),
-            gasStation: extra.gasStation || r.spbu_location || '-',
-            date: extra.date || (loggedIso ? loggedIso.slice(0, 10) : new Date().toISOString().slice(0, 10)),
-            createdAt: extra.createdAt || loggedIso || new Date().toISOString()
-          };
+            fleetId: r.fleet_id,
+            plateNumber: cleanJsonVal(r.json_plate) || undefined,
+            initialCode: cleanJsonVal(r.json_initial_code) || undefined,
+            branchId: r.cabang_id || cleanJsonVal(r.json_branch_id) || undefined,
+            driverId: cleanJsonVal(r.json_driver_id) || undefined,
+            driverName: r.driver_name,
+            helperId: cleanJsonVal(r.json_helper_id) || undefined,
+            helperName: cleanJsonVal(r.json_helper_name) || undefined,
+            fuelType: cleanJsonVal(r.json_fuel_type) || 'BioSolar',
+            liters,
+            costPerLiter: Number(r.json_cost_per_liter ?? 6800) || 6800,
+            totalCost: Number(r.cost_rupiah ?? 0),
+            startOdometerKm: startOdo,
+            endOdometerKm: endOdo,
+            distanceKm: dist,
+            ratioKmPerLiter: Number(r.json_ratio ?? (liters > 0 ? Number((dist / liters).toFixed(2)) : 0)) || 0,
+            efficiencyStatus: cleanJsonVal(r.json_eff_status) || undefined,
+            routeTrip: cleanJsonVal(r.json_route_trip) || undefined,
+            gasStation: r.spbu_location || '-',
+            date: cleanJsonVal(r.json_date) || logDateStr || (loggedIso ? loggedIso.slice(0, 10) : new Date().toISOString().slice(0, 10)),
+            notes: cleanJsonVal(r.json_notes) || undefined,
+            distanceSource: cleanJsonVal(r.json_distance_source) || undefined,
+            createdAt: cleanJsonVal(r.json_created_at) || loggedIso || new Date().toISOString(),
+            hasPhoto,
+            has_photo: hasPhoto
+          });
         });
-        inMemoryFuelLogs = mapped;
+        if (!dateFilter && !startDateFilter && !endDateFilter && !branchFilter) {
+          inMemoryFuelLogs = mapped;
+        }
         return res.json({ success: true, source: 'hostinger_mysql', count: mapped.length, data: mapped });
       }
       const diskSaved = readPersistentAppState('fuel_logs_v1');
       if (inMemoryFuelLogs.length === 0 && Array.isArray(diskSaved)) {
         inMemoryFuelLogs = diskSaved;
       }
-      return res.json({ success: true, source: 'disk_fallback', data: inMemoryFuelLogs });
+      const lightweight = inMemoryFuelLogs.map(stripFuelLogPhotos);
+      return res.json({ success: true, source: 'disk_fallback', count: lightweight.length, data: lightweight });
     } catch (err: any) {
       if (isDatabaseConfigured()) {
         return res.status(503).json({
@@ -6431,7 +6751,44 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       if (inMemoryFuelLogs.length === 0 && Array.isArray(diskSaved)) {
         inMemoryFuelLogs = diskSaved;
       }
-      return res.json({ success: true, source: 'disk_fallback', data: inMemoryFuelLogs, warning: err?.message });
+      const lightweight = inMemoryFuelLogs.map(stripFuelLogPhotos);
+      return res.json({ success: true, source: 'disk_fallback', data: lightweight, warning: err?.message });
+    }
+  });
+
+  app.get("/api/fuel-logs/:id/photo", requireAuth, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    try {
+      if (isDatabaseConfigured()) {
+        const rows = await mysqlQuery<any[]>(
+          "SELECT id, payload_json FROM fuel_logs WHERE id = ? LIMIT 1",
+          [id]
+        );
+        if (!Array.isArray(rows) || rows.length === 0) {
+          return res.status(404).json({ success: false, error: 'Log BBM tidak ditemukan' });
+        }
+        const extra = parseJsonColumn(rows[0].payload_json) || {};
+        return res.json({
+          success: true,
+          id,
+          photoUrl: extra.receiptPhotoUrl || extra.photoUrl || extra.odometerPhotoUrl || null,
+          receiptPhotoUrl: extra.receiptPhotoUrl || null,
+          odometerPhotoUrl: extra.odometerPhotoUrl || null
+        });
+      }
+      const target = inMemoryFuelLogs.find((x: any) => x && String(x.id) === id);
+      if (!target) {
+        return res.status(404).json({ success: false, error: 'Log BBM tidak ditemukan' });
+      }
+      return res.json({
+        success: true,
+        id,
+        photoUrl: target.receiptPhotoUrl || target.photoUrl || target.odometerPhotoUrl || null,
+        receiptPhotoUrl: target.receiptPhotoUrl || null,
+        odometerPhotoUrl: target.odometerPhotoUrl || null
+      });
+    } catch (err: any) {
+      return res.status(503).json({ success: false, error: err?.message || 'Gagal memuat foto struk BBM' });
     }
   });
 
@@ -6441,6 +6798,7 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       return res.status(400).json({ success: false, error: 'ID armada atau plat nomor wajib diisi' });
     }
     const id = String(item.id || `fuel-${Date.now().toString(36)}`).trim().slice(0, 64);
+    const hasPhoto = Boolean(item.receiptPhotoUrl || item.photoUrl || item.odometerPhotoUrl);
     const fullRecord: any = {
       ...item,
       id,
@@ -6451,9 +6809,13 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       endOdometerKm: safeFuelNum(item.endOdometerKm, 0),
       distanceKm: safeFuelNum(item.distanceKm, 0),
       ratioKmPerLiter: safeFuelNum(item.ratioKmPerLiter, 0),
+      hasPhoto,
+      has_photo: hasPhoto,
       createdAt: item.createdAt || new Date().toISOString()
     };
     const loggedAt = toMysqlDateTime(item.date || item.createdAt) || toMysqlDateTime(new Date().toISOString());
+    const logDate = toMysqlDateOnly(item.date || item.createdAt) || new Date().toISOString().slice(0, 10);
+    const cabangId = String(item.branchId || item.cabangId || 'cab-banyuwangi').trim().slice(0, 64);
 
     if (!isDatabaseConfigured()) {
       inMemoryFuelLogs = [fullRecord, ...inMemoryFuelLogs.filter((x) => x.id !== id)];
@@ -6470,10 +6832,11 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
         });
       }
       fullRecord.fleetId = resolvedFleetId;
+      fullRecord.branchId = cabangId;
 
       await mysqlQuery(
-        `INSERT INTO fuel_logs (id, fleet_id, driver_name, fuel_liters, cost_rupiah, odometer_km, spbu_location, payload_json, logged_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO fuel_logs (id, fleet_id, driver_name, fuel_liters, cost_rupiah, odometer_km, spbu_location, log_date, cabang_id, payload_json, logged_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            fleet_id=VALUES(fleet_id),
            driver_name=VALUES(driver_name),
@@ -6481,6 +6844,8 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
            cost_rupiah=VALUES(cost_rupiah),
            odometer_km=VALUES(odometer_km),
            spbu_location=VALUES(spbu_location),
+           log_date=VALUES(log_date),
+           cabang_id=VALUES(cabang_id),
            payload_json=VALUES(payload_json),
            logged_at=VALUES(logged_at)`,
         [
@@ -6491,6 +6856,8 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
           safeFuelNum(fullRecord.totalCost, 0),
           Math.round(safeFuelNum(fullRecord.endOdometerKm || fullRecord.startOdometerKm, 0)),
           String(fullRecord.gasStation || '-').slice(0, 191),
+          logDate,
+          cabangId,
           JSON.stringify(fullRecord),
           loggedAt
         ]
@@ -6506,6 +6873,7 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
   app.put("/api/fuel-logs/:id", requireLogisticsWrite, express.json({ limit: '10mb' }), async (req, res) => {
     const id = String(req.params.id || '').trim().slice(0, 64);
     const body = req.body || {};
+    const hasPhoto = Boolean(body.receiptPhotoUrl || body.photoUrl || body.odometerPhotoUrl || body.hasPhoto);
     const item: any = {
       ...body,
       id,
@@ -6515,9 +6883,13 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       startOdometerKm: safeFuelNum(body.startOdometerKm, 0),
       endOdometerKm: safeFuelNum(body.endOdometerKm, 0),
       distanceKm: safeFuelNum(body.distanceKm, 0),
-      ratioKmPerLiter: safeFuelNum(body.ratioKmPerLiter, 0)
+      ratioKmPerLiter: safeFuelNum(body.ratioKmPerLiter, 0),
+      hasPhoto,
+      has_photo: hasPhoto
     };
     const loggedAt = toMysqlDateTime(item.date || item.createdAt) || toMysqlDateTime(new Date().toISOString());
+    const logDate = toMysqlDateOnly(item.date || item.createdAt) || new Date().toISOString().slice(0, 10);
+    const cabangId = String(item.branchId || item.cabangId || 'cab-banyuwangi').trim().slice(0, 64);
 
     if (!isDatabaseConfigured()) {
       const existsInMem = inMemoryFuelLogs.some((x) => x.id === id);
@@ -6537,10 +6909,24 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
         });
       }
       item.fleetId = resolvedFleetId;
+      item.branchId = cabangId;
+
+      // Preserve existing Base64 photos in MySQL if edit payload didn't re-send them
+      if (!item.receiptPhotoUrl && !item.photoUrl && hasPhoto) {
+        try {
+          const prevRows = await mysqlQuery<any[]>("SELECT payload_json FROM fuel_logs WHERE id = ? LIMIT 1", [id]);
+          const prevExtra = prevRows?.[0]?.payload_json ? parseJsonColumn(prevRows[0].payload_json) : null;
+          if (prevExtra) {
+            if (prevExtra.receiptPhotoUrl) item.receiptPhotoUrl = prevExtra.receiptPhotoUrl;
+            if (prevExtra.photoUrl) item.photoUrl = prevExtra.photoUrl;
+            if (prevExtra.odometerPhotoUrl) item.odometerPhotoUrl = prevExtra.odometerPhotoUrl;
+          }
+        } catch {}
+      }
 
       await mysqlQuery(
-        `INSERT INTO fuel_logs (id, fleet_id, driver_name, fuel_liters, cost_rupiah, odometer_km, spbu_location, payload_json, logged_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO fuel_logs (id, fleet_id, driver_name, fuel_liters, cost_rupiah, odometer_km, spbu_location, log_date, cabang_id, payload_json, logged_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            fleet_id=VALUES(fleet_id),
            driver_name=VALUES(driver_name),
@@ -6548,6 +6934,8 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
            cost_rupiah=VALUES(cost_rupiah),
            odometer_km=VALUES(odometer_km),
            spbu_location=VALUES(spbu_location),
+           log_date=VALUES(log_date),
+           cabang_id=VALUES(cabang_id),
            payload_json=VALUES(payload_json),
            logged_at=VALUES(logged_at)`,
         [
@@ -6558,6 +6946,8 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
           safeFuelNum(item.totalCost, 0),
           Math.round(safeFuelNum(item.endOdometerKm || item.startOdometerKm, 0)),
           String(item.gasStation || '-').slice(0, 191),
+          logDate,
+          cabangId,
           JSON.stringify(item),
           loggedAt
         ]
@@ -6945,22 +7335,86 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
     }
   });
 
-  app.get("/api/attendance", requireAuth, async (_req, res) => {
+  app.get("/api/attendance", requireAuth, async (req, res) => {
     try {
-      const rows = await mysqlQuery<any[]>("SELECT id, crew_id AS crewId, date, status, reason, created_at AS createdAt FROM attendance ORDER BY date DESC, id DESC LIMIT 1000");
+      const dateFilter = String(req.query?.date || '').trim().slice(0, 10);
+      const branchFilter = String(req.query?.branchId || req.query?.cabangId || '').trim();
+      const whereClauses: string[] = [];
+      const params: any[] = [];
+      if (dateFilter) {
+        whereClauses.push("date = ?");
+        params.push(dateFilter);
+      }
+      if (branchFilter && branchFilter.toUpperCase() !== 'ALL') {
+        whereClauses.push("(cabang_id = ? OR cabang_id IS NULL)");
+        params.push(branchFilter);
+      }
+      const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+      const rows = await mysqlQuery<any[]>(
+        `SELECT id, crew_id AS crewId, date, cabang_id AS branchId, status, reason, created_at AS createdAt, 0 AS has_photo
+         FROM attendance
+         ${whereSql}
+         ORDER BY date DESC, id DESC
+         LIMIT 1000`,
+        params
+      );
       return res.json({ success: true, source: 'hostinger_mysql', count: rows.length, data: rows });
     } catch (err: any) {
       return res.status(503).json({ success: false, error: err?.message || 'Gagal membaca presensi' });
     }
   });
 
+  app.get("/api/crew-attendance", requireAuth, async (req, res) => {
+    const list = await loadDriverReportsFromDbIfNeeded();
+    const dateFilter = String(req.query?.date || '').trim().slice(0, 10);
+    const branchFilter = String(req.query?.branchId || req.query?.cabangId || '').trim().toLowerCase();
+    const attendanceItems = list.filter((r: any) => {
+      if (!r || !['istirahat', 'akhir_kiriman', 'presensi_shift'].includes(String(r.category || ''))) return false;
+      if (dateFilter) {
+        const repDate = String(r.date || (r.timestamp ? String(r.timestamp).slice(0, 10) : '')).slice(0, 10);
+        if (repDate !== dateFilter) return false;
+      }
+      if (branchFilter && branchFilter !== 'all') {
+        const rb = String(r.branchId || r.cabangId || '').trim().toLowerCase();
+        if (rb && rb !== branchFilter) return false;
+      }
+      return true;
+    });
+    const lightweight = attendanceItems.map(stripDriverReportPhotos);
+    return res.json({ success: true, count: lightweight.length, data: lightweight });
+  });
+
+  const handleGetAttendancePhoto = async (req: any, res: any) => {
+    const id = String(req.params.id || '').trim();
+    const list = await loadDriverReportsFromDbIfNeeded();
+    const target = list.find((r: any) => r && String(r.id) === id);
+    if (!target) {
+      return res.status(404).json({ success: false, error: 'Foto absen tidak ditemukan' });
+    }
+    const photoUrls = Array.isArray(target.photoUrls)
+      ? target.photoUrls.filter(Boolean)
+      : target.photoUrl
+      ? [target.photoUrl]
+      : [];
+    return res.json({
+      success: true,
+      id,
+      photoUrl: target.photoUrl || photoUrls[0] || null,
+      photoUrls
+    });
+  };
+
+  app.get("/api/attendance/:id/photo", requireAuth, handleGetAttendancePhoto);
+  app.get("/api/crew-attendance/:id/photo", requireAuth, handleGetAttendancePhoto);
+
   app.post("/api/attendance", requireAttendanceWrite, express.json(), async (req, res) => {
     try {
-      const { crewId, date, status, reason } = req.body || {};
+      const { crewId, date, status, reason, branchId, cabangId } = req.body || {};
       if (!crewId || !date) return res.status(400).json({ success: false, error: 'crewId dan date wajib diisi' });
+      const resolvedBranch = String(branchId || cabangId || 'cab-banyuwangi').trim().slice(0, 64);
       const result: any = await mysqlQuery(
-        "INSERT INTO attendance (crew_id, date, status, reason) VALUES (?, ?, ?, ?)",
-        [crewId, date, status || 'present', reason || null]
+        "INSERT INTO attendance (crew_id, date, cabang_id, status, reason) VALUES (?, ?, ?, ?, ?)",
+        [crewId, date, resolvedBranch, status || 'present', reason || null]
       );
       return res.json({ success: true, source: 'hostinger_mysql', id: result?.insertId });
     } catch (err: any) {
@@ -8534,16 +8988,30 @@ Kembalikan HANYA JSON valid:
         validation_status VARCHAR(40) NOT NULL DEFAULT 'Menunggu Validasi',
         validated_by VARCHAR(150) NULL,
         validated_at DATETIME NULL,
+        wa_notified_at DATETIME NULL,
         marketing_notes TEXT NULL,
         line_items_json LONGTEXT NULL,
         created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        UNIQUE KEY uq_invoice_validations_no (no_invoice),
+        UNIQUE KEY uq_invoice_validations_no_date (no_invoice, delivery_date),
         INDEX idx_inv_val_delivery (delivery_date),
         INDEX idx_inv_val_master_sales (master_sales_name),
         INDEX idx_inv_val_sales_user (sales_user_id)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
+    try {
+      const idxRows = await mysqlQuery<any[]>(
+        `SHOW INDEX FROM invoice_validations`
+      ).catch(() => []);
+      const hasOldSingleUnique = Array.isArray(idxRows) && idxRows.some((idx: any) => idx.Key_name === 'uq_invoice_validations_no');
+      const hasNewCompositeUnique = Array.isArray(idxRows) && idxRows.some((idx: any) => idx.Key_name === 'uq_invoice_validations_no_date');
+      if (hasOldSingleUnique && !hasNewCompositeUnique) {
+        await mysqlQuery(`ALTER TABLE invoice_validations DROP INDEX uq_invoice_validations_no, ADD UNIQUE KEY uq_invoice_validations_no_date (no_invoice, delivery_date)`).catch(() => {});
+      } else if (!hasNewCompositeUnique) {
+        await mysqlQuery(`ALTER TABLE invoice_validations ADD UNIQUE KEY uq_invoice_validations_no_date (no_invoice, delivery_date)`).catch(() => {});
+      }
+      await mysqlQuery(`ALTER TABLE invoice_validations ADD COLUMN wa_notified_at DATETIME NULL AFTER validated_at`).catch(() => {});
+    } catch {}
     await mysqlQuery(`
       CREATE TABLE IF NOT EXISTS invoice_validation_items (
         id VARCHAR(64) PRIMARY KEY,
@@ -8702,11 +9170,27 @@ Kembalikan HANYA JSON valid:
     }
   });
 
+  const formatIsoDateWithoutUtcShift = (val: any): string => {
+    if (!val) return '';
+    if (typeof val === 'string') {
+      const m = val.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+      return m ? m[1] : '';
+    }
+    if (val instanceof Date && !Number.isNaN(val.getTime())) {
+      const y = val.getFullYear();
+      const m = String(val.getMonth() + 1).padStart(2, '0');
+      const d = String(val.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+    return '';
+  };
+
   app.get('/api/invoice-validations', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
       const reqUserId = String(req.query.userId || req.headers['x-user-id'] || '').trim();
       const reqRole = String(req.query.role || req.headers['x-user-role'] || '').toLowerCase().trim();
+      const reqDeliveryDate = formatIsoDateWithoutUtcShift(req.query.deliveryDate);
 
       if (await ensureMarketingRelationalTables()) {
         const mapRows = await mysqlQuery<any[]>(
@@ -8722,10 +9206,14 @@ Kembalikan HANYA JSON valid:
         }));
 
         let invRows: any[] = [];
+        const dateFilterClause = reqDeliveryDate ? ` AND iv.delivery_date = ?` : '';
         if ((reqRole === 'marketing_offline' || reqRole === 'spv_marketing_offline') && reqUserId) {
-          // Strict MySQL JOIN / WHERE filtering for Marketing Offline & SPV Marketing Offline user
+          const params: any[] = [reqUserId];
+          if (reqDeliveryDate) params.push(reqDeliveryDate);
           invRows = await mysqlQuery<any[]>(
-            `SELECT DISTINCT iv.*
+            `SELECT DISTINCT iv.*,
+                    DATE_FORMAT(iv.invoice_date, '%Y-%m-%d') AS invoice_date_str,
+                    DATE_FORMAT(iv.delivery_date, '%Y-%m-%d') AS delivery_date_str
              FROM invoice_validations iv
              INNER JOIN sales_mappings sm
                ON sm.user_id = ?
@@ -8734,12 +9222,21 @@ Kembalikan HANYA JSON valid:
                 OR (sm.master_sales_name_2 IS NOT NULL AND sm.master_sales_name_2 <> '' AND UPPER(TRIM(iv.master_sales_name)) = UPPER(TRIM(sm.master_sales_name_2)))
                 OR iv.sales_user_id = sm.user_id
               )
+             WHERE 1=1${dateFilterClause}
              ORDER BY iv.delivery_date DESC, iv.no_invoice ASC`,
-            [reqUserId]
+            params
           );
         } else {
+          const params: any[] = [];
+          if (reqDeliveryDate) params.push(reqDeliveryDate);
           invRows = await mysqlQuery<any[]>(
-            `SELECT * FROM invoice_validations ORDER BY delivery_date DESC, no_invoice ASC`
+            `SELECT iv.*,
+                    DATE_FORMAT(iv.invoice_date, '%Y-%m-%d') AS invoice_date_str,
+                    DATE_FORMAT(iv.delivery_date, '%Y-%m-%d') AS delivery_date_str
+             FROM invoice_validations iv
+             WHERE 1=1${dateFilterClause}
+             ORDER BY iv.delivery_date DESC, iv.no_invoice ASC`,
+            params
           );
         }
 
@@ -8750,11 +9247,13 @@ Kembalikan HANYA JSON valid:
           } catch {
             lineItems = [];
           }
+          const deliveryStr = r.delivery_date_str || formatIsoDateWithoutUtcShift(r.delivery_date);
+          const invoiceStr = r.invoice_date_str || formatIsoDateWithoutUtcShift(r.invoice_date) || deliveryStr;
           return {
             id: r.id,
             noInvoice: r.no_invoice,
-            invoiceDate: r.invoice_date ? String(r.invoice_date).slice(0, 10) : '',
-            deliveryTomorrowDate: r.delivery_date ? String(r.delivery_date).slice(0, 10) : '',
+            invoiceDate: invoiceStr,
+            deliveryTomorrowDate: deliveryStr,
             customerName: r.customer_name,
             areaName: r.area_name || 'BANYUWANGI',
             paymentCategory: r.payment_category || 'TEMPO',
@@ -8767,6 +9266,7 @@ Kembalikan HANYA JSON valid:
             validationStatus: r.validation_status || 'Menunggu Validasi',
             validatedBy: r.validated_by || undefined,
             validatedAt: r.validated_at || undefined,
+            waNotifiedAt: r.wa_notified_at || undefined,
             marketingNotes: r.marketing_notes || '',
             lineItems
           };
@@ -8781,11 +9281,17 @@ Kembalikan HANYA JSON valid:
         });
       }
 
+      const fallbackFiltered = reqDeliveryDate
+        ? inMemoryMarketingValidations.filter(
+            (r: any) => formatIsoDateWithoutUtcShift(r.deliveryTomorrowDate) === reqDeliveryDate
+          )
+        : inMemoryMarketingValidations;
+
       return res.json({
         success: true,
-        records: inMemoryMarketingValidations,
+        records: fallbackFiltered,
         salesMappings: inMemoryMarketingSalesMappings,
-        count: inMemoryMarketingValidations.length,
+        count: fallbackFiltered.length,
         source: 'memory'
       });
     } catch (err: any) {
@@ -8798,80 +9304,154 @@ Kembalikan HANYA JSON valid:
 
   app.post('/api/invoice-validations/import', express.json({ limit: '20mb' }), async (req, res) => {
     try {
+      const importMode: 'merge' | 'replace' =
+        String(req.body?.importMode || 'merge').toLowerCase().trim() === 'replace' ? 'replace' : 'merge';
+      const requestedDeliveryDate = formatIsoDateWithoutUtcShift(req.body?.deliveryDate);
+
       const incoming = Array.isArray(req.body?.invoices)
         ? req.body.invoices
         : Array.isArray(req.body?.records)
         ? req.body.records
         : [];
-      const sanitized = sanitizeMarketingValidations(incoming);
+      const sanitized = sanitizeMarketingValidations(incoming).map((inv: any) => {
+        const targetDate = requestedDeliveryDate || formatIsoDateWithoutUtcShift(inv.deliveryTomorrowDate) || formatIsoDateWithoutUtcShift(new Date());
+        return {
+          ...inv,
+          invoiceDate: targetDate,
+          deliveryTomorrowDate: targetDate
+        };
+      });
 
-      if (await ensureMarketingRelationalTables()) {
-        for (const inv of sanitized) {
-          const lineItems = Array.isArray(inv.lineItems) ? inv.lineItems : [];
-          await mysqlQuery(
-            `INSERT INTO invoice_validations (
-              id, no_invoice, invoice_date, delivery_date, customer_name, area_name,
-              payment_category, nominal_tagihan, item_summary, master_sales_name,
-              sales_user_id, sales_name, sales_whatsapp, validation_status,
-              marketing_notes, line_items_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON DUPLICATE KEY UPDATE
-              delivery_date = VALUES(delivery_date),
-              customer_name = VALUES(customer_name),
-              area_name = VALUES(area_name),
-              nominal_tagihan = VALUES(nominal_tagihan),
-              item_summary = VALUES(item_summary),
-              master_sales_name = VALUES(master_sales_name),
-              sales_user_id = VALUES(sales_user_id),
-              sales_name = VALUES(sales_name),
-              sales_whatsapp = VALUES(sales_whatsapp),
-              marketing_notes = VALUES(marketing_notes),
-              line_items_json = VALUES(line_items_json),
-              updated_at = NOW()`,
-            [
-              inv.id,
-              inv.noInvoice,
-              inv.invoiceDate || null,
-              inv.deliveryTomorrowDate,
-              inv.customerName,
-              inv.areaName || 'BANYUWANGI',
-              inv.paymentCategory || 'TEMPO',
-              Number(inv.nominalTagihan) || 0,
-              inv.itemSummary || '',
-              inv.masterSalesName || inv.salesName || '',
-              inv.salesUserId || null,
-              inv.salesName || '',
-              inv.salesWhatsapp || '-',
-              inv.validationStatus || 'Menunggu Validasi',
-              inv.marketingNotes || '',
-              JSON.stringify(lineItems)
-            ]
-          );
+      const effectiveDate =
+        requestedDeliveryDate || (sanitized[0]?.deliveryTomorrowDate ? formatIsoDateWithoutUtcShift(sanitized[0].deliveryTomorrowDate) : '');
 
-          await mysqlQuery(`DELETE FROM invoice_validation_items WHERE no_invoice = ?`, [inv.noInvoice]);
-          for (let idx = 0; idx < lineItems.length; idx++) {
-            const li = lineItems[idx];
-            await mysqlQuery(
-              `INSERT INTO invoice_validation_items (
-                id, invoice_id, no_invoice, keterangan_barang, kts_faktur, satuan, harga_satuan, persen_diskon, total_harga
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-              [
-                li.id || `${inv.id}-ITM-${idx + 1}`,
-                inv.id,
-                inv.noInvoice,
-                li.keteranganBarang || '',
-                Number(li.ktsFaktur) || 1,
-                li.satuan || 'PAK',
-                Number(li.hargaSatuan) || 0,
-                Number(li.persenDiskon) || 0,
-                Number(li.totalHarga) || 0
-              ]
-            );
-          }
-        }
+      if (importMode === 'replace' && !effectiveDate) {
+        return res.status(400).json({
+          success: false,
+          message: 'Tanggal Faktur wajib diisi untuk mode Timpa Data.'
+        });
       }
 
-      return res.json({ success: true, importedCount: sanitized.length });
+      if (await ensureMarketingRelationalTables()) {
+        const conn = await getDbPool().getConnection();
+        try {
+          await conn.beginTransaction();
+
+          if (importMode === 'replace' && effectiveDate) {
+            await conn.execute(
+              `DELETE ivi FROM invoice_validation_items ivi
+               INNER JOIN invoice_validations iv ON ivi.invoice_id = iv.id
+               WHERE iv.delivery_date = ?`,
+              [effectiveDate]
+            );
+            await conn.execute(`DELETE FROM invoice_validations WHERE delivery_date = ?`, [effectiveDate]);
+          }
+
+          for (const inv of sanitized) {
+            const lineItems = Array.isArray(inv.lineItems) ? inv.lineItems : [];
+            const invDeliveryDate = inv.deliveryTomorrowDate || effectiveDate;
+            const invInvoiceDate = inv.invoiceDate || invDeliveryDate;
+
+            await conn.execute(
+              `INSERT INTO invoice_validations (
+                id, no_invoice, invoice_date, delivery_date, customer_name, area_name,
+                payment_category, nominal_tagihan, item_summary, master_sales_name,
+                sales_user_id, sales_name, sales_whatsapp, validation_status,
+                marketing_notes, line_items_json
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON DUPLICATE KEY UPDATE
+                invoice_date = VALUES(invoice_date),
+                delivery_date = VALUES(delivery_date),
+                customer_name = VALUES(customer_name),
+                area_name = VALUES(area_name),
+                payment_category = VALUES(payment_category),
+                nominal_tagihan = VALUES(nominal_tagihan),
+                item_summary = VALUES(item_summary),
+                master_sales_name = VALUES(master_sales_name),
+                sales_user_id = VALUES(sales_user_id),
+                sales_name = VALUES(sales_name),
+                sales_whatsapp = VALUES(sales_whatsapp),
+                marketing_notes = VALUES(marketing_notes),
+                line_items_json = VALUES(line_items_json),
+                updated_at = NOW()`,
+              [
+                inv.id,
+                inv.noInvoice,
+                invInvoiceDate,
+                invDeliveryDate,
+                inv.customerName,
+                inv.areaName || 'BANYUWANGI',
+                inv.paymentCategory || 'TEMPO',
+                Number(inv.nominalTagihan) || 0,
+                inv.itemSummary || '',
+                inv.masterSalesName || inv.salesName || '',
+                inv.salesUserId || null,
+                inv.salesName || '',
+                inv.salesWhatsapp || '-',
+                inv.validationStatus || 'Menunggu Validasi',
+                inv.marketingNotes || '',
+                JSON.stringify(lineItems)
+              ]
+            );
+
+            const [existingRows] = await conn.execute<any[]>(
+              `SELECT id FROM invoice_validations WHERE no_invoice = ? AND delivery_date = ? LIMIT 1`,
+              [inv.noInvoice, invDeliveryDate]
+            );
+            const persistedId =
+              Array.isArray(existingRows) && existingRows[0]?.id ? String(existingRows[0].id) : String(inv.id);
+
+            await conn.execute(`DELETE FROM invoice_validation_items WHERE invoice_id = ?`, [persistedId]);
+            for (let idx = 0; idx < lineItems.length; idx++) {
+              const li = lineItems[idx];
+              await conn.execute(
+                `INSERT INTO invoice_validation_items (
+                  id, invoice_id, no_invoice, keterangan_barang, kts_faktur, satuan, harga_satuan, persen_diskon, total_harga
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [
+                  `${persistedId}-ITM-${idx + 1}`,
+                  persistedId,
+                  inv.noInvoice,
+                  li.keteranganBarang || '',
+                  Number(li.ktsFaktur) || 1,
+                  li.satuan || 'PAK',
+                  Number(li.hargaSatuan) || 0,
+                  Number(li.persenDiskon) || 0,
+                  Number(li.totalHarga) || 0
+                ]
+              );
+            }
+          }
+
+          await conn.commit();
+        } catch (txErr) {
+          await conn.rollback().catch(() => {});
+          throw txErr;
+        } finally {
+          conn.release();
+        }
+      } else {
+        if (importMode === 'replace' && effectiveDate) {
+          inMemoryMarketingValidations = inMemoryMarketingValidations.filter(
+            (r: any) => formatIsoDateWithoutUtcShift(r.deliveryTomorrowDate) !== effectiveDate
+          );
+        }
+        const mergedMap = new Map<string, any>();
+        inMemoryMarketingValidations.forEach((r: any) => {
+          mergedMap.set(`${String(r.noInvoice).toUpperCase()}__${formatIsoDateWithoutUtcShift(r.deliveryTomorrowDate)}`, r);
+        });
+        sanitized.forEach((inv: any) => {
+          mergedMap.set(`${String(inv.noInvoice).toUpperCase()}__${inv.deliveryTomorrowDate}`, inv);
+        });
+        inMemoryMarketingValidations = Array.from(mergedMap.values());
+      }
+
+      return res.json({
+        success: true,
+        importMode,
+        deliveryDate: effectiveDate,
+        importedCount: sanitized.length
+      });
     } catch (err: any) {
       return res.status(500).json({
         success: false,
@@ -8883,17 +9463,33 @@ Kembalikan HANYA JSON valid:
   app.patch('/api/invoice-validations/:id/status', express.json(), async (req, res) => {
     try {
       const id = String(req.params.id || '').trim();
-      const { validationStatus, validatedBy } = req.body || {};
-      if (!id || !validationStatus) {
-        return res.status(400).json({ success: false, message: 'ID dan validationStatus wajib diisi.' });
+      const { validationStatus, validatedBy, salesWhatsapp, waNotifiedAt } = req.body || {};
+      if (!id || (!validationStatus && !salesWhatsapp && !waNotifiedAt)) {
+        return res.status(400).json({ success: false, message: 'ID dan field pembaruan wajib diisi.' });
       }
       if (await ensureMarketingRelationalTables()) {
-        await mysqlQuery(
-          `UPDATE invoice_validations
-           SET validation_status = ?, validated_by = ?, validated_at = NOW(), updated_at = NOW()
-           WHERE id = ?`,
-          [String(validationStatus), String(validatedBy || 'Marketing'), id]
-        );
+        if (validationStatus) {
+          await mysqlQuery(
+            `UPDATE invoice_validations
+             SET validation_status = ?, validated_by = ?, validated_at = NOW(), updated_at = NOW()
+             WHERE id = ?`,
+            [String(validationStatus), String(validatedBy || 'Marketing'), id]
+          );
+        }
+        if (salesWhatsapp || waNotifiedAt) {
+          await mysqlQuery(
+            `UPDATE invoice_validations
+             SET sales_whatsapp = COALESCE(?, sales_whatsapp),
+                 wa_notified_at = COALESCE(?, wa_notified_at),
+                 updated_at = NOW()
+             WHERE id = ?`,
+            [
+              salesWhatsapp ? String(salesWhatsapp) : null,
+              waNotifiedAt ? new Date(waNotifiedAt) : null,
+              id
+            ]
+          );
+        }
       }
       return res.json({ success: true });
     } catch (err: any) {

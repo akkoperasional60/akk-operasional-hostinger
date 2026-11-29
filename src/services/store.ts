@@ -124,6 +124,7 @@ import {
   deleteCrewInSupabase,
   syncFleetsAndCrewsWithSupabase as syncSupabaseFleetsAndCrews
 } from './supabaseService';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout';
 
 export interface ScheduleChangeLogEntry {
   id: string;
@@ -461,55 +462,10 @@ export function resolveScheduleAreaName(sch: Partial<Schedule>): string {
 }
 
 /**
- * Safe localStorage writer that handles QuotaExceededError automatically by purging temporary caches
+ * Legacy helper retained for API compatibility: 100% of operational data now persists directly to MySQL.
  */
-export function safeSetItem(key: string, value: string): boolean {
-  try {
-    localStorage.setItem(key, value);
-    return true;
-  } catch {
-    // Purge temporary/cached keys silently to free quota without crashing or throwing
-    const tempKeysToPurge = [
-      'akk_simulasi_weeks_v2',
-      'akk_schedule_grid_v2',
-      'akk_backup_acc_grid_v2',
-      'akk_checklist_history',
-      'procurement_form_draft',
-      'service_form_draft',
-      'akk_offline_sync_queue',
-      'akk_notifications_v1',
-      'RAW_ADMIN_SPREADSHEET_CSV',
-      'akk_csv_raw_backup',
-      'akk_admin_schedule_weeks_cache',
-      'akk_system_activities_v1',
-      'akk_gsheets_sync_logs_v1',
-      'akk_crew_history_v1'
-    ];
-
-    tempKeysToPurge.forEach(k => {
-      try { localStorage.removeItem(k); } catch {}
-    });
-
-    // Try saving again
-    try {
-      localStorage.setItem(key, value);
-      return true;
-    } catch {
-      // If still fails, clear old monthly caches and non-essential history keys
-      try {
-        Object.keys(localStorage).forEach(lk => {
-          if (lk.startsWith('akk_admin_schedule_cache_') || lk.startsWith('akk_images_')) {
-            try { localStorage.removeItem(lk); } catch {}
-          }
-        });
-        localStorage.setItem(key, value);
-        return true;
-      } catch {
-        // Return false silently so app continues operating smoothly in memory without crashing React
-        return false;
-      }
-    }
-  }
+export function safeSetItem(_key: string, _value: string): boolean {
+  return true;
 }
 
 export type EntityType = 'schedule' | 'fleet' | 'crew' | 'store' | 'image' | 'manifest' | 'admin_schedule' | 'fuel' | 'approval';
@@ -1601,15 +1557,17 @@ class LogisticsStore {
   }
 
   private loadFromStorage<T>(key: string, fallback: T): T {
-    if (MYSQL_BACKED_STORAGE_KEYS.has(key) || key.startsWith('akk_admin_schedule_cache_')) {
-      return fallback;
+    if (key === STORAGE_KEYS.CURRENT_USER) {
+      try {
+        const data =
+          (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(key) : null) ||
+          (typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null);
+        return data ? JSON.parse(data) : fallback;
+      } catch {
+        return fallback;
+      }
     }
-    try {
-      const data = localStorage.getItem(key);
-      return data ? JSON.parse(data) : fallback;
-    } catch {
-      return fallback;
-    }
+    return fallback;
   }
 
   private cachedFleets: Fleet[] | null = null;
@@ -1619,6 +1577,33 @@ class LogisticsStore {
   private hydratePromise: Promise<boolean> | null = null;
   private lastHydrateAt = 0;
   private hydrateRateLimitedUntil = 0;
+  private inFlightGetMap = new Map<string, Promise<{ ok: boolean; status: number; data: any }>>();
+
+  private async fetchJsonDedup(
+    url: string,
+    options: { timeoutMs?: number; headers?: Record<string, string>; credentials?: RequestCredentials } = {}
+  ): Promise<{ ok: boolean; status: number; data: any }> {
+    const existing = this.inFlightGetMap.get(url);
+    if (existing) return existing;
+
+    const run = (async () => {
+      try {
+        const res = await fetchWithTimeout(url, {
+          method: 'GET',
+          credentials: options.credentials || 'same-origin',
+          headers: options.headers || this.buildSessionAuthHeaders({ Accept: 'application/json' }),
+          timeoutMs: options.timeoutMs ?? 8000
+        });
+        const data = await res.json().catch(() => ({}));
+        return { ok: res.ok, status: res.status, data };
+      } finally {
+        this.inFlightGetMap.delete(url);
+      }
+    })();
+
+    this.inFlightGetMap.set(url, run);
+    return run;
+  }
 
   private invalidateReadCaches() {
     this.cachedFleets = null;
@@ -3930,10 +3915,10 @@ class LogisticsStore {
 
         // Priority 1: muat 4 data inti operasional terlebih dahulu agar UI tampil cepat tanpa membanjiri koneksi server
         let [fleetRes, crewRes, storeRes, scheduleRes] = await Promise.all([
-          fetch('/api/fleets', { credentials: 'same-origin', headers: authHeaders }),
-          fetch('/api/crews', { credentials: 'same-origin', headers: authHeaders }),
-          fetch('/api/stores', { credentials: 'same-origin', headers: authHeaders }),
-          fetch('/api/schedules/persisted', { credentials: 'same-origin', headers: authHeaders })
+          this.fetchJsonDedup('/api/fleets', { credentials: 'same-origin', headers: authHeaders, timeoutMs: 8000 }).catch(() => ({ ok: false, status: 503, data: {} })),
+          this.fetchJsonDedup('/api/crews', { credentials: 'same-origin', headers: authHeaders, timeoutMs: 8000 }).catch(() => ({ ok: false, status: 503, data: {} })),
+          this.fetchJsonDedup('/api/stores', { credentials: 'same-origin', headers: authHeaders, timeoutMs: 8000 }).catch(() => ({ ok: false, status: 503, data: {} })),
+          this.fetchJsonDedup('/api/schedules/persisted', { credentials: 'same-origin', headers: authHeaders, timeoutMs: 8000 }).catch(() => ({ ok: false, status: 503, data: {} }))
         ]);
 
         if (
@@ -3944,10 +3929,10 @@ class LogisticsStore {
           if (recovered) {
             authHeaders = this.buildSessionAuthHeaders();
             [fleetRes, crewRes, storeRes, scheduleRes] = await Promise.all([
-              fetch('/api/fleets', { credentials: 'same-origin', headers: authHeaders }),
-              fetch('/api/crews', { credentials: 'same-origin', headers: authHeaders }),
-              fetch('/api/stores', { credentials: 'same-origin', headers: authHeaders }),
-              fetch('/api/schedules/persisted', { credentials: 'same-origin', headers: authHeaders })
+              this.fetchJsonDedup('/api/fleets', { credentials: 'same-origin', headers: authHeaders, timeoutMs: 8000 }).catch(() => ({ ok: false, status: 503, data: {} })),
+              this.fetchJsonDedup('/api/crews', { credentials: 'same-origin', headers: authHeaders, timeoutMs: 8000 }).catch(() => ({ ok: false, status: 503, data: {} })),
+              this.fetchJsonDedup('/api/stores', { credentials: 'same-origin', headers: authHeaders, timeoutMs: 8000 }).catch(() => ({ ok: false, status: 503, data: {} })),
+              this.fetchJsonDedup('/api/schedules/persisted', { credentials: 'same-origin', headers: authHeaders, timeoutMs: 8000 }).catch(() => ({ ok: false, status: 503, data: {} }))
             ]);
           }
         }
@@ -3962,12 +3947,12 @@ class LogisticsStore {
           return false;
         }
 
-        const [fleetPayload, crewPayload, storePayload, schedulePayload] = await Promise.all([
-          fleetRes.ok ? fleetRes.json().catch(() => ({})) : Promise.resolve({}),
-          crewRes.ok ? crewRes.json().catch(() => ({})) : Promise.resolve({}),
-          storeRes.ok ? storeRes.json().catch(() => ({})) : Promise.resolve({}),
-          scheduleRes.ok ? scheduleRes.json().catch(() => ({})) : Promise.resolve({})
-        ]);
+        const [fleetPayload, crewPayload, storePayload, schedulePayload] = [
+          fleetRes.data || {},
+          crewRes.data || {},
+          storeRes.data || {},
+          scheduleRes.data || {}
+        ];
 
         // Priority 2: muat data sekunder secara tertunda setelah tampilan utama siap agar tidak memperlambat reload awal
         if (fleetRes.ok || crewRes.ok || storeRes.ok || scheduleRes.ok) {
@@ -3975,24 +3960,35 @@ class LogisticsStore {
             void (async () => {
               try {
                 const [fuelRes, scanRes, rotationRes, adminSchedRes, spareRes] = await Promise.all([
-                  fetch('/api/fuel-logs', { credentials: 'same-origin', headers: authHeaders }),
-                  fetch('/api/scanned-documents', { credentials: 'same-origin', headers: authHeaders }),
-                  fetch('/api/logistics/crew-rotation-state', { credentials: 'same-origin', headers: authHeaders }),
-                  fetch('/api/admin-schedules', { credentials: 'same-origin', headers: authHeaders }),
-                  fetch('/api/spare-parts', { credentials: 'same-origin', headers: authHeaders })
+                  this.fetchJsonDedup('/api/fuel-logs', { credentials: 'same-origin', headers: authHeaders, timeoutMs: 8000 }).catch(() => ({ ok: false, status: 503, data: {} })),
+                  this.fetchJsonDedup('/api/scanned-documents', { credentials: 'same-origin', headers: authHeaders, timeoutMs: 8000 }).catch(() => ({ ok: false, status: 503, data: {} })),
+                  this.fetchJsonDedup('/api/logistics/crew-rotation-state', { credentials: 'same-origin', headers: authHeaders, timeoutMs: 8000 }).catch(() => ({ ok: false, status: 503, data: {} })),
+                  this.fetchJsonDedup('/api/admin-schedules', { credentials: 'same-origin', headers: authHeaders, timeoutMs: 8000 }).catch(() => ({ ok: false, status: 503, data: {} })),
+                  this.fetchJsonDedup('/api/spare-parts', { credentials: 'same-origin', headers: authHeaders, timeoutMs: 8000 }).catch(() => ({ ok: false, status: 503, data: {} }))
                 ]);
-                const [fuelPayload, scanPayload, rotationPayload, adminSchedPayload, sparePayload] = await Promise.all([
-                  fuelRes.ok ? fuelRes.json().catch(() => ({})) : Promise.resolve({}),
-                  scanRes.ok ? scanRes.json().catch(() => ({})) : Promise.resolve({}),
-                  rotationRes.ok ? rotationRes.json().catch(() => ({})) : Promise.resolve({}),
-                  adminSchedRes.ok ? adminSchedRes.json().catch(() => ({})) : Promise.resolve({}),
-                  spareRes.ok ? spareRes.json().catch(() => ({})) : Promise.resolve({})
-                ]);
+                const [fuelPayload, scanPayload, rotationPayload, adminSchedPayload, sparePayload] = [
+                  fuelRes.data || {},
+                  scanRes.data || {},
+                  rotationRes.data || {},
+                  adminSchedRes.data || {},
+                  spareRes.data || {}
+                ];
                 let secondaryUpdated = false;
                 if (fuelRes.ok && Array.isArray(fuelPayload?.data)) {
-                  const serverLogs: FuelLog[] = (fuelPayload.data as FuelLog[]).filter(
-                    l => !this.pendingFuelLogDeletes.has(l.id)
-                  );
+                  const prevFuelById = new Map(this.fuelLogs.map(fl => [fl.id, fl]));
+                  const serverLogs: FuelLog[] = (fuelPayload.data as FuelLog[])
+                    .filter(l => !this.pendingFuelLogDeletes.has(l.id))
+                    .map(l => {
+                      const prev = prevFuelById.get(l.id);
+                      const hasPhoto = Boolean(l.hasPhoto || l.has_photo || l.receiptPhotoUrl || l.photoUrl || l.odometerPhotoUrl || prev?.hasPhoto || prev?.receiptPhotoUrl);
+                      return {
+                        ...l,
+                        hasPhoto,
+                        receiptPhotoUrl: l.receiptPhotoUrl || (hasPhoto ? prev?.receiptPhotoUrl : undefined),
+                        photoUrl: l.photoUrl || (hasPhoto ? prev?.photoUrl : undefined),
+                        odometerPhotoUrl: l.odometerPhotoUrl || (hasPhoto ? prev?.odometerPhotoUrl : undefined)
+                      };
+                    });
                   const mergedMap = new Map<string, FuelLog>();
                   serverLogs.forEach(l => mergedMap.set(l.id, l));
 
@@ -7245,25 +7241,54 @@ class LogisticsStore {
     return this.fuelLogs.find(log => log.id === id);
   }
 
-  public async refreshFuelLogsFromServer(): Promise<{ success: boolean; source?: string; count?: number; error?: string }> {
+  public async refreshFuelLogsFromServer(filters?: {
+    date?: string;
+    startDate?: string;
+    endDate?: string;
+    branchId?: string;
+  }): Promise<{ success: boolean; source?: string; count?: number; error?: string }> {
     try {
-      const res = await fetch('/api/fuel-logs', {
-        method: 'GET',
+      const params = new URLSearchParams();
+      if (filters?.date) params.set('date', filters.date);
+      if (filters?.startDate) params.set('startDate', filters.startDate);
+      if (filters?.endDate) params.set('endDate', filters.endDate);
+      if (filters?.branchId && filters.branchId !== 'ALL') params.set('branchId', filters.branchId);
+      const qs = params.toString();
+      const url = qs ? `/api/fuel-logs?${qs}` : '/api/fuel-logs';
+
+      const { ok, status, data: payload } = await this.fetchJsonDedup(url, {
         credentials: 'same-origin',
-        headers: this.buildSessionAuthHeaders({ Accept: 'application/json' })
+        headers: this.buildSessionAuthHeaders({ Accept: 'application/json' }),
+        timeoutMs: 8000
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok || payload?.success === false) {
+      if (!ok || payload?.success === false) {
         return {
           success: false,
-          error: payload?.error || `Gagal memuat data BBM dari server (${res.status})`
+          error: payload?.error || `Gagal memuat data BBM dari server (${status})`
         };
       }
       if (Array.isArray(payload?.data)) {
-        const serverLogs = (payload.data as FuelLog[]).filter(
-          l => l && l.id && !this.pendingFuelLogDeletes.has(l.id)
-        );
-        this.fuelLogs = serverLogs;
+        const prevById = new Map(this.fuelLogs.map(fl => [fl.id, fl]));
+        const serverLogs = (payload.data as FuelLog[])
+          .filter(l => l && l.id && !this.pendingFuelLogDeletes.has(l.id))
+          .map(l => {
+            const prev = prevById.get(l.id);
+            const hasPhoto = Boolean(l.hasPhoto || l.has_photo || l.receiptPhotoUrl || l.photoUrl || l.odometerPhotoUrl || prev?.hasPhoto || prev?.receiptPhotoUrl);
+            return {
+              ...l,
+              hasPhoto,
+              receiptPhotoUrl: l.receiptPhotoUrl || (hasPhoto ? prev?.receiptPhotoUrl : undefined),
+              photoUrl: l.photoUrl || (hasPhoto ? prev?.photoUrl : undefined),
+              odometerPhotoUrl: l.odometerPhotoUrl || (hasPhoto ? prev?.odometerPhotoUrl : undefined)
+            };
+          });
+        if (!qs) {
+          this.fuelLogs = serverLogs;
+        } else {
+          const merged = new Map(this.fuelLogs.map(fl => [fl.id, fl]));
+          serverLogs.forEach(sl => merged.set(sl.id, sl));
+          this.fuelLogs = Array.from(merged.values());
+        }
         this.notify();
         return {
           success: true,
@@ -7278,6 +7303,52 @@ class LogisticsStore {
         error: err?.message || 'Tidak dapat terhubung ke server database BBM'
       };
     }
+  }
+
+  public async fetchFuelLogPhoto(id: string): Promise<{
+    photoUrl: string | null;
+    receiptPhotoUrl: string | null;
+    odometerPhotoUrl: string | null;
+  }> {
+    const cleanId = String(id || '').trim();
+    if (!cleanId) return { photoUrl: null, receiptPhotoUrl: null, odometerPhotoUrl: null };
+    const existing = this.fuelLogs.find(l => l.id === cleanId);
+    if (existing && (existing.receiptPhotoUrl || existing.photoUrl || existing.odometerPhotoUrl)) {
+      return {
+        photoUrl: existing.receiptPhotoUrl || existing.photoUrl || existing.odometerPhotoUrl || null,
+        receiptPhotoUrl: existing.receiptPhotoUrl || null,
+        odometerPhotoUrl: existing.odometerPhotoUrl || null
+      };
+    }
+    const { ok, status, data } = await this.fetchJsonDedup(
+      `/api/fuel-logs/${encodeURIComponent(cleanId)}/photo`,
+      {
+        credentials: 'same-origin',
+        headers: this.buildSessionAuthHeaders({ Accept: 'application/json' }),
+        timeoutMs: 8000
+      }
+    );
+    if (!ok || data?.success === false) {
+      throw new Error(data?.error || `Gagal memuat foto struk BBM (${status})`);
+    }
+    const photoUrl = data?.photoUrl || data?.receiptPhotoUrl || data?.odometerPhotoUrl || null;
+    const receiptPhotoUrl = data?.receiptPhotoUrl || photoUrl;
+    const odometerPhotoUrl = data?.odometerPhotoUrl || null;
+    if (photoUrl || receiptPhotoUrl || odometerPhotoUrl) {
+      this.fuelLogs = this.fuelLogs.map(l =>
+        l.id === cleanId
+          ? {
+              ...l,
+              photoUrl: photoUrl || l.photoUrl,
+              receiptPhotoUrl: receiptPhotoUrl || l.receiptPhotoUrl,
+              odometerPhotoUrl: odometerPhotoUrl || l.odometerPhotoUrl,
+              hasPhoto: true
+            }
+          : l
+      );
+      this.notify();
+    }
+    return { photoUrl, receiptPhotoUrl, odometerPhotoUrl };
   }
 
   private buildComputedNewFuelLog(
@@ -7312,6 +7383,7 @@ class LogisticsStore {
     }
 
     const resolvedFleetId = fleet?.id || data.fleetId;
+    const hasPhoto = Boolean(data.receiptPhotoUrl || data.photoUrl || data.odometerPhotoUrl || data.hasPhoto);
     const newLog: FuelLog = {
       ...data,
       fleetId: resolvedFleetId,
@@ -7325,6 +7397,7 @@ class LogisticsStore {
       literPer100Km,
       costPerKm,
       efficiencyStatus,
+      hasPhoto,
       createdAt: new Date().toISOString(),
       verifiedBy: data.verifiedBy || this.currentUser.fullName
     };
@@ -7364,6 +7437,7 @@ class LogisticsStore {
       efficiencyStatus = 'Kritis / Potensi Anomali';
     }
 
+    const hasPhoto = Boolean(merged.receiptPhotoUrl || merged.photoUrl || merged.odometerPhotoUrl || merged.hasPhoto);
     return {
       ...merged,
       fleetId: fleet?.id || merged.fleetId,
@@ -7374,7 +7448,8 @@ class LogisticsStore {
       literPerKm,
       literPer100Km,
       costPerKm,
-      efficiencyStatus
+      efficiencyStatus,
+      hasPhoto
     };
   }
 
@@ -7382,39 +7457,54 @@ class LogisticsStore {
     data: Omit<FuelLog, 'id' | 'createdAt' | 'ratioKmPerLiter' | 'costPerKm' | 'efficiencyStatus' | 'totalCost' | 'distanceKm' | 'targetRatio'>
   ): Promise<FuelLog> {
     const { newLog, fleet } = this.buildComputedNewFuelLog(data);
-    const res = await fetch('/api/fuel-logs', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: this.buildSessionAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(newLog)
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok || json?.success === false) {
-      throw new Error(json?.error || `Gagal menyimpan catatan BBM ke MySQL (${res.status})`);
-    }
+    const prevLogs = [...this.fuelLogs];
 
-    const savedLog: FuelLog = json?.data ? ({ ...newLog, ...json.data } as FuelLog) : newLog;
-    this.pendingFuelLogDeletes.delete(savedLog.id);
-    this.pendingFuelLogUpserts.delete(savedLog.id);
-    this.fuelLogs = [savedLog, ...this.fuelLogs.filter(l => l.id !== savedLog.id)];
-
-    if (fleet && data.endOdometerKm > (fleet.odometerKm || 0)) {
-      this.fleets = this.fleets.map(f =>
-        f.id === fleet.id ? { ...f, odometerKm: data.endOdometerKm } : f
-      );
-      this.cachedFleets = null;
-      updateFleetInSupabase(fleet.id, { odometerKm: data.endOdometerKm, plateNumber: fleet.plateNumber }).catch(() => {});
-    }
-
-    this.logActivity(
-      'Pencatatan BBM Armada',
-      `${savedLog.plateNumber} (${savedLog.initialCode || 'Armada'})`,
-      `Pengisian ${savedLog.liters} L ${savedLog.fuelType} (Rp ${savedLog.totalCost.toLocaleString('id-ID')}) - Rasio: ${savedLog.ratioKmPerLiter} KM/L [${savedLog.efficiencyStatus}]`,
-      'tambah'
-    );
-
+    // Optimistic UI update immediately
+    this.fuelLogs = [newLog, ...prevLogs.filter(l => l.id !== newLog.id)];
     this.notify();
-    return savedLog;
+
+    try {
+      const hasPhoto = Boolean(newLog.receiptPhotoUrl || newLog.photoUrl || newLog.odometerPhotoUrl);
+      const res = await fetchWithTimeout('/api/fuel-logs', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: this.buildSessionAuthHeaders({ 'Content-Type': 'application/json' }),
+        timeoutMs: hasPhoto ? 10000 : 8000,
+        body: JSON.stringify(newLog)
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json?.success === false) {
+        throw new Error(json?.error || `Gagal menyimpan catatan BBM ke MySQL (${res.status})`);
+      }
+
+      const savedLog: FuelLog = json?.data ? ({ ...newLog, ...json.data } as FuelLog) : newLog;
+      this.pendingFuelLogDeletes.delete(savedLog.id);
+      this.pendingFuelLogUpserts.delete(savedLog.id);
+      this.fuelLogs = [savedLog, ...prevLogs.filter(l => l.id !== savedLog.id)];
+
+      if (fleet && data.endOdometerKm > (fleet.odometerKm || 0)) {
+        this.fleets = this.fleets.map(f =>
+          f.id === fleet.id ? { ...f, odometerKm: data.endOdometerKm } : f
+        );
+        this.cachedFleets = null;
+        updateFleetInSupabase(fleet.id, { odometerKm: data.endOdometerKm, plateNumber: fleet.plateNumber }).catch(() => {});
+      }
+
+      this.logActivity(
+        'Pencatatan BBM Armada',
+        `${savedLog.plateNumber} (${savedLog.initialCode || 'Armada'})`,
+        `Pengisian ${savedLog.liters} L ${savedLog.fuelType} (Rp ${savedLog.totalCost.toLocaleString('id-ID')}) - Rasio: ${savedLog.ratioKmPerLiter} KM/L [${savedLog.efficiencyStatus}]`,
+        'tambah'
+      );
+
+      this.notify();
+      return savedLog;
+    } catch (err) {
+      // Rollback optimistic update on failure
+      this.fuelLogs = prevLogs;
+      this.notify();
+      throw err;
+    }
   }
 
   public async updateFuelLogAsync(id: string, updates: Partial<FuelLog>): Promise<FuelLog> {
@@ -7422,59 +7512,84 @@ class LogisticsStore {
     if (!updatedLog) {
       throw new Error('Data catatan BBM tidak ditemukan.');
     }
+    const prevLogs = [...this.fuelLogs];
 
-    const res = await fetch(`/api/fuel-logs/${encodeURIComponent(id)}`, {
-      method: 'PUT',
-      credentials: 'same-origin',
-      headers: this.buildSessionAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(updatedLog)
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok || json?.success === false) {
-      throw new Error(json?.error || `Gagal memperbarui catatan BBM di MySQL (${res.status})`);
-    }
-
-    const savedLog: FuelLog = json?.data ? ({ ...updatedLog, ...json.data } as FuelLog) : updatedLog;
-    this.pendingFuelLogDeletes.delete(id);
-    this.pendingFuelLogUpserts.delete(id);
-    this.fuelLogs = this.fuelLogs.map(l => (l.id === id ? savedLog : l));
-
-    this.logActivity(
-      'Edit Log Pengisian BBM',
-      savedLog.plateNumber,
-      `Pembaruan catatan BBM ID: ${id}`,
-      'ubah'
-    );
-
+    // Optimistic UI update immediately
+    this.fuelLogs = prevLogs.map(l => (l.id === id ? updatedLog : l));
     this.notify();
-    return savedLog;
+
+    try {
+      const hasPhoto = Boolean(updatedLog.receiptPhotoUrl || updatedLog.photoUrl || updatedLog.odometerPhotoUrl);
+      const res = await fetchWithTimeout(`/api/fuel-logs/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: this.buildSessionAuthHeaders({ 'Content-Type': 'application/json' }),
+        timeoutMs: hasPhoto ? 10000 : 8000,
+        body: JSON.stringify(updatedLog)
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json?.success === false) {
+        throw new Error(json?.error || `Gagal memperbarui catatan BBM di MySQL (${res.status})`);
+      }
+
+      const savedLog: FuelLog = json?.data ? ({ ...updatedLog, ...json.data } as FuelLog) : updatedLog;
+      this.pendingFuelLogDeletes.delete(id);
+      this.pendingFuelLogUpserts.delete(id);
+      this.fuelLogs = prevLogs.map(l => (l.id === id ? savedLog : l));
+
+      this.logActivity(
+        'Edit Log Pengisian BBM',
+        savedLog.plateNumber,
+        `Pembaruan catatan BBM ID: ${id}`,
+        'ubah'
+      );
+
+      this.notify();
+      return savedLog;
+    } catch (err) {
+      this.fuelLogs = prevLogs;
+      this.notify();
+      throw err;
+    }
   }
 
   public async deleteFuelLogAsync(id: string): Promise<void> {
-    const item = this.fuelLogs.find(l => l.id === id);
-    const res = await fetch(`/api/fuel-logs/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      credentials: 'same-origin',
-      headers: this.buildSessionAuthHeaders()
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok || json?.success === false) {
-      throw new Error(json?.error || `Gagal menghapus catatan BBM dari MySQL (${res.status})`);
-    }
+    const prevLogs = [...this.fuelLogs];
+    const item = prevLogs.find(l => l.id === id);
 
-    this.fuelLogs = this.fuelLogs.filter(l => l.id !== id);
-    this.pendingFuelLogUpserts.delete(id);
-    this.pendingFuelLogDeletes.delete(id);
-
-    if (item) {
-      this.logActivity(
-        'Hapus Log Pengisian BBM',
-        item.plateNumber,
-        `Catatan pengisian BBM ${item.liters} L pada tanggal ${item.date} dihapus`,
-        'kurangi'
-      );
-    }
+    // Optimistic delete
+    this.fuelLogs = prevLogs.filter(l => l.id !== id);
     this.notify();
+
+    try {
+      const res = await fetchWithTimeout(`/api/fuel-logs/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: this.buildSessionAuthHeaders(),
+        timeoutMs: 8000
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json?.success === false) {
+        throw new Error(json?.error || `Gagal menghapus catatan BBM dari MySQL (${res.status})`);
+      }
+
+      this.pendingFuelLogUpserts.delete(id);
+      this.pendingFuelLogDeletes.delete(id);
+
+      if (item) {
+        this.logActivity(
+          'Hapus Log Pengisian BBM',
+          item.plateNumber,
+          `Catatan pengisian BBM ${item.liters} L pada tanggal ${item.date} dihapus`,
+          'kurangi'
+        );
+      }
+      this.notify();
+    } catch (err) {
+      this.fuelLogs = prevLogs;
+      this.notify();
+      throw err;
+    }
   }
 
   public addFuelLog(data: Omit<FuelLog, 'id' | 'createdAt' | 'ratioKmPerLiter' | 'costPerKm' | 'efficiencyStatus' | 'totalCost' | 'distanceKm' | 'targetRatio'>): FuelLog {

@@ -42,6 +42,7 @@ import {
   extractExifFromFile,
   drawExifMetadataOnCanvas
 } from '../utils/exifMetadata';
+import { compressImageForUpload } from '../utils/imageCompressor';
 
 export type GmapsReportCategory =
   | 'kendala_jalan'
@@ -813,13 +814,14 @@ export const DriverGmapsShareModal: React.FC<DriverGmapsShareModalProps> = ({
     fileArray.forEach(file => {
       extractExifFromFile(file)
         .catch(() => createExifMetadataFromDate(new Date(), 'CAMERA_CAPTURE_SENSOR'))
-        .then(exifMeta => {
-          const reader = new FileReader();
-          reader.onerror = () => {
-            setCameraError('Gagal membaca file foto dari perangkat.');
-            markProcessed();
-          };
-          reader.onload = () => {
+        .then(async exifMeta => {
+          try {
+            const compressed = await compressImageForUpload(file, {
+              maxWidth: 1024,
+              maxHeight: 1024,
+              quality: 0.72,
+              maxTargetBytes: 200 * 1024
+            });
             const img = new Image();
             img.onerror = () => {
               setCameraError('Format gambar tidak dapat diproses oleh browser.');
@@ -827,31 +829,21 @@ export const DriverGmapsShareModal: React.FC<DriverGmapsShareModalProps> = ({
             };
             img.onload = () => {
               const canvas = document.createElement('canvas');
-              const maxDim = 800;
-              let w = img.width || 800;
-              let h = img.height || 600;
-              if (w > maxDim || h > maxDim) {
-                if (w > h) {
-                  h = Math.round((h * maxDim) / w);
-                  w = maxDim;
-                } else {
-                  w = Math.round((w * maxDim) / h);
-                  h = maxDim;
-                }
-              }
-              canvas.width = w;
-              canvas.height = h;
+              canvas.width = img.width || compressed.width || 800;
+              canvas.height = img.height || compressed.height || 600;
 
               const ctx = canvas.getContext('2d');
               if (ctx) {
-                ctx.drawImage(img, 0, 0, w, h);
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
                 applyWatermarkToCanvas(canvas, exifMeta);
               }
               markProcessed();
             };
-            img.src = reader.result as string;
-          };
-          reader.readAsDataURL(file);
+            img.src = compressed.dataUrl;
+          } catch {
+            setCameraError('Gagal membaca atau mengompresi file foto dari perangkat.');
+            markProcessed();
+          }
         });
     });
 

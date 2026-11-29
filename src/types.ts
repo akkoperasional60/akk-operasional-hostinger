@@ -737,6 +737,11 @@ export interface FuelLog {
   routeTrip?: string; // Rute perjalanan pengiriman
   cargoLoadTon?: number; // Beban muatan saat perjalanan
   notes?: string;
+  receiptPhotoUrl?: string;
+  photoUrl?: string;
+  odometerPhotoUrl?: string;
+  hasPhoto?: boolean;
+  has_photo?: boolean;
   createdAt: string;
   verifiedBy?: string;
 }
@@ -985,6 +990,7 @@ export interface VehicleChecklistItem {
   status: ChecklistItemStatus;
   note?: string;
   photoUrl?: string;
+  hasPhoto?: boolean;
 }
 
 export interface DriverVehicleChecklist {
@@ -1005,6 +1011,8 @@ export interface DriverVehicleChecklist {
   items: VehicleChecklistItem[];
   notes?: string;
   photoEvidenceUrl?: string;
+  hasPhoto?: boolean;
+  has_photo?: boolean;
   driverSignature?: string; // Tanda tangan digital
   checkerName?: string; // Nama checker/supervisor yang memverifikasi
   checkerSigned?: boolean;

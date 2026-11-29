@@ -24,35 +24,8 @@ import { DepartureFormModal } from './DepartureFormModal';
 import { CrewFormKirimManifest } from './CrewFormKirimManifest';
 import { CrewArt } from './CrewIllustrations';
 import { validateCameraEvidence, type CameraEvidence } from './crewCaptureEvidence';
+import { compressImageForUpload, formatBytesKb } from '../../utils/imageCompressor';
 import './crewFieldV66.css';
-
-async function compressImageFileToJpeg(file: File): Promise<string> {
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('Gagal membaca file foto.'));
-    reader.readAsDataURL(file);
-  });
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const el = new Image();
-    el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error('Format gambar tidak didukung.'));
-    el.src = dataUrl;
-  });
-  const maxDim = 1024;
-  const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-  const w = Math.max(200, Math.round((img.width || 640) * scale));
-  const h = Math.max(200, Math.round((img.height || 480) * scale));
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Kanvas foto tidak tersedia.');
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, w, h);
-  ctx.drawImage(img, 0, 0, w, h);
-  return canvas.toDataURL('image/jpeg', 0.76);
-}
 
 async function buildEvidenceFromPhoto(photo: string): Promise<CameraEvidence> {
   const gps = await freshGps().catch(() => ({ latitude: -8.1906, longitude: 114.3708, accuracy: 25 }));
@@ -115,6 +88,8 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
   const [returQty, setReturQty] = useState('');
   const [returFakturEvidence, setReturFakturEvidence] = useState<CameraEvidence | null>(null);
   const [returBarangEvidence, setReturBarangEvidence] = useState<CameraEvidence | null>(null);
+  const [compressingPhoto, setCompressingPhoto] = useState(false);
+  const [photoCompressionInfo, setPhotoCompressionInfo] = useState('');
   const [formKirimTick, setFormKirimTick] = useState(0);
   const [kmValue, setKmValue] = useState('');
   const [endKmByTrip, setEndKmByTrip] = useState<Record<string, string>>({});
@@ -306,6 +281,8 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
     setReturQty('');
     setReturFakturEvidence(null);
     setReturBarangEvidence(null);
+    setCompressingPhoto(false);
+    setPhotoCompressionInfo('');
   };
   const clearNotice = () => { setMessage(''); setFault(''); };
   const nav = (next: Screen) => {
@@ -319,7 +296,8 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
     fn: () => Promise<void>,
     success: string,
     after?: () => void,
-    optimisticUpdate?: () => (() => void) | void
+    optimisticUpdate?: () => (() => void) | void,
+    timeoutMs = 8000
   ) => {
     if (mutationInFlight.current) return;
     mutationInFlight.current = true;
@@ -333,8 +311,8 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
         fn(),
         new Promise<never>((_, reject) => {
           timer = window.setTimeout(
-            () => reject(new Error('Koneksi lambat (batas waktu 8000ms). Tekan Coba Lagi.')),
-            8000
+            () => reject(new Error(`Koneksi lambat (batas waktu ${timeoutMs}ms). Data formulir tetap aman, silakan tekan tombol simpan untuk Coba Lagi.`)),
+            timeoutMs
           );
         })
       ]);
@@ -396,25 +374,49 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
     e.target.value = '';
     if (!files.length) return;
     clearNotice();
+    setCompressingPhoto(true);
+    setPhotoCompressionInfo('');
     try {
       if (target === 'bbm') {
         const remaining = Math.max(0, 6 - bbmPhotos.length);
         const picked = files.slice(0, remaining);
         const created: CameraEvidence[] = [];
+        let totalCompressedBytes = 0;
+        let totalOriginalBytes = 0;
         for (const f of picked) {
-          const jpeg = await compressImageFileToJpeg(f);
-          created.push(await buildEvidenceFromPhoto(jpeg));
+          const compressed = await compressImageForUpload(f, {
+            maxWidth: 1024,
+            maxHeight: 1024,
+            quality: 0.72,
+            maxTargetBytes: 200 * 1024
+          });
+          totalCompressedBytes += compressed.compressedBytes;
+          totalOriginalBytes += compressed.originalBytes;
+          created.push(await buildEvidenceFromPhoto(compressed.dataUrl));
         }
         setBbmPhotos(prev => [...prev, ...created].slice(0, 6));
+        setPhotoCompressionInfo(
+          `${created.length} foto dikompresi: ${formatBytesKb(totalCompressedBytes)} (dari ${formatBytesKb(totalOriginalBytes)})`
+        );
       } else {
-        const jpeg = await compressImageFileToJpeg(files[0]);
-        const ev = await buildEvidenceFromPhoto(jpeg);
+        const compressed = await compressImageForUpload(files[0], {
+          maxWidth: 1024,
+          maxHeight: 1024,
+          quality: 0.72,
+          maxTargetBytes: 200 * 1024
+        });
+        const ev = await buildEvidenceFromPhoto(compressed.dataUrl);
         if (target === 'retur_faktur') setReturFakturEvidence(ev);
         else if (target === 'retur_barang') setReturBarangEvidence(ev);
         else setReportEvidence(ev);
+        setPhotoCompressionInfo(
+          `Foto siap kirim: ${formatBytesKb(compressed.compressedBytes)} (dari ${formatBytesKb(compressed.originalBytes)})`
+        );
       }
     } catch (err: any) {
       setFault(err?.message || 'Gagal memproses foto unggahan.');
+    } finally {
+      setCompressingPhoto(false);
     }
   };
   const sendReport = (e: React.FormEvent) => {
@@ -445,7 +447,9 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
             photoUrls: allPhotos
           }),
         'Laporan pengisian BBM tersimpan.',
-        resetReport
+        resetReport,
+        undefined,
+        10000
       );
       return;
     }
@@ -470,7 +474,9 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
             customerOutletName: outletName.trim()
           }),
         'Absen Toko berhasil tersimpan.',
-        resetReport
+        resetReport,
+        undefined,
+        10000
       );
       return;
     }
@@ -510,7 +516,9 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
             photoUrls: [evFaktur.photo, evBarang.photo]
           }),
         'Laporan Retur Barang (Foto Faktur & Barang) tersimpan.',
-        resetReport
+        resetReport,
+        undefined,
+        10000
       );
       return;
     }
@@ -537,7 +545,9 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
               : undefined
         }),
       'Laporan kendala tersimpan & diteruskan ke SPV.',
-      resetReport
+      resetReport,
+      undefined,
+      10000
     );
   };
   const saveKm = (e: React.FormEvent) => {
@@ -657,7 +667,9 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
       void invoke(
         () => markTask(user, taskConfirm.tripId, 'inspection', inspectionEntries),
         'Pemeriksaan & foto armada tersimpan.',
-        () => { setTaskConfirm(null); resetInspectionForm(); }
+        () => { setTaskConfirm(null); resetInspectionForm(); },
+        undefined,
+        10000
       );
       return;
     }
@@ -665,7 +677,9 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
     void invoke(
       () => markTask(user, taskConfirm.tripId, 'waybill', undefined, departureData),
       'Form Keluar & 4 TTD tersimpan.',
-      () => setTaskConfirm(null)
+      () => setTaskConfirm(null),
+      undefined,
+      10000
     );
   };
   const notice = fault ? <div className="cv66-notice cv66-notice--error" role="alert"><CloudOff size={18}/><span>{fault}</span><button type="button" onClick={() => { setFault(''); void refresh(); }} className="ml-auto mr-1 rounded-md border border-rose-300 bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50">Coba Lagi</button><button type="button" aria-label="Tutup pesan" onClick={()=>setFault('')}><X size={17}/></button></div>
@@ -800,6 +814,18 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
                 {!reportKind && <Heading title="Laporan"/>}
                 {!activeTrip || !activeSlot ? <Empty icon={FileText} title="Belum ada kiriman aktif" action={{label:'Lihat Kiriman',run:()=>nav('kiriman')}}/>
                   : reportKind ? !reportTrip ? <Empty icon={FileText} title="Kiriman tidak lagi aktif" action={{label:'Kembali',run:resetReport}}/> : <Panel><BackButton onClick={()=>{if(!busy){resetReport();clearNotice();}}}/><h2 className="cv66-section-title cv66-report-title">{reportKind === 'form_kirim' ? 'Form Kirim & Tagihan' : WORK_LABELS[reportKind]}</h2><p className="cv66-meta">{reportTrip.area} · {reportTrip.fleetLabel}</p>
+                    {compressingPhoto && (
+                      <div className="mb-3 flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700" role="status">
+                        <LoaderCircle size={14} className="cv66-spin shrink-0" />
+                        <span>Mengompresi foto agar unggahan cepat...</span>
+                      </div>
+                    )}
+                    {!compressingPhoto && photoCompressionInfo && (
+                      <div className="mb-3 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700">
+                        <CheckCircle2 size={14} className="shrink-0" />
+                        <span>{photoCompressionInfo}</span>
+                      </div>
+                    )}
                     {reportKind === 'form_kirim' ? (
                       <CrewFormKirimManifest
                         user={user}

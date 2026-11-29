@@ -11,20 +11,14 @@ const STORAGE_KEY = 'akk_driver_outbound_waybills_v3';
 class DriverWaybillService {
   private memoryWaybills: Record<string, OutboundWaybill> = {};
   private isSyncing = false;
+  private inFlightSync: Promise<Record<string, OutboundWaybill>> | null = null;
   private lastSyncAt = 0;
 
   constructor() {
     if (typeof window !== 'undefined') {
       try {
         if (typeof localStorage !== 'undefined') {
-          const legacyRaw = localStorage.getItem(STORAGE_KEY);
-          if (legacyRaw) {
-            const parsed = JSON.parse(legacyRaw);
-            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-              this.memoryWaybills = parsed;
-            }
-            localStorage.removeItem(STORAGE_KEY);
-          }
+          localStorage.removeItem(STORAGE_KEY);
         }
       } catch {}
       setTimeout(() => {
@@ -52,36 +46,52 @@ class DriverWaybillService {
 
   public async syncFromServer(force = false): Promise<Record<string, OutboundWaybill>> {
     if (typeof window === 'undefined' || typeof fetch === 'undefined') return this.memoryWaybills;
-    if (this.isSyncing) return this.memoryWaybills;
+    if (this.inFlightSync) return this.inFlightSync;
     const now = Date.now();
     if (!force && this.lastSyncAt > 0 && now - this.lastSyncAt < 8000) return this.memoryWaybills;
     this.isSyncing = true;
     this.lastSyncAt = now;
-    try {
-      const res = await fetch('/api/driver-waybills', {
-        credentials: 'same-origin',
-        headers: this.getAuthHeaders()
-      });
-      if (!res.ok) return this.memoryWaybills;
-      const json = await res.json();
-      if (json?.waybills && typeof json.waybills === 'object' && !Array.isArray(json.waybills)) {
-        this.memoryWaybills = { ...this.memoryWaybills, ...json.waybills };
-        window.dispatchEvent(new CustomEvent('driver-waybill-updated'));
+    const request = (async () => {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? window.setTimeout(() => controller.abort(), 8000) : null;
+      try {
+        const res = await fetch('/api/driver-waybills', {
+          credentials: 'same-origin',
+          headers: this.getAuthHeaders(),
+          signal: controller?.signal
+        });
+        if (!res.ok) return this.memoryWaybills;
+        const json = await res.json();
+        if (json?.waybills && typeof json.waybills === 'object' && !Array.isArray(json.waybills)) {
+          this.memoryWaybills = { ...this.memoryWaybills, ...json.waybills };
+          window.dispatchEvent(new CustomEvent('driver-waybill-updated'));
+        }
+      } catch {} finally {
+        if (timer !== null) window.clearTimeout(timer);
+        this.isSyncing = false;
+        this.inFlightSync = null;
       }
-    } catch {} finally {
-      this.isSyncing = false;
-    }
-    return this.memoryWaybills;
+      return this.memoryWaybills;
+    })();
+    this.inFlightSync = request;
+    return request;
   }
 
   private pushWaybillToServer(waybill: OutboundWaybill) {
     if (typeof window === 'undefined' || typeof fetch === 'undefined') return;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), 8000) : null;
     void fetch('/api/driver-waybills', {
       method: 'POST',
       credentials: 'same-origin',
       headers: this.getAuthHeaders(),
-      body: JSON.stringify({ waybill })
-    }).catch(() => {});
+      body: JSON.stringify({ waybill }),
+      signal: controller?.signal
+    })
+      .catch(() => {})
+      .finally(() => {
+        if (timer !== null) window.clearTimeout(timer);
+      });
   }
 
   /**

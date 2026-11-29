@@ -32,6 +32,7 @@ import {
   extractExifFromFile,
   drawExifMetadataOnCanvas
 } from '../utils/exifMetadata';
+import { compressImageForUpload } from '../utils/imageCompressor';
 
 interface DriverVehicleChecklistModalProps {
   isOpen: boolean;
@@ -336,29 +337,21 @@ export const DriverVehicleChecklistModal: React.FC<DriverVehicleChecklistModalPr
     const labelTitle = targetItem ? targetItem.name.toUpperCase() : 'INSPEKSI ARMADA / ODOMETER';
     extractExifFromFile(file)
       .catch(() => createExifMetadataFromDate(new Date(), 'CAMERA_CAPTURE_SENSOR'))
-      .then(exifMeta => {
-        const reader = new FileReader();
-        reader.onerror = () => {
-          setLiveCameraError('Gagal membaca foto dari perangkat. Silakan coba kembali.');
-        };
-        reader.onload = () => {
+      .then(async exifMeta => {
+        try {
+          const compressed = await compressImageForUpload(file, {
+            maxWidth: 1024,
+            maxHeight: 1024,
+            quality: 0.72,
+            maxTargetBytes: 200 * 1024
+          });
           const img = new Image();
           img.onerror = () => {
             setLiveCameraError('Format foto tidak valid atau gagal dimuat.');
           };
           img.onload = () => {
-            const maxDim = 800;
-            let cw = img.width || 800;
-            let ch = img.height || 450;
-            if (cw > maxDim || ch > maxDim) {
-              if (cw > ch) {
-                ch = Math.round((ch * maxDim) / cw);
-                cw = maxDim;
-              } else {
-                cw = Math.round((cw * maxDim) / ch);
-                ch = maxDim;
-              }
-            }
+            const cw = img.width || compressed.width || 800;
+            const ch = img.height || compressed.height || 600;
             const canvas = document.createElement('canvas');
             canvas.width = cw;
             canvas.height = ch;
@@ -386,12 +379,13 @@ export const DriverVehicleChecklistModal: React.FC<DriverVehicleChecklistModalPr
               bannerY + Math.round(bannerH * 0.78)
             );
 
-            applyCapturedDataUrl(canvas.toDataURL('image/jpeg', 0.55), activeTarget, exifMeta);
+            applyCapturedDataUrl(canvas.toDataURL('image/jpeg', 0.65), activeTarget, exifMeta);
             stopLiveCamera();
           };
-          img.src = reader.result as string;
-        };
-        reader.readAsDataURL(file);
+          img.src = compressed.dataUrl;
+        } catch {
+          setLiveCameraError('Gagal membaca atau mengompresi foto dari perangkat. Silakan coba kembali.');
+        }
       });
     e.target.value = '';
   };
