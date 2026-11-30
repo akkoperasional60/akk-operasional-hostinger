@@ -1184,7 +1184,7 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
       setEditingLogId(null);
       setFormError('');
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Gagal menyimpan catatan BBM ke database MySQL.';
+      const msg = err instanceof Error ? err.message : 'Gagal menyimpan catatan BBM. Silakan coba lagi.';
       setFormError(msg);
     } finally {
       setIsSavingFuelLog(false);
@@ -1198,7 +1198,7 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
       await logisticsStore.deleteFuelLogAsync(logId);
       setConfirmDeleteId(null);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Gagal menghapus catatan BBM dari MySQL.';
+      const msg = err instanceof Error ? err.message : 'Gagal menghapus catatan BBM. Silakan coba lagi.';
       setFuelActionError(msg);
     } finally {
       setDeletingLogId(null);
@@ -1503,7 +1503,7 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
             ) : (
               <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
             )}
-            <span>{isRefreshing ? 'Menyinkronkan data BBM & Portal Driver dari MySQL...' : refreshError}</span>
+            <span>{isRefreshing ? 'Menyinkronkan data BBM & Portal Driver...' : refreshError}</span>
           </span>
           {refreshError && !isRefreshing && (
             <button
@@ -2953,7 +2953,7 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                   <div>
                     <div className="text-xs font-semibold text-slate-800">Foto Struk / Odometer BBM (Opsional)</div>
                     <div className="text-[11px] text-slate-500">
-                      Foto otomatis dikompresi ke maks. 1024px (&le; 200 KB) sebelum disimpan ke MySQL.
+                      Foto otomatis dikompresi ke maks. 1024px (&le; 200 KB) sebelum disimpan.
                     </div>
                   </div>
                   <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-blue-600 text-xs font-semibold text-slate-700 cursor-pointer shrink-0">

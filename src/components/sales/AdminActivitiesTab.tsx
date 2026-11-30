@@ -329,7 +329,7 @@ export const AdminActivitiesTab: React.FC<AdminActivitiesTabProps & { adminOptio
       headers: getActivitiesAuthHeaders(),
       body: JSON.stringify({ entries: { akk_checklist_history: filteredHistory } })
     }).catch(() => {});
-    setSaveToastMsg(`Data checklist ${selectedAdmin} (${selectedMonth} ${selectedYear}) berhasil disimpan ke MySQL!`);
+    setSaveToastMsg(`Data checklist ${selectedAdmin} (${selectedMonth} ${selectedYear}) berhasil disimpan!`);
     setTimeout(() => setSaveToastMsg(null), 3000);
   };
 

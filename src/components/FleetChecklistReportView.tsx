@@ -107,7 +107,7 @@ export const FleetChecklistReportView: React.FC<FleetChecklistReportViewProps> =
       });
       setChecklists(driverChecklistService.getChecklists());
     } catch (err: any) {
-      setModalPhotoError(err?.message || 'Gagal memuat foto inspeksi dari MySQL.');
+      setModalPhotoError(err?.message || 'Gagal memuat foto inspeksi, silakan coba lagi.');
     } finally {
       setIsLoadingModalPhotos(false);
     }

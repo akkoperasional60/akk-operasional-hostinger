@@ -9160,7 +9160,7 @@ export const DriverMobileView: React.FC<DriverMobileViewProps> = ({
                   <h3 className="text-sm font-black text-white flex items-center gap-2">
                     Antrean Sinkronisasi Offline
                     <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-bold border border-slate-700">
-                      IndexedDB &amp; LocalStorage
+                      Penyimpanan Perangkat
                     </span>
                   </h3>
                   <p className="text-[11px] text-slate-400">

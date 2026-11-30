@@ -384,7 +384,7 @@ const ChatSettingsModal: React.FC<ChatSettingsProps> = ({ faqList, onSaveFAQ, on
           className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2 rounded-lg text-xs transition flex items-center justify-center gap-1.5 cursor-pointer shadow-md"
         >
           {isSuccessMessage ? <Check size={16} /> : <Save size={16} />}
-          <span>{isSuccessMessage ? 'Tersimpan di LocalStorage!' : 'Simpan Perubahan FAQ'}</span>
+          <span>{isSuccessMessage ? 'Perubahan FAQ Tersimpan!' : 'Simpan Perubahan FAQ'}</span>
         </button>
         <button 
           onClick={onClose}

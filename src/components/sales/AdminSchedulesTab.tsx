@@ -612,14 +612,14 @@ export const AdminSchedulesTab: React.FC<AdminSchedulesTabProps> = ({
       });
       const json = await resp.json().catch(() => null);
       if (!resp.ok || !json?.success) {
-        const msg = json?.error || `Gagal menyimpan jadwal admin ke database MySQL (HTTP ${resp.status})`;
+        const msg = json?.error || `Gagal menyimpan jadwal admin (HTTP ${resp.status})`;
         setScheduleSyncError(msg);
         return false;
       }
       setScheduleSyncError(null);
       return true;
     } catch (err: any) {
-      const msg = err?.message || 'Koneksi ke database MySQL terganggu saat menyimpan jadwal';
+      const msg = err?.message || 'Koneksi terganggu saat menyimpan jadwal admin.';
       setScheduleSyncError(msg);
       return false;
     } finally {
@@ -634,7 +634,7 @@ export const AdminSchedulesTab: React.FC<AdminSchedulesTabProps> = ({
       const resp = await fetch('/api/admin-schedules', { cache: 'no-store' });
       const res = await resp.json().catch(() => null);
       if (!resp.ok || !res?.success) {
-        throw new Error(res?.error || res?.dbError || 'Gagal mengambil jadwal admin dari database MySQL');
+        throw new Error(res?.error || res?.dbError || 'Gagal mengambil data jadwal admin');
       }
 
       const incoming = Array.isArray(res?.schedules) ? res.schedules : [];
@@ -655,8 +655,8 @@ export const AdminSchedulesTab: React.FC<AdminSchedulesTabProps> = ({
         setScheduleSyncError(res.dbError);
       }
     } catch (err: any) {
-      console.warn('[Admin Schedules Fetch from MySQL Error]', err);
-      setScheduleSyncError(err?.message || 'Gagal memuat jadwal admin dari database MySQL.');
+      console.warn('[Admin Schedules Fetch Error]', err);
+      setScheduleSyncError(err?.message || 'Gagal memuat jadwal admin. Silakan coba lagi.');
     } finally {
       setIsLoadingSchedules(false);
     }
@@ -917,14 +917,14 @@ export const AdminSchedulesTab: React.FC<AdminSchedulesTabProps> = ({
 
     const ok = await persistAdminSchedulesToServer(next);
     if (!ok) {
-      showToastMessage('Gagal menyimpan jadwal ke database MySQL. Silakan coba lagi.', 'error');
+      showToastMessage('Gagal menyimpan jadwal. Silakan coba lagi.', 'error');
       return;
     }
 
     setSchedules(next);
     setSelectedDateIso(manualDate);
     setIsManualModalOpen(false);
-    showToastMessage(`Jadwal penugasan ${manualAdmin} (Cabang ${activeBranchName}) berhasil disimpan ke database MySQL.`);
+    showToastMessage(`Jadwal penugasan ${manualAdmin} (Cabang ${activeBranchName}) berhasil disimpan.`);
   };
 
   const handleSaveEditSchedule = async (e: React.FormEvent) => {
@@ -959,13 +959,13 @@ export const AdminSchedulesTab: React.FC<AdminSchedulesTabProps> = ({
 
     const ok = await persistAdminSchedulesToServer(updatedList);
     if (!ok) {
-      showToastMessage('Gagal memperbarui jadwal ke database MySQL. Silakan coba lagi.', 'error');
+      showToastMessage('Gagal memperbarui jadwal. Silakan coba lagi.', 'error');
       return;
     }
 
     setSchedules(updatedList);
     setEditingSchedule(null);
-    showToastMessage(`Perubahan penugasan ${editAdmin} berhasil disimpan ke database MySQL.`);
+    showToastMessage(`Perubahan penugasan ${editAdmin} berhasil disimpan.`);
   };
 
   const handleConfirmDeleteSchedule = async () => {
@@ -975,13 +975,13 @@ export const AdminSchedulesTab: React.FC<AdminSchedulesTabProps> = ({
 
     const ok = await persistAdminSchedulesToServer(next);
     if (!ok) {
-      showToastMessage('Gagal menghapus jadwal dari database MySQL. Silakan coba lagi.', 'error');
+      showToastMessage('Gagal menghapus jadwal. Silakan coba lagi.', 'error');
       return;
     }
 
     setSchedules(next);
     setDeletingSchedule(null);
-    showToastMessage(`Jadwal penugasan ${deletedName} berhasil dihapus dari database MySQL.`);
+    showToastMessage(`Jadwal penugasan ${deletedName} berhasil dihapus.`);
   };
 
   const handleExportExcel = () => {
@@ -1210,7 +1210,7 @@ export const AdminSchedulesTab: React.FC<AdminSchedulesTabProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer shrink-0 self-start sm:self-auto"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoadingSchedules ? 'animate-spin' : ''}`} />
-            <span>Muat Ulang dari MySQL</span>
+            <span>Muat Ulang</span>
           </button>
         </div>
       )}
@@ -1457,7 +1457,7 @@ export const AdminSchedulesTab: React.FC<AdminSchedulesTabProps> = ({
               <Loader2 className="w-5 h-5 animate-spin" />
             </div>
             <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
-              Memuat jadwal admin dari database MySQL...
+              Memuat jadwal admin...
             </p>
           </div>
         ) : selectedDateSchedules.length === 0 ? (
@@ -2312,7 +2312,7 @@ export const AdminSchedulesTab: React.FC<AdminSchedulesTabProps> = ({
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
                   Jadwal penugasan <strong>{deletingSchedule.adminName}</strong> pada{' '}
-                  <strong>{formatReadableDateId(deletingSchedule.date)}</strong> akan dihapus dari database MySQL.
+                  <strong>{formatReadableDateId(deletingSchedule.date)}</strong> akan dihapus secara permanen.
                 </p>
               </div>
             </div>

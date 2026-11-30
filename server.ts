@@ -914,6 +914,25 @@ async function startServer() {
     });
   };
 
+  const MARKETING_INVOICE_MANAGER_ROLES = new Set([
+    'super_admin',
+    'spv_marketing',
+    'spv_marketing_offline'
+  ]);
+
+  const requireSpvMarketingOrSuperAdmin = async (req: any, res: any, next: any) => {
+    await requireAuth(req, res, () => {
+      const role = String(req.authUser?.role || '').toLowerCase().trim();
+      if (!MARKETING_INVOICE_MANAGER_ROLES.has(role)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Akses ditolak: Hanya Super Admin dan SPV Marketing yang diizinkan mengunggah atau menambah faktur.'
+        });
+      }
+      next();
+    });
+  };
+
   const resolveServerSubMenuAccess = (
     authUser: any,
     moduleId: string,
@@ -9287,11 +9306,13 @@ Kembalikan HANYA JSON valid:
     return '';
   };
 
-  app.get('/api/invoice-validations', async (req, res) => {
+  app.get('/api/invoice-validations', requireAuth, async (req: any, res) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
-      const reqUserId = String(req.query.userId || req.headers['x-user-id'] || '').trim();
-      const reqRole = String(req.query.role || req.headers['x-user-role'] || '').toLowerCase().trim();
+      const authUser = req.authUser || {};
+      const authUserId = String(authUser.id || '').trim();
+      const authRole = String(authUser.role || '').toLowerCase().trim();
+      const canViewAllInvoices = MARKETING_INVOICE_MANAGER_ROLES.has(authRole);
       const reqDeliveryDate = formatIsoDateWithoutUtcShift(req.query.deliveryDate);
 
       if (await ensureMarketingRelationalTables()) {
@@ -9309,22 +9330,34 @@ Kembalikan HANYA JSON valid:
 
         let invRows: any[] = [];
         const dateFilterClause = reqDeliveryDate ? ` AND iv.delivery_date = ?` : '';
-        if ((reqRole === 'marketing_offline' || reqRole === 'spv_marketing_offline') && reqUserId) {
-          const params: any[] = [reqUserId];
+        if (!canViewAllInvoices) {
+          if (!authUserId) {
+            return res.json({
+              success: true,
+              records: [],
+              salesMappings: mappedList,
+              count: 0,
+              source: 'mysql'
+            });
+          }
+          const params: any[] = [authUserId, authUserId];
           if (reqDeliveryDate) params.push(reqDeliveryDate);
           invRows = await mysqlQuery<any[]>(
             `SELECT DISTINCT iv.*,
                     DATE_FORMAT(iv.invoice_date, '%Y-%m-%d') AS invoice_date_str,
                     DATE_FORMAT(iv.delivery_date, '%Y-%m-%d') AS delivery_date_str
              FROM invoice_validations iv
-             INNER JOIN sales_mappings sm
+             LEFT JOIN sales_mappings sm
                ON sm.user_id = ?
-              AND (
-                UPPER(TRIM(iv.master_sales_name)) = UPPER(TRIM(sm.master_sales_name_1))
-                OR (sm.master_sales_name_2 IS NOT NULL AND sm.master_sales_name_2 <> '' AND UPPER(TRIM(iv.master_sales_name)) = UPPER(TRIM(sm.master_sales_name_2)))
-                OR iv.sales_user_id = sm.user_id
-              )
-             WHERE 1=1${dateFilterClause}
+             WHERE (
+               iv.sales_user_id = ?
+               OR (
+                 sm.user_id IS NOT NULL AND (
+                   UPPER(TRIM(iv.master_sales_name)) = UPPER(TRIM(sm.master_sales_name_1))
+                   OR (sm.master_sales_name_2 IS NOT NULL AND sm.master_sales_name_2 <> '' AND UPPER(TRIM(iv.master_sales_name)) = UPPER(TRIM(sm.master_sales_name_2)))
+                 )
+               )
+             )${dateFilterClause}
              ORDER BY iv.delivery_date DESC, iv.no_invoice ASC`,
             params
           );
@@ -9383,11 +9416,31 @@ Kembalikan HANYA JSON valid:
         });
       }
 
-      const fallbackFiltered = reqDeliveryDate
+      let fallbackFiltered = reqDeliveryDate
         ? inMemoryMarketingValidations.filter(
             (r: any) => formatIsoDateWithoutUtcShift(r.deliveryTomorrowDate) === reqDeliveryDate
           )
         : inMemoryMarketingValidations;
+
+      if (!canViewAllInvoices) {
+        if (!authUserId) {
+          fallbackFiltered = [];
+        } else {
+          const userMaps = inMemoryMarketingSalesMappings.filter(
+            (m: any) => String(m.userId || '').trim() === authUserId
+          );
+          const allowedNames = new Set(
+            userMaps
+              .flatMap((m: any) => [m.masterSalesName1, m.masterSalesName2])
+              .map((v: any) => String(v || '').trim().toUpperCase())
+              .filter(Boolean)
+          );
+          fallbackFiltered = fallbackFiltered.filter((r: any) => {
+            const masterUpper = String(r.masterSalesName || r.salesName || '').trim().toUpperCase();
+            return String(r.salesUserId || '').trim() === authUserId || allowedNames.has(masterUpper);
+          });
+        }
+      }
 
       return res.json({
         success: true,
@@ -9404,7 +9457,7 @@ Kembalikan HANYA JSON valid:
     }
   });
 
-  app.post('/api/invoice-validations/import', express.json({ limit: '20mb' }), async (req, res) => {
+  const handleImportOrCreateInvoices = async (req: any, res: any) => {
     try {
       const importMode: 'merge' | 'replace' =
         String(req.body?.importMode || 'merge').toLowerCase().trim() === 'replace' ? 'replace' : 'merge';
@@ -9560,14 +9613,17 @@ Kembalikan HANYA JSON valid:
         message: err?.message || 'Gagal mengimpor data faktur ke database MySQL.'
       });
     }
-  });
+  };
 
-  app.patch('/api/invoice-validations/validate-all', express.json(), requireAuth, async (req: any, res) => {
+  app.post('/api/invoice-validations/import', requireSpvMarketingOrSuperAdmin, express.json({ limit: '20mb' }), handleImportOrCreateInvoices);
+  app.post('/api/invoice-validations', requireSpvMarketingOrSuperAdmin, express.json({ limit: '20mb' }), handleImportOrCreateInvoices);
+
+  app.patch('/api/invoice-validations/validate-all', requireSpvMarketingOrSuperAdmin, express.json(), async (req: any, res) => {
     try {
       const authUser = req.authUser || {};
       const authRole = String(authUser.role || '').toLowerCase().trim();
       const authUserId = String(authUser.id || '').trim();
-      const canValidateAllAccounts = authRole === 'super_admin' || authRole === 'spv_marketing';
+      const canValidateAllAccounts = MARKETING_INVOICE_MANAGER_ROLES.has(authRole);
 
       const requestedDeliveryDate = formatIsoDateWithoutUtcShift(req.body?.deliveryDate);
       const rawIds = Array.isArray(req.body?.targetIds) ? req.body.targetIds : [];
@@ -9670,23 +9726,56 @@ Kembalikan HANYA JSON valid:
     }
   });
 
-  app.patch('/api/invoice-validations/:id/status', express.json(), async (req, res) => {
+  app.patch('/api/invoice-validations/:id/status', express.json(), requireAuth, async (req: any, res) => {
     try {
       const id = String(req.params.id || '').trim();
       const { validationStatus, validatedBy, salesWhatsapp, waNotifiedAt } = req.body || {};
       if (!id || (!validationStatus && !salesWhatsapp && !waNotifiedAt)) {
         return res.status(400).json({ success: false, message: 'ID dan field pembaruan wajib diisi.' });
       }
+      const authUser = req.authUser || {};
+      const authRole = String(authUser.role || '').toLowerCase().trim();
+      const authUserId = String(authUser.id || '').trim();
+      const canManageAll = MARKETING_INVOICE_MANAGER_ROLES.has(authRole);
+
       if (await ensureMarketingRelationalTables()) {
+        if (!canManageAll) {
+          if (!authUserId) {
+            return res.status(403).json({ success: false, message: 'Akses validasi tidak diizinkan.' });
+          }
+          const ownershipRows = await mysqlQuery<any[]>(
+            `SELECT iv.id FROM invoice_validations iv
+             WHERE iv.id = ?
+               AND (
+                 iv.sales_user_id = ?
+                 OR EXISTS (
+                   SELECT 1 FROM sales_mappings sm
+                   WHERE sm.user_id = ?
+                     AND (
+                       UPPER(TRIM(iv.master_sales_name)) = UPPER(TRIM(sm.master_sales_name_1))
+                       OR (sm.master_sales_name_2 IS NOT NULL AND sm.master_sales_name_2 <> '' AND UPPER(TRIM(iv.master_sales_name)) = UPPER(TRIM(sm.master_sales_name_2)))
+                     )
+                 )
+               )
+             LIMIT 1`,
+            [id, authUserId, authUserId]
+          );
+          if (!Array.isArray(ownershipRows) || ownershipRows.length === 0) {
+            return res.status(403).json({
+              success: false,
+              message: 'Akses ditolak: Anda hanya dapat memvalidasi faktur milik akun Anda.'
+            });
+          }
+        }
         if (validationStatus) {
           await mysqlQuery(
             `UPDATE invoice_validations
              SET validation_status = ?, validated_by = ?, validated_at = NOW(), updated_at = NOW()
              WHERE id = ?`,
-            [String(validationStatus), String(validatedBy || 'Marketing'), id]
+            [String(validationStatus), String(validatedBy || authUser.full_name || 'Marketing'), id]
           );
         }
-        if (salesWhatsapp || waNotifiedAt) {
+        if (canManageAll && (salesWhatsapp || waNotifiedAt)) {
           await mysqlQuery(
             `UPDATE invoice_validations
              SET sales_whatsapp = COALESCE(?, sales_whatsapp),
@@ -9701,13 +9790,36 @@ Kembalikan HANYA JSON valid:
           );
         }
       } else {
+        const target = inMemoryMarketingValidations.find((inv: any) => String(inv.id) === id);
+        if (!target) {
+          return res.status(404).json({ success: false, message: 'Faktur tidak ditemukan.' });
+        }
+        if (!canManageAll) {
+          const userMaps = inMemoryMarketingSalesMappings.filter(
+            (m: any) => String(m.userId || '').trim() === authUserId
+          );
+          const allowedNames = new Set(
+            userMaps
+              .flatMap((m: any) => [m.masterSalesName1, m.masterSalesName2])
+              .map((v: any) => String(v || '').trim().toUpperCase())
+              .filter(Boolean)
+          );
+          const masterUpper = String(target.masterSalesName || target.salesName || '').trim().toUpperCase();
+          const isOwner = String(target.salesUserId || '').trim() === authUserId || allowedNames.has(masterUpper);
+          if (!isOwner) {
+            return res.status(403).json({
+              success: false,
+              message: 'Akses ditolak: Anda hanya dapat memvalidasi faktur milik akun Anda.'
+            });
+          }
+        }
         inMemoryMarketingValidations = inMemoryMarketingValidations.map((inv: any) =>
           String(inv.id) === id
             ? {
                 ...inv,
-                ...(validationStatus ? { validationStatus: String(validationStatus), validatedBy: String(validatedBy || 'Marketing'), validatedAt: new Date().toISOString() } : {}),
-                ...(salesWhatsapp ? { salesWhatsapp: String(salesWhatsapp) } : {}),
-                ...(waNotifiedAt ? { waNotifiedAt } : {})
+                ...(validationStatus ? { validationStatus: String(validationStatus), validatedBy: String(validatedBy || authUser.full_name || 'Marketing'), validatedAt: new Date().toISOString() } : {}),
+                ...(canManageAll && salesWhatsapp ? { salesWhatsapp: String(salesWhatsapp) } : {}),
+                ...(canManageAll && waNotifiedAt ? { waNotifiedAt } : {})
               }
             : inv
         );
@@ -9898,7 +10010,7 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
       const reqRole = String(req.query.role || req.headers['x-user-role'] || '').toLowerCase().trim();
       let scopedRecords = inMemoryMarketingValidations;
 
-      if (reqUserId && (reqRole === 'marketing_offline' || reqRole === 'spv_marketing_offline')) {
+      if (reqUserId && reqRole === 'marketing_offline') {
         const userMaps = inMemoryMarketingSalesMappings.filter(
           (m: any) => String(m.userId || '').trim() === reqUserId
         );
@@ -9932,7 +10044,7 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
     }
   });
 
-  app.post('/api/marketing-invoice-validations', express.json({ limit: '20mb' }), async (req, res) => {
+  app.post('/api/marketing-invoice-validations', requireSpvMarketingOrSuperAdmin, express.json({ limit: '20mb' }), async (req, res) => {
     try {
       if (Array.isArray(req.body?.records)) {
         inMemoryMarketingValidations = sanitizeMarketingValidations(req.body.records);

@@ -546,7 +546,7 @@ export const SalesKpi: React.FC<SalesKpiProps> = ({ defaultTab = 'sales_kpi_indi
   const [activeTab, setActiveTab] = useState<string>(normalizedDefaultTab);
   const [isExporting, setIsExporting] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
-  const [dbSourceLabel, setDbSourceLabel] = useState<string>('MySQL Database');
+  const [dbSourceLabel, setDbSourceLabel] = useState<string>('Data Terpusat');
   const [isLoadingDb, setIsLoadingDb] = useState<boolean>(true);
   const { addNotification } = useToast();
   const { user: currentUser, isAdmin, canEditModule } = useRoleAccess();
@@ -702,7 +702,7 @@ export const SalesKpi: React.FC<SalesKpiProps> = ({ defaultTab = 'sales_kpi_indi
                 ? json.data.unitPrevMonthPct
                 : {}
             );
-            setDbSourceLabel(json.source === 'hostinger_mysql' ? 'MySQL Hostinger Aktif' : 'Database Server Aktif');
+            setDbSourceLabel(json.source === 'hostinger_mysql' ? 'Data Terpusat Aktif' : 'Sistem Aktif');
           }
         }
       } catch (err) {
@@ -825,7 +825,7 @@ export const SalesKpi: React.FC<SalesKpiProps> = ({ defaultTab = 'sales_kpi_indi
         totalOrders: 0,
         lastMonthPct: computedPrevPct,
         isInactive: false,
-        notes: 'Belum ada data di MySQL',
+        notes: 'Belum ada data tersimpan',
         avgMonthlyPct: 0,
         prevMonthPct: computedPrevPct,
         targetPct: 100,

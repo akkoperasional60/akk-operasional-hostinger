@@ -203,7 +203,7 @@ export const FleetMaintenanceCostManagement: React.FC<FleetMaintenanceCostManage
         setRecords(data.data);
       }
     } catch {
-      setFeedback({ type: 'error', text: 'Gagal memuat data biaya servis dari server MySQL.' });
+      setFeedback({ type: 'error', text: 'Gagal memuat data biaya servis. Silakan coba lagi.' });
     } finally {
       setIsLoading(false);
     }
@@ -434,7 +434,7 @@ export const FleetMaintenanceCostManagement: React.FC<FleetMaintenanceCostManage
       });
       const json = await res.json();
       if (!res.ok || !json?.success) {
-        throw new Error(json?.error || 'Gagal menyimpan biaya servis ke MySQL.');
+        throw new Error(json?.error || 'Gagal menyimpan biaya servis. Silakan coba lagi.');
       }
 
       const saved: FleetMaintenanceCost = json.data || payload;
@@ -452,7 +452,7 @@ export const FleetMaintenanceCostManagement: React.FC<FleetMaintenanceCostManage
       setIsModalOpen(false);
       setFeedback({
         type: 'success',
-        text: `Catatan biaya servis ${saved.plateNumber} (${formatRupiah(saved.totalCost)}) berhasil disimpan ke MySQL.`,
+        text: `Catatan biaya servis ${saved.plateNumber} (${formatRupiah(saved.totalCost)}) berhasil disimpan.`,
       });
     } catch (err) {
       setFeedback({
@@ -792,7 +792,7 @@ export const FleetMaintenanceCostManagement: React.FC<FleetMaintenanceCostManage
           type="button"
           onClick={fetchMaintenanceCosts}
           className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center gap-1 cursor-pointer"
-          title="Muat ulang dari MySQL"
+          title="Muat ulang data"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
         </button>
@@ -903,7 +903,7 @@ export const FleetMaintenanceCostManagement: React.FC<FleetMaintenanceCostManage
               {isLoading ? (
                 <tr>
                   <td colSpan={7} className="py-12 text-center text-slate-400">
-                    Memuat data biaya pemeliharaan armada dari MySQL...
+                    Memuat data biaya pemeliharaan armada...
                   </td>
                 </tr>
               ) : filteredRecords.length === 0 ? (
@@ -1262,7 +1262,7 @@ export const FleetMaintenanceCostManagement: React.FC<FleetMaintenanceCostManage
                   <div className="min-w-0">
                     <div className="font-bold text-slate-200">Foto Nota / Kwitansi Bengkel</div>
                     <div className="text-[11px] text-slate-400">
-                      Opsional — otomatis dikompres &amp; disimpan ke MySQL
+                      Opsional — otomatis dikompres &amp; disimpan
                     </div>
                   </div>
                 </div>
@@ -1328,7 +1328,7 @@ export const FleetMaintenanceCostManagement: React.FC<FleetMaintenanceCostManage
                 disabled={isSaving}
                 className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shadow-sm cursor-pointer disabled:opacity-50"
               >
-                {isSaving ? 'Menyimpan...' : editingRecord ? 'Simpan Perubahan' : 'Simpan ke MySQL'}
+                {isSaving ? 'Menyimpan...' : editingRecord ? 'Simpan Perubahan' : 'Simpan Data Servis'}
               </button>
             </div>
           </form>

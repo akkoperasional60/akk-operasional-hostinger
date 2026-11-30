@@ -131,7 +131,7 @@ export const NetworkStatusBanner: React.FC<NetworkStatusBannerProps> = ({ onStat
               <span className="font-semibold text-slate-900 text-xs">Koneksi Internet Pulih Kembali</span>
               <span className="text-slate-300 hidden sm:inline">|</span>
               <span className="text-emerald-700 text-[11px] truncate hidden sm:inline">
-                Sinkronisasi data MySQL &amp; pelacakan armada real-time kembali aktif.
+                Sinkronisasi data operasional &amp; pelacakan armada real-time kembali aktif.
               </span>
             </div>
           </div>
@@ -188,7 +188,7 @@ export const NetworkStatusBanner: React.FC<NetworkStatusBannerProps> = ({ onStat
               </span>
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800">
                 <Radio className="w-2.5 h-2.5 text-amber-600" />
-                <span>Sinkronisasi MySQL Dijeda</span>
+                <span>Sinkronisasi Dijeda</span>
               </span>
             </div>
             <p className="text-[11px] text-slate-500 leading-tight mt-0.5 truncate hidden sm:block">

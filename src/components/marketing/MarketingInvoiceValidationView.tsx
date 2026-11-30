@@ -506,22 +506,22 @@ export const ModernValidationDropdown: React.FC<ModernValidationDropdownProps> =
     if (isSelected) return 'bg-white/20 text-white border-white/30';
     switch (tone) {
       case 'emerald':
-        return 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800';
+        return 'bg-emerald-50 text-emerald-700 border-emerald-200';
       case 'amber':
-        return 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800';
+        return 'bg-amber-50 text-amber-700 border-amber-200';
       case 'rose':
-        return 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800';
+        return 'bg-rose-50 text-rose-700 border-rose-200';
       case 'indigo':
-        return 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800';
+        return 'bg-indigo-50 text-indigo-700 border-indigo-200';
       case 'blue':
-        return 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800';
+        return 'bg-blue-50 text-blue-700 border-blue-200';
       default:
-        return 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700';
+        return 'bg-slate-100 text-slate-600 border-slate-200';
     }
   };
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative w-full sm:w-auto">
       <button
         type="button"
         onClick={() => {
@@ -563,7 +563,7 @@ export const ModernValidationDropdown: React.FC<ModernValidationDropdownProps> =
         <div
           className={`absolute ${
             align === 'right' ? 'right-0' : 'left-0'
-          } mt-1.5 z-50 w-full min-w-[250px] sm:min-w-[280px] bg-white border border-slate-200 rounded-xl p-1.5 space-y-1`}
+          } mt-1.5 z-50 w-full min-w-[240px] max-w-[calc(100vw-2rem)] sm:min-w-[270px] bg-white border border-slate-200 rounded-xl p-1.5 space-y-1`}
         >
           {searchable && (
             <div className="relative px-1 pt-0.5">
@@ -744,57 +744,53 @@ export const ModernCalendarPopover: React.FC<ModernCalendarPopoverProps> = ({
   const tomorrowIso = getTomorrowIso();
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative w-full sm:w-auto">
       <button
         type="button"
         onClick={() => setIsOpen(prev => !prev)}
-        className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition-all cursor-pointer ${
+        className={`w-full sm:w-auto px-3 py-2 rounded-lg border text-xs font-semibold flex items-center justify-between gap-2 transition cursor-pointer ${
           isOpen
-            ? 'bg-white dark:bg-slate-900 border-blue-500 ring-2 ring-blue-500/20 text-slate-900 dark:text-white shadow-sm'
-            : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 hover:border-blue-400 dark:hover:border-blue-700 text-slate-800 dark:text-slate-100'
+            ? 'bg-white border-blue-600 text-slate-900'
+            : 'bg-slate-50 border-slate-200 hover:border-blue-500 text-slate-800'
         }`}
       >
-        <div className="flex items-center gap-2">
-          <span className="w-6 h-6 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="w-5 h-5 rounded-md bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
             <Calendar className="w-3.5 h-3.5" />
           </span>
           {labelPrefix && (
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+            <span className="text-[11px] font-medium text-slate-500 shrink-0">
               {labelPrefix}
             </span>
           )}
-          <span className="font-mono font-extrabold text-slate-900 dark:text-white">
+          <span className="font-mono font-bold text-slate-900 truncate">
             {value ? formatReadableDate(value) : emptyLabel}
           </span>
         </div>
-        <span
-          className={`w-5 h-5 rounded-md flex items-center justify-center transition-transform duration-150 shrink-0 ${
-            isOpen
-              ? 'bg-blue-600 text-white rotate-180'
-              : 'bg-slate-200/70 dark:bg-slate-800 text-slate-500'
+        <ChevronDown
+          className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-150 shrink-0 ${
+            isOpen ? 'rotate-180 text-blue-600' : ''
           }`}
-        >
-          <ChevronDown className="w-3.5 h-3.5" />
-        </span>
+        />
       </button>
 
       {isOpen && (
-        <div className="absolute left-0 mt-1.5 z-50 w-72 bg-white border border-slate-200 rounded-xl shadow-sm p-3.5 space-y-3">
+        <div className="absolute left-0 mt-1.5 z-50 w-72 max-w-[calc(100vw-2rem)] bg-white border border-slate-200 rounded-xl p-3.5 space-y-3">
           <div className="flex items-center justify-between">
             <button
               type="button"
               onClick={handlePrevMonth}
-              className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
+              className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <div className="text-xs font-extrabold text-slate-900 dark:text-white">
+            <div className="text-xs font-bold text-slate-900">
               {INDONESIAN_MONTHS[viewMonth]} {viewYear}
             </div>
             <button
               type="button"
               onClick={handleNextMonth}
-              className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
+              className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -802,7 +798,7 @@ export const ModernCalendarPopover: React.FC<ModernCalendarPopoverProps> = ({
 
           <div className="grid grid-cols-7 gap-1 text-center">
             {SHORT_DAYS.map(d => (
-              <div key={d} className="text-[10px] font-extrabold text-slate-400 py-1">
+              <div key={d} className="text-[10px] font-bold text-slate-400 py-1">
                 {d}
               </div>
             ))}
@@ -822,10 +818,10 @@ export const ModernCalendarPopover: React.FC<ModernCalendarPopoverProps> = ({
                   }}
                   className={`h-7 rounded-lg text-[11px] font-mono font-bold transition cursor-pointer flex items-center justify-center ${
                     isSelected
-                      ? 'bg-blue-600 text-white font-extrabold shadow-xs'
+                      ? 'bg-blue-600 text-white'
                       : isToday
-                      ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-300 border border-blue-200 dark:border-blue-800'
-                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      ? 'bg-blue-50 text-blue-600 border border-blue-200'
+                      : 'text-slate-700 hover:bg-slate-100'
                   }`}
                 >
                   {cell.day}
@@ -834,7 +830,7 @@ export const ModernCalendarPopover: React.FC<ModernCalendarPopoverProps> = ({
             })}
           </div>
 
-          <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-slate-200">
             {allowEmpty && (
               <button
                 type="button"
@@ -842,7 +838,7 @@ export const ModernCalendarPopover: React.FC<ModernCalendarPopoverProps> = ({
                   onChange('');
                   setIsOpen(false);
                 }}
-                className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-600 dark:text-slate-300 text-[10px] font-bold cursor-pointer"
+                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-semibold cursor-pointer"
               >
                 Semua Tanggal
               </button>
@@ -854,7 +850,7 @@ export const ModernCalendarPopover: React.FC<ModernCalendarPopoverProps> = ({
                   onChange(todayIso);
                   setIsOpen(false);
                 }}
-                className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 text-blue-600 dark:text-blue-300 text-[10px] font-bold cursor-pointer"
+                className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-600 text-[10px] font-semibold cursor-pointer"
               >
                 Hari Ini
               </button>
@@ -864,7 +860,7 @@ export const ModernCalendarPopover: React.FC<ModernCalendarPopoverProps> = ({
                   onChange(tomorrowIso);
                   setIsOpen(false);
                 }}
-                className="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 text-indigo-600 dark:text-indigo-300 text-[10px] font-bold cursor-pointer"
+                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-semibold cursor-pointer"
               >
                 Besok
               </button>
@@ -928,25 +924,25 @@ const RowStatusDropdown: React.FC<{
 
   const triggerClass =
     currentOpt.tone === 'emerald'
-      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 hover:border-emerald-400'
+      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:border-emerald-400'
       : currentOpt.tone === 'rose'
-      ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800 hover:border-rose-400'
-      : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800 hover:border-amber-400';
+      ? 'bg-rose-50 text-rose-700 border-rose-200 hover:border-rose-400'
+      : 'bg-amber-50 text-amber-700 border-amber-200 hover:border-amber-400';
 
   return (
-    <div ref={ref} className="relative flex-1 min-w-0">
+    <div ref={ref} className="relative shrink-0">
       <button
         type="button"
         onClick={() => setIsOpen(prev => !prev)}
-        className={`w-full h-7 px-2 rounded-lg border text-[10px] font-extrabold flex items-center justify-between gap-1 transition cursor-pointer ${triggerClass}`}
+        className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-between gap-1.5 transition cursor-pointer whitespace-nowrap ${triggerClass}`}
         title={currentOpt.fullLabel}
       >
-        <span className="truncate">{currentOpt.shortLabel}</span>
+        <span>{currentOpt.shortLabel}</span>
         <ChevronDown className={`w-3 h-3 shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
       </button>
 
       {isOpen && (
-        <div className="absolute right-0 mt-1 z-50 w-44 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl p-1.5 space-y-1">
+        <div className="absolute right-0 mt-1 z-50 w-44 bg-white border border-slate-200 rounded-xl p-1.5 space-y-1">
           {ROW_STATUS_OPTIONS.map(opt => {
             const isSelected = opt.value === normalized;
             return (
@@ -957,14 +953,14 @@ const RowStatusDropdown: React.FC<{
                   onChange(opt.value);
                   setIsOpen(false);
                 }}
-                className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center justify-between gap-2 transition cursor-pointer ${
+                className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center justify-between gap-2 transition cursor-pointer ${
                   isSelected
                     ? opt.tone === 'emerald'
                       ? 'bg-emerald-600 text-white'
                       : opt.tone === 'rose'
                       ? 'bg-rose-600 text-white'
-                      : 'bg-amber-500 text-white'
-                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      : 'bg-amber-600 text-white'
+                    : 'text-slate-700 hover:bg-slate-50'
                 }`}
               >
                 <span>{opt.fullLabel}</span>
@@ -1034,7 +1030,7 @@ export const MarketingSalesMappingView: React.FC<{
         setMapUserId(prev => (prev && finalUsers.some(u => u.id === prev) ? prev : finalUsers[0].id));
       }
     } catch (err: any) {
-      setDbErrorMessage(err?.message || 'Gagal memuat Mapping Nama Sales dari database MySQL.');
+      setDbErrorMessage(err?.message || 'Gagal memuat data Mapping Nama Sales, silakan coba lagi.');
     } finally {
       setIsLoadingMysql(false);
     }
@@ -1086,7 +1082,7 @@ export const MarketingSalesMappingView: React.FC<{
           },
           8000
         );
-        showToast(`Perubahan Mapping Nama Sales untuk ${payload.userFullName} tersimpan ke MySQL.`);
+        showToast(`Perubahan Mapping Nama Sales untuk ${payload.userFullName} berhasil disimpan.`);
       } else {
         await fetchJsonWithTimeout(
           '/api/sales-mappings',
@@ -1097,7 +1093,7 @@ export const MarketingSalesMappingView: React.FC<{
           },
           8000
         );
-        showToast(`Mapping Nama Sales untuk ${payload.userFullName} tersimpan ke MySQL.`);
+        showToast(`Mapping Nama Sales untuk ${payload.userFullName} berhasil disimpan.`);
       }
       setEditingMappingId(null);
       setMapMasterName1('');
@@ -1105,7 +1101,7 @@ export const MarketingSalesMappingView: React.FC<{
       await loadMappingsAndUsersFromMysql();
     } catch (err: any) {
       setSalesMappings(prevSnapshot);
-      setDbErrorMessage(err?.message || 'Gagal menyimpan Mapping Nama Sales ke MySQL.');
+      setDbErrorMessage(err?.message || 'Gagal menyimpan Mapping Nama Sales, silakan coba lagi.');
     } finally {
       setIsSavingMysql(false);
     }
@@ -1128,11 +1124,11 @@ export const MarketingSalesMappingView: React.FC<{
     setDbErrorMessage(null);
     try {
       await fetchJsonWithTimeout(`/api/sales-mappings/${encodeURIComponent(id)}`, { method: 'DELETE' }, 8000);
-      showToast('Data Mapping Nama Sales berhasil dihapus dari database MySQL.');
+      showToast('Data Mapping Nama Sales berhasil dihapus.');
       await loadMappingsAndUsersFromMysql();
     } catch (err: any) {
       setSalesMappings(prevSnapshot);
-      setDbErrorMessage(err?.message || 'Gagal menghapus data dari database MySQL.');
+      setDbErrorMessage(err?.message || 'Gagal menghapus data, silakan coba lagi.');
     } finally {
       setIsSavingMysql(false);
     }
@@ -1151,31 +1147,31 @@ export const MarketingSalesMappingView: React.FC<{
   }, [salesMappings, searchQuery]);
 
   return (
-    <div className="space-y-4 w-full max-w-full bg-slate-50 dark:bg-slate-950">
+    <div className="space-y-4 w-full max-w-full bg-slate-50 p-1 sm:p-2 rounded-xl">
       {toastMessage && (
-        <div className="fixed bottom-5 right-5 z-50 bg-blue-600 text-white px-4 py-2.5 rounded-xl border border-blue-500 text-xs font-bold flex items-center gap-2">
+        <div className="fixed bottom-5 right-5 z-50 bg-blue-600 text-white px-4 py-2.5 rounded-xl border border-blue-700 text-xs font-semibold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{toastMessage}</span>
         </div>
       )}
 
       {dbErrorMessage && (
-        <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs font-bold text-rose-700 dark:text-rose-300">
+        <div className="bg-rose-50 border border-rose-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-semibold text-rose-700">
             <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>Koneksi API/MySQL Gagal: {dbErrorMessage}</span>
+            <span>Gagal memuat data: {dbErrorMessage}</span>
           </div>
           <button
             type="button"
             onClick={() => void loadMappingsAndUsersFromMysql()}
-            className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer self-start sm:self-auto"
+            className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer self-start sm:self-auto"
           >
             Coba Lagi
           </button>
         </div>
       )}
 
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
+      <div className="bg-white border border-slate-200 rounded-xl p-5">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="flex items-start gap-3.5">
             <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
@@ -1183,17 +1179,17 @@ export const MarketingSalesMappingView: React.FC<{
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+                <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
                   Mapping Nama Sales (1 Akun Marketing Offline = 2 Nama Penjual)
                 </h1>
                 {isSavingMysql && (
-                  <span className="text-xs font-semibold text-blue-600 dark:text-blue-400">
-                    &middot; Menyimpan ke database...
+                  <span className="text-xs font-semibold text-blue-600">
+                    &middot; Menyimpan data...
                   </span>
                 )}
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Hubungkan akun User Management role Marketing Offline (beserta Nomor WA) langsung ke database MySQL untuk filter hak akses Validasi Faktur &amp; Penagihan.
+              <p className="text-xs text-slate-500 mt-0.5">
+                Hubungkan akun User Management role Marketing Offline beserta Nomor WA untuk filter hak akses Validasi Faktur &amp; Penagihan.
               </p>
             </div>
           </div>
@@ -1232,8 +1228,8 @@ export const MarketingSalesMappingView: React.FC<{
             <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
               {editingMappingId ? 'Perbarui Data Mapping Nama Sales' : 'Tambah Mapping Nama Sales Baru'}
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Dropdown sumber akun menarik user database dengan role Marketing Offline dan SPV Marketing Offline
+            <p className="text-xs text-slate-500">
+              Sumber akun diambil dari pengguna aktif dengan role Marketing Offline dan SPV Marketing Offline
             </p>
           </div>
           {editingMappingId && (
@@ -1330,14 +1326,14 @@ export const MarketingSalesMappingView: React.FC<{
         </div>
       </form>
 
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
-        <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+            <h3 className="text-sm font-bold text-slate-900">
               Daftar Mapping Nama Sales Aktif ({filteredMappings.length})
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Data tersimpan langsung di tabel sales_mappings database MySQL
+            <p className="text-xs text-slate-500">
+              Daftar penghubung akun Marketing Offline dengan nama penjual pada faktur
             </p>
           </div>
           <div className="relative w-full sm:w-72">
@@ -1347,7 +1343,7 @@ export const MarketingSalesMappingView: React.FC<{
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               placeholder="Cari akun sales atau master nama..."
-              className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-blue-600"
+              className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-medium text-slate-900 focus:outline-none focus:border-blue-600 focus:bg-white"
             />
           </div>
         </div>
@@ -1355,7 +1351,7 @@ export const MarketingSalesMappingView: React.FC<{
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left border-collapse">
             <thead>
-              <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 h-10">
+              <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500 h-10">
                 <th className="px-4">NO</th>
                 <th className="px-4">AKUN USER MANAGEMENT</th>
                 <th className="px-4">NO. TELEPON / WA SALES</th>
@@ -1364,17 +1360,17 @@ export const MarketingSalesMappingView: React.FC<{
                 <th className="px-4 text-right">AKSI</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+            <tbody className="divide-y divide-slate-200">
               {isLoadingMysql ? (
                 <tr className="h-16">
-                  <td colSpan={6} className="px-4 text-center text-slate-400">
-                    Memuat data Mapping Nama Sales dari MySQL...
+                  <td colSpan={6} className="px-4 text-center text-slate-500">
+                    Memuat data Mapping Nama Sales...
                   </td>
                 </tr>
               ) : filteredMappings.length === 0 ? (
                 <tr className="h-16">
-                  <td colSpan={6} className="px-4 text-center text-slate-400">
-                    Belum ada data Mapping Nama Sales di database MySQL.
+                  <td colSpan={6} className="px-4 text-center text-slate-500">
+                    Belum ada data Mapping Nama Sales.
                   </td>
                 </tr>
               ) : (
@@ -1491,17 +1487,21 @@ export const MarketingInvoiceValidationView: React.FC<{
     };
   }, []);
 
-  const canViewAllSalesAccounts = useMemo(() => {
+  // Hak akses khusus Super Admin & SPV Marketing (termasuk SPV Marketing Offline)
+  const canManageInvoices = useMemo(() => {
     const r = String(currentUser?.role || '').toLowerCase().trim();
     const title = String(getUserRoleDisplayTitle(currentUser?.role) || '').toLowerCase().trim();
     return (
       r === 'super_admin' ||
       r === 'spv_marketing' ||
+      r === 'spv_marketing_offline' ||
       title === 'super admin' ||
-      title === 'spv marketing'
+      title === 'spv marketing' ||
+      title === 'spv marketing offline'
     );
   }, [currentUser]);
-  const isPersonalSalesMode = !canViewAllSalesAccounts;
+  const canViewAllSalesAccounts = canManageInvoices;
+  const isPersonalSalesMode = !canManageInvoices;
 
   const activeBranchName = useMemo(
     () => branchStore.getBranchById(activeBranchId)?.name || 'Cabang Aktif',
@@ -1560,6 +1560,13 @@ export const MarketingInvoiceValidationView: React.FC<{
 
   // Modal Tambah Faktur
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!canManageInvoices) {
+      if (viewMode === 'upload_excel') setViewMode('table');
+      if (isFormModalOpen) setIsFormModalOpen(false);
+    }
+  }, [canManageInvoices, viewMode, isFormModalOpen]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formNoInvoice, setFormNoInvoice] = useState('');
   const [formDeliveryDate, setFormDeliveryDate] = useState(tomorrowIso);
@@ -1663,7 +1670,7 @@ export const MarketingInvoiceValidationView: React.FC<{
         cachedSalesMappings = res.salesMappings;
       }
     } catch (err: any) {
-      setDbErrorMessage(err?.message || 'Gagal memuat Validasi Faktur dari database MySQL.');
+      setDbErrorMessage(err?.message || 'Gagal memuat data Validasi Faktur, silakan coba lagi.');
     } finally {
       setIsLoadingMysql(false);
     }
@@ -1672,7 +1679,8 @@ export const MarketingInvoiceValidationView: React.FC<{
   const persistToMysql = async (
     nextRecords?: MarketingInvoiceValidationItem[],
     nextDeliveryDate?: string,
-    importMode: 'merge' | 'replace' = 'merge'
+    importMode: 'merge' | 'replace' = 'merge',
+    endpointUrl: '/api/invoice-validations/import' | '/api/invoice-validations' = '/api/invoice-validations/import'
   ) => {
     setIsSyncingMysql(true);
     setDbErrorMessage(null);
@@ -1683,7 +1691,7 @@ export const MarketingInvoiceValidationView: React.FC<{
       if (nextDeliveryDate) payload.deliveryDate = normalizeIsoDate(nextDeliveryDate);
       if (nextRecords) payload.invoices = nextRecords;
       await fetchJsonWithTimeout(
-        '/api/invoice-validations/import',
+        endpointUrl,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1692,7 +1700,7 @@ export const MarketingInvoiceValidationView: React.FC<{
         12000
       );
     } catch (err: any) {
-      setDbErrorMessage(err?.message || 'Gagal menyimpan data ke database MySQL.');
+      setDbErrorMessage(err?.message || 'Gagal menyimpan data faktur, silakan coba lagi.');
       throw err;
     } finally {
       setIsSyncingMysql(false);
@@ -2035,20 +2043,24 @@ export const MarketingInvoiceValidationView: React.FC<{
       showToast(
         `${syncedWithDate.length} faktur berhasil disimpan (${
           uploadImportMode === 'replace' ? 'Timpa Data' : 'Gabungkan Data'
-        }) ke MySQL untuk tanggal ${formatReadableDate(targetIso)}.`
+        }) untuk tanggal ${formatReadableDate(targetIso)}.`
       );
       setUploadPreviewInvoices([]);
       setUploadFileName('');
       setConfirmReplacePending(false);
       setViewMode('table');
     } catch (err: any) {
-      setDbErrorMessage(err?.message || 'Gagal mengimpor batch Excel ke database MySQL.');
+      setDbErrorMessage(err?.message || 'Gagal mengimpor file Excel, silakan coba lagi.');
     } finally {
       setIsSyncingMysql(false);
     }
   };
 
   const handleConfirmSaveUploadedExcel = () => {
+    if (!canManageInvoices) {
+      showToast('Hanya Super Admin dan SPV Marketing yang dapat mengunggah data faktur.');
+      return;
+    }
     if (uploadPreviewInvoices.length === 0 || isSyncingMysql) return;
     if (uploadImportMode === 'replace' && !confirmReplacePending) {
       setConfirmReplacePending(true);
@@ -2347,16 +2359,20 @@ export const MarketingInvoiceValidationView: React.FC<{
         },
         8000
       );
-      showToast(`Status faktur diperbarui menjadi "${nextStatus}" di MySQL.`);
+      showToast(`Status faktur diperbarui menjadi "${nextStatus}".`);
     } catch (err: any) {
       setRecords(prevSnapshot);
-      setDbErrorMessage(err?.message || 'Gagal memperbarui status faktur di MySQL.');
+      setDbErrorMessage(err?.message || 'Gagal memperbarui status faktur, silakan coba lagi.');
     } finally {
       setIsSyncingMysql(false);
     }
   };
 
   const handleExecuteValidateAll = async () => {
+    if (!canManageInvoices) {
+      setConfirmValidateAllOpen(false);
+      return;
+    }
     const targetIds = pendingFilteredInvoices.map(inv => inv.id);
     if (targetIds.length === 0) {
       setConfirmValidateAllOpen(false);
@@ -2398,11 +2414,11 @@ export const MarketingInvoiceValidationView: React.FC<{
       );
       setConfirmValidateAllOpen(false);
       const count = Number(res?.updatedCount ?? targetIds.length);
-      showToast(`${count} faktur berhasil divalidasi menjadi "Tervalidasi Siap Kirim" di MySQL.`);
+      showToast(`${count} faktur berhasil divalidasi menjadi "Tervalidasi Siap Kirim".`);
       await loadInvoiceValidationsFromMysql();
     } catch (err: any) {
       setRecords(prevSnapshot);
-      setDbErrorMessage(err?.message || 'Gagal menjalankan Validasi Semua di MySQL.');
+      setDbErrorMessage(err?.message || 'Gagal menjalankan Validasi Semua, silakan coba lagi.');
     } finally {
       setIsSyncingMysql(false);
     }
@@ -2424,7 +2440,7 @@ export const MarketingInvoiceValidationView: React.FC<{
           { method: 'DELETE' },
           10000
         );
-        showToast(`Faktur ${targetInv.noInvoice} berhasil dihapus permanen dari MySQL.`);
+        showToast(`Faktur ${targetInv.noInvoice} berhasil dihapus permanen.`);
       } else if (deleteConfirmState.mode === 'bulk') {
         const idsToDelete = deleteConfirmState.ids || selectedInvoiceIds;
         if (idsToDelete.length > 0) {
@@ -2441,7 +2457,7 @@ export const MarketingInvoiceValidationView: React.FC<{
             12000
           );
           const count = Number(res?.deletedCount ?? idsToDelete.length);
-          showToast(`${count} faktur terpilih berhasil dihapus permanen dari MySQL.`);
+          showToast(`${count} faktur terpilih berhasil dihapus permanen.`);
         }
       } else if (deleteConfirmState.mode === 'all') {
         const scopeDate =
@@ -2465,21 +2481,25 @@ export const MarketingInvoiceValidationView: React.FC<{
         const count = Number(res?.deletedCount ?? 0);
         showToast(
           scopeDate
-            ? `${count} faktur pada tanggal ${formatReadableDate(scopeDate)} berhasil dihapus dari MySQL.`
-            : `${count} seluruh data faktur berhasil dihapus permanen dari MySQL.`
+            ? `${count} faktur pada tanggal ${formatReadableDate(scopeDate)} berhasil dihapus.`
+            : `${count} seluruh data faktur berhasil dihapus permanen.`
         );
       }
       setDeleteConfirmState(null);
       await loadInvoiceValidationsFromMysql();
     } catch (err: any) {
       setRecords(prevSnapshot);
-      setDbErrorMessage(err?.message || 'Gagal menghapus data faktur dari MySQL.');
+      setDbErrorMessage(err?.message || 'Gagal menghapus data faktur, silakan coba lagi.');
     } finally {
       setIsSyncingMysql(false);
     }
   };
 
   const openAddModal = () => {
+    if (!canManageInvoices) {
+      showToast('Hanya Super Admin dan SPV Marketing yang dapat menambah faktur.');
+      return;
+    }
     setEditingId(null);
     const nextNum = String(records.length + 1390).padStart(4, '0');
     const lockedUser = isPersonalSalesMode ? currentUser : validationUsers[0];
@@ -2555,6 +2575,10 @@ export const MarketingInvoiceValidationView: React.FC<{
 
   const handleSaveForm = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageInvoices) {
+      showToast('Hanya Super Admin dan SPV Marketing yang dapat menambah faktur.');
+      return;
+    }
     if (!formNoInvoice.trim() || !formCustomerName.trim()) return;
 
     // Nominal kosongan tidak dimasukkan ke dalam data tabel
@@ -2620,10 +2644,10 @@ export const MarketingInvoiceValidationView: React.FC<{
       : [payload, ...records];
 
     setRecords(next);
-    await persistToMysql([payload], uniformDate, 'merge');
+    await persistToMysql([payload], uniformDate, 'merge', '/api/invoice-validations');
     await loadInvoiceValidationsFromMysql();
     setIsFormModalOpen(false);
-    showToast(`Faktur ${payload.noInvoice} berhasil disimpan ke database MySQL.`);
+    showToast(`Faktur ${payload.noInvoice} berhasil disimpan.`);
   };
 
   // Build WhatsApp message for single invoice
@@ -2664,6 +2688,7 @@ export const MarketingInvoiceValidationView: React.FC<{
 
   // Build Batch WhatsApp message for an eligible Marketing Sales user in the active branch
   const openBatchWaModalForSales = (targetUserFilter?: string) => {
+    if (!canManageInvoices) return;
     const firstResolved = filteredRecords[0] ? resolveSalesInfo(filteredRecords[0]) : null;
     const requestedId = isPersonalSalesMode
       ? currentUser.id
@@ -2764,7 +2789,7 @@ export const MarketingInvoiceValidationView: React.FC<{
           )
         );
       } catch (err: any) {
-        setDbErrorMessage(err?.message || 'Gagal mencatat riwayat notifikasi WA di database MySQL.');
+        setDbErrorMessage(err?.message || 'Gagal mencatat riwayat notifikasi WA, silakan coba lagi.');
       } finally {
         setIsSyncingMysql(false);
       }
@@ -2849,7 +2874,7 @@ export const MarketingInvoiceValidationView: React.FC<{
     }
   ];
 
-  if (viewMode === 'upload_excel') {
+  if (viewMode === 'upload_excel' && canManageInvoices) {
     const totalPreviewLines = uploadPreviewInvoices.reduce(
       (acc, inv) => acc + (inv.lineItems?.length || 0),
       0
@@ -2928,7 +2953,7 @@ export const MarketingInvoiceValidationView: React.FC<{
                 Upload Excel — Validasi Faktur &amp; Rincian Barang
               </h1>
               <p className="text-xs text-slate-500 mt-0.5">
-                Unggah file Excel 10 kolom dari seluruh Sales — tentukan Tanggal Faktur serta mode Gabungkan Data atau Timpa Data sebelum menyimpan ke MySQL.
+                Unggah file Excel 10 kolom dari seluruh Sales — tentukan Tanggal Faktur serta mode Gabungkan Data atau Timpa Data sebelum menyimpan data.
               </p>
             </div>
           </div>
@@ -2985,7 +3010,7 @@ export const MarketingInvoiceValidationView: React.FC<{
           </div>
         </div>
 
-        {/* Error Banner Koneksi MySQL */}
+        {/* Error Banner Koneksi */}
         {dbErrorMessage && (
           <div className="bg-rose-50 border border-rose-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-xs font-semibold text-rose-700">
@@ -3032,7 +3057,7 @@ export const MarketingInvoiceValidationView: React.FC<{
               <div className="text-[11px] text-slate-600 font-medium">
                 Target tersimpan: <span className="font-semibold text-slate-900">{formattedTargetDate}</span>
                 <span className="text-slate-400"> · </span>
-                <span>Seragam ke tanggal_faktur &amp; delivery_date</span>
+                <span>Berlaku seragam sebagai Tanggal Faktur &amp; Tanggal Kirim</span>
               </div>
             </div>
 
@@ -3040,7 +3065,7 @@ export const MarketingInvoiceValidationView: React.FC<{
             <div className="lg:col-span-8 p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-slate-900">
-                  Mode Penyimpanan ke Database MySQL
+                  Mode Penyimpanan Data Faktur
                 </span>
                 <span className="text-[11px] font-medium text-slate-500">
                   Berlaku khusus pada tanggal {formattedTargetDate}
@@ -3114,7 +3139,7 @@ export const MarketingInvoiceValidationView: React.FC<{
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-500 leading-relaxed">
-                    Menghapus seluruh data faktur lama pada tanggal {formattedTargetDate} di MySQL, lalu menggantinya dengan isi file Excel ini.
+                    Menghapus seluruh data faktur lama pada tanggal {formattedTargetDate}, lalu menggantinya dengan isi file Excel ini.
                   </p>
                 </button>
               </div>
@@ -3143,7 +3168,7 @@ export const MarketingInvoiceValidationView: React.FC<{
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200">
                 <div className="space-y-1">
                   <div className="text-xs font-bold text-slate-900">
-                    Pratinjau Hasil Pembacaan Excel Siap Disimpan ke MySQL
+                    Pratinjau Hasil Pembacaan Excel Siap Disimpan
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
                     <span>
@@ -3193,8 +3218,8 @@ export const MarketingInvoiceValidationView: React.FC<{
                     )}
                     <span>
                       {isSyncingMysql
-                        ? 'Menyimpan ke MySQL...'
-                        : `Simpan ke Database MySQL (${uploadPreviewInvoices.length} Faktur)`}
+                        ? 'Menyimpan Data...'
+                        : `Simpan Data Faktur (${uploadPreviewInvoices.length} Faktur)`}
                     </span>
                   </button>
                 )}
@@ -3210,7 +3235,7 @@ export const MarketingInvoiceValidationView: React.FC<{
                         Konfirmasi Timpa Data pada {formattedTargetDate}
                       </div>
                       <p className="text-[11px] text-rose-700 mt-0.5">
-                        Seluruh faktur lama di database MySQL untuk tanggal {formattedTargetDate} akan dihapus dan diganti dengan {uploadPreviewInvoices.length} faktur baru dari file ini.
+                        Seluruh faktur lama untuk tanggal {formattedTargetDate} akan dihapus dan diganti dengan {uploadPreviewInvoices.length} faktur baru dari file ini.
                       </p>
                     </div>
                   </div>
@@ -3316,11 +3341,11 @@ export const MarketingInvoiceValidationView: React.FC<{
   // RENDER UTAMA: TABEL VALIDASI FAKTUR & RINCIAN BARANG PENGIRIMAN
   // ==========================================================================
   return (
-    <div className="space-y-4 w-full max-w-full bg-slate-50 p-1 sm:p-2 rounded-xl">
+    <div className="space-y-4 w-full max-w-full overflow-x-hidden bg-slate-50 p-2 sm:p-4 rounded-xl">
       {toastMessage && (
-        <div className="fixed bottom-5 right-5 z-50 bg-blue-600 text-white px-4 py-2.5 rounded-xl border border-blue-700 text-xs font-semibold flex items-center gap-2">
+        <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:bottom-5 z-50 bg-blue-600 text-white px-4 py-2.5 rounded-xl border border-blue-700 text-xs font-semibold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{toastMessage}</span>
+          <span className="min-w-0">{toastMessage}</span>
         </div>
       )}
 
@@ -3333,76 +3358,78 @@ export const MarketingInvoiceValidationView: React.FC<{
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
+                <h1 className="text-base sm:text-xl font-bold text-slate-900 tracking-tight">
                   Validasi Faktur &amp; Rincian Barang Pengiriman
                 </h1>
                 {isSyncingMysql && (
                   <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600">
                     <Loader2 className="w-3 h-3 animate-spin" />
-                    <span>Menyimpan ke MySQL...</span>
+                    <span>Menyimpan data...</span>
                   </span>
                 )}
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
                 {isPersonalSalesMode
-                  ? `Menampilkan khusus faktur milik akun ${currentUser.fullName} (Master: ${currentUserMasterLabel}) dari database MySQL.`
-                  : 'Rekapitulasi validasi faktur penjualan — terhubung langsung ke MySQL dan tersinkronisasi antara Tanggal Faktur & Tanggal Kirim.'}
+                  ? `Menampilkan khusus faktur milik akun ${currentUser.fullName} (Master: ${currentUserMasterLabel}).`
+                  : 'Rekapitulasi validasi faktur penjualan — tersinkronisasi antara Tanggal Faktur & Tanggal Kirim.'}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              disabled={isSyncingMysql || pendingFilteredInvoices.length === 0}
-              onClick={() => setConfirmValidateAllOpen(true)}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-100 disabled:text-slate-400 disabled:border disabled:border-slate-200 text-white text-xs font-semibold transition cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
-              title={
-                pendingFilteredInvoices.length > 0
-                  ? `Validasi otomatis ${pendingFilteredInvoices.length} faktur berstatus Menunggu Validasi`
-                  : 'Tidak ada faktur Menunggu Validasi pada tampilan aktif'
-              }
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>
-                Validasi Semua
-                {pendingFilteredInvoices.length > 0 ? ` (${pendingFilteredInvoices.length})` : ''}
-              </span>
-            </button>
+          {canManageInvoices && (
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={isSyncingMysql || pendingFilteredInvoices.length === 0}
+                onClick={() => setConfirmValidateAllOpen(true)}
+                className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-100 disabled:text-slate-400 disabled:border disabled:border-slate-200 text-white text-xs font-semibold transition cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+                title={
+                  pendingFilteredInvoices.length > 0
+                    ? `Validasi otomatis ${pendingFilteredInvoices.length} faktur berstatus Menunggu Validasi`
+                    : 'Tidak ada faktur Menunggu Validasi pada tampilan aktif'
+                }
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Validasi Semua
+                  {pendingFilteredInvoices.length > 0 ? ` (${pendingFilteredInvoices.length})` : ''}
+                </span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setConfirmReplacePending(false);
-                setViewMode('upload_excel');
-              }}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
-            >
-              <Upload className="w-3.5 h-3.5 text-blue-600" />
-              <span>Upload Excel</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmReplacePending(false);
+                  setViewMode('upload_excel');
+                }}
+                className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
+              >
+                <Upload className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                <span>Upload Excel</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => openBatchWaModalForSales(selectedSalesUserFilter)}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
-            >
-              <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Rekap WA Sales</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => openBatchWaModalForSales(selectedSalesUserFilter)}
+                className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
+              >
+                <MessageSquare className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>Rekap WA Sales</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={openAddModal}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition cursor-pointer whitespace-nowrap"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Tambah Faktur</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={openAddModal}
+                className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span>Tambah Faktur</span>
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* 3 Summary Metrics (Flat White Cards - Tanpa Total Nilai Faktur) */}
+        {/* 3 Summary Metrics (Flat White Cards) */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4 pt-4 border-t border-slate-200">
           <div className="p-3.5 rounded-xl bg-white border border-slate-200">
             <span className="text-[11px] font-semibold text-slate-500 block">
@@ -3435,22 +3462,21 @@ export const MarketingInvoiceValidationView: React.FC<{
         </div>
       </div>
 
-      {/* Filter Bar (Flat Clean Controls, Tanpa Baris Pill Tampilan Per Akun) */}
+      {/* Filter Bar (100% Responsif Mobile tanpa Geser Kanan-Kiri) */}
       <div className="bg-white border border-slate-200 rounded-xl p-3.5">
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 sm:gap-3">
           <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              placeholder="Cari Nama Penjual, Nama Pelanggan, No Faktur, atau Keterangan Barang..."
+              placeholder="Cari penjual, pelanggan, no faktur, atau barang..."
               className="w-full pl-9 pr-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs font-medium text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white"
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {/* Kalender Tanggal Faktur (= Tanggal Kirim, YYYY-MM-DD tanpa pergeseran UTC) */}
+          <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 shrink-0">
             <ModernCalendarPopover
               value={selectedDeliveryDate}
               onChange={iso => setSelectedDeliveryDate(normalizeIsoDate(iso))}
@@ -3462,17 +3488,16 @@ export const MarketingInvoiceValidationView: React.FC<{
             {isPersonalSalesMode ? (
               <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs">
                 <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                <span className="font-semibold text-slate-800">{currentUser.fullName}</span>
+                <span className="font-semibold text-slate-800 truncate">{currentUser.fullName}</span>
               </div>
             ) : (
-              /* Dropdown Sales Bersih (Marketing Offline + SPV Marketing Offline + 21. ADMIN A + 22. ADMIN B, tanpa no HP & tanpa sub-teks master) */
               <ModernValidationDropdown
                 value={selectedSalesUserFilter}
                 onChange={val => setSelectedSalesUserFilter(val)}
                 icon={<Users className="w-3.5 h-3.5" />}
                 searchable
                 searchPlaceholder="Cari nama sales atau admin..."
-                minWidthClass="min-w-[220px]"
+                minWidthClass="w-full sm:w-auto sm:min-w-[210px]"
                 options={[
                   {
                     value: 'ALL',
@@ -3506,12 +3531,11 @@ export const MarketingInvoiceValidationView: React.FC<{
               />
             )}
 
-            {/* Dropdown Status Validasi */}
             <ModernValidationDropdown
               value={selectedStatusFilter}
               onChange={val => setSelectedStatusFilter(val)}
               align="right"
-              minWidthClass="min-w-[190px]"
+              minWidthClass="w-full sm:w-auto sm:min-w-[190px]"
               options={[
                 {
                   value: 'ALL',
@@ -3543,12 +3567,11 @@ export const MarketingInvoiceValidationView: React.FC<{
         </div>
       </div>
 
-      {/* Error Banner Koneksi MySQL */}
       {dbErrorMessage && (
         <div className="bg-rose-50 border border-rose-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs font-semibold text-rose-700">
             <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>Koneksi API/MySQL Gagal: {dbErrorMessage}</span>
+            <span>Gagal memuat data: {dbErrorMessage}</span>
           </div>
           <button
             type="button"
@@ -3625,7 +3648,7 @@ export const MarketingInvoiceValidationView: React.FC<{
         {isLoadingMysql ? (
           <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-xs font-medium text-slate-500 flex items-center justify-center gap-2">
             <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
-            <span>Memuat data Validasi Faktur dari database MySQL...</span>
+            <span>Memuat data Validasi Faktur...</span>
           </div>
         ) : filteredRecords.length === 0 ? (
           <div className="bg-white border border-slate-200 rounded-xl p-8 text-center">
@@ -3635,29 +3658,33 @@ export const MarketingInvoiceValidationView: React.FC<{
                   ? `Belum Ada Faktur untuk Akun ${currentUser.fullName}`
                   : selectedDeliveryDate
                   ? `Tidak Ada Faktur pada Tanggal ${formatReadableDate(selectedDeliveryDate)}`
-                  : 'Belum Ada Data Validasi Faktur di Database MySQL'}
+                  : 'Belum Ada Data Validasi Faktur'}
               </div>
               <p className="text-xs text-slate-500">
                 {isPersonalSalesMode
-                  ? `Akun Marketing Anda hanya menampilkan faktur milik penjual yang terhubung di Mapping Nama Sales.`
-                  : 'Silakan unggah file Excel 10 kolom melalui tombol Upload Excel atau klik Tambah Faktur.'}
+                  ? 'Akun Anda hanya menampilkan faktur milik penjual yang terhubung di Mapping Nama Sales.'
+                  : canManageInvoices
+                  ? 'Silakan unggah file Excel 10 kolom melalui tombol Upload Excel atau klik Tambah Faktur.'
+                  : 'Belum ada data faktur yang tersedia untuk ditampilkan.'}
               </p>
-              <div className="flex items-center justify-center gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setViewMode('upload_excel')}
-                  className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
-                >
-                  Buka Halaman Upload Excel
-                </button>
-                <button
-                  type="button"
-                  onClick={openAddModal}
-                  className="px-3.5 py-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
-                >
-                  Tambah Faktur Manual
-                </button>
-              </div>
+              {canManageInvoices && (
+                <div className="flex items-center justify-center gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('upload_excel')}
+                    className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Buka Halaman Upload Excel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openAddModal}
+                    className="px-3.5 py-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+                  >
+                    Tambah Faktur Manual
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -3666,18 +3693,6 @@ export const MarketingInvoiceValidationView: React.FC<{
               const resolvedSales = resolveSalesInfo(invoice);
               const normStatus = normalizeValidationStatus(invoice.validationStatus);
               const isChecked = isSuperAdmin && selectedIdSet.has(invoice.id);
-              const statusLabel =
-                normStatus === 'Tervalidasi Siap Kirim'
-                  ? 'Tervalidasi Siap Kirim'
-                  : normStatus === 'Revisi'
-                  ? 'Perlu Revisi'
-                  : 'Menunggu';
-              const statusBadgeClass =
-                normStatus === 'Tervalidasi Siap Kirim'
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : normStatus === 'Revisi'
-                  ? 'bg-rose-50 text-rose-700 border-rose-200'
-                  : 'bg-amber-50 text-amber-700 border-amber-200';
 
               const ketTag =
                 (invoice.areaName && invoice.areaName !== 'BANYUWANGI' ? invoice.areaName : '') ||
@@ -3709,87 +3724,89 @@ export const MarketingInvoiceValidationView: React.FC<{
                     isChecked ? 'border-blue-600' : 'border-slate-200'
                   }`}
                 >
-                  <div className="px-4 py-3.5 bg-white border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-2 min-w-0">
-                      {isSuperAdmin && (
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => toggleSelectInvoice(invoice.id)}
-                          aria-label={`Pilih faktur ${invoice.noInvoice}`}
-                          className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600 cursor-pointer shrink-0 mr-0.5"
-                        />
-                      )}
-                      <span className="px-2.5 py-1 rounded-lg bg-blue-600 text-white font-mono text-xs font-bold tracking-tight">
-                        {invoice.noInvoice}
-                      </span>
-                      <span className="text-sm font-bold text-slate-900 uppercase truncate">
-                        {invoice.customerName}
-                      </span>
-                      <span className="text-xs text-slate-500 font-medium">
-                        &middot; Penjual: <strong className="text-slate-800">{resolvedSales.masterSalesName}</strong>
-                      </span>
-                      {ketTag && (
-                        <span className="text-xs text-slate-500 font-medium">
-                          &middot; KET: <strong className="text-slate-700 uppercase">{ketTag}</strong>
+                  {/* 1. Header Kartu + 2. Sub-info Ringkas */}
+                  <div className="px-3.5 sm:px-4 py-3 bg-white border-b border-slate-200 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        {isSuperAdmin && (
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => toggleSelectInvoice(invoice.id)}
+                            aria-label={`Pilih faktur ${invoice.noInvoice}`}
+                            className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600 cursor-pointer shrink-0"
+                          />
+                        )}
+                        <span className="px-2 py-0.5 rounded-md bg-blue-600 text-white font-mono text-[11px] font-bold tracking-tight shrink-0">
+                          {invoice.noInvoice}
                         </span>
-                      )}
-                      <span className="text-xs font-mono text-slate-500 tabular-nums">
-                        &middot; Tgl Faktur: {formatReadableDate(invoice.deliveryTomorrowDate || invoice.invoiceDate)}
-                      </span>
+                        <span className="text-sm font-bold text-slate-900 uppercase truncate">
+                          {invoice.customerName}
+                        </span>
+                      </div>
+
+                      <RowStatusDropdown
+                        value={normStatus}
+                        onChange={nextStatus => void handleQuickStatusUpdate(invoice.id, nextStatus)}
+                      />
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <div className="text-right mr-1">
-                        <span className="text-[10px] font-semibold text-slate-400 block leading-none">
-                          Subtotal ({validLines.length} Item)
-                        </span>
-                        <span className="text-sm font-mono tabular-nums font-bold text-slate-900">
-                          Rp {formatRupiahNumber(invoice.nominalTagihan)}
-                        </span>
-                      </div>
-
-                      <span className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${statusBadgeClass}`}>
-                        {statusLabel}
-                      </span>
-
-                      <div className="w-36">
-                        <RowStatusDropdown
-                          value={normStatus}
-                          onChange={nextStatus => void handleQuickStatusUpdate(invoice.id, nextStatus)}
-                        />
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => openWaModalForInvoice(invoice)}
-                        className="h-7 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer"
-                      >
-                        <Send className="w-3 h-3" />
-                        <span>WA Sales</span>
-                      </button>
-
-                      {isSuperAdmin && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDeleteConfirmState({
-                              mode: 'single',
-                              invoice
-                            })
-                          }
-                          title={`Hapus faktur ${invoice.noInvoice}`}
-                          className="h-7 px-2.5 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 hover:border-rose-200 text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Hapus</span>
-                        </button>
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500">
+                      <span className="font-semibold text-slate-700">{resolvedSales.masterSalesName}</span>
+                      {ketTag && (
+                        <>
+                          <span aria-hidden="true">&bull;</span>
+                          <span className="uppercase">{ketTag}</span>
+                        </>
                       )}
+                      <span aria-hidden="true">&bull;</span>
+                      <span className="font-mono tabular-nums">
+                        {formatReadableDate(invoice.deliveryTomorrowDate || invoice.invoiceDate)}
+                      </span>
                     </div>
                   </div>
 
-                  {/* Borderless aligned columns */}
-                  <div className="overflow-x-auto px-3 py-2">
+                  {/* 3A. Daftar Item Barang — Mobile Stacked 2-Tier (Zero Horizontal Scroll) */}
+                  <div className="md:hidden divide-y divide-slate-100 px-3.5">
+                    {validLines.map((li, idx) => {
+                      const hasDiscount = li.persenDiskon !== '' && Number(li.persenDiskon) > 0;
+                      const unitPriceText = formatRupiahNumber(li.hargaSatuan)
+                        ? `Rp ${formatRupiahNumber(li.hargaSatuan)}`
+                        : '-';
+                      const lineTotalText = formatRupiahNumber(li.totalHarga)
+                        ? `Rp ${formatRupiahNumber(li.totalHarga)}`
+                        : '-';
+
+                      return (
+                        <div key={li.id || idx} className="py-2.5 space-y-1">
+                          <div className="text-xs font-medium text-slate-800 leading-snug break-words">
+                            <span className="font-mono tabular-nums text-slate-400 mr-1.5">{idx + 1}.</span>
+                            {li.keteranganBarang}
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <div className="flex flex-wrap items-center gap-1.5 text-slate-500 font-mono tabular-nums min-w-0">
+                              <span>
+                                {li.ktsFaktur}{' '}
+                                <span className="uppercase font-sans font-semibold">{li.satuan}</span> &times;{' '}
+                                {unitPriceText}
+                              </span>
+                              {hasDiscount && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 font-sans text-[10px] font-semibold">
+                                  {li.persenDiskon}%
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-mono tabular-nums font-semibold text-slate-900 text-right shrink-0">
+                              {lineTotalText}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* 3A. Daftar Item Barang — Desktop Borderless Aligned Columns */}
+                  <div className="hidden md:block px-3 py-2">
                     <table className="w-full text-xs text-left border-collapse border-0">
                       <thead>
                         <tr className="h-8 bg-white border-0 text-[11px] font-semibold text-slate-500">
@@ -3825,7 +3842,7 @@ export const MarketingInvoiceValidationView: React.FC<{
                                 ? `${li.persenDiskon}%`
                                 : '-'}
                             </td>
-                            <td className="px-3 text-right font-mono tabular-nums font-bold text-slate-900 border-0">
+                            <td className="px-3 text-right font-mono tabular-nums font-semibold text-slate-900 border-0">
                               {formatRupiahNumber(li.totalHarga)
                                 ? `Rp ${formatRupiahNumber(li.totalHarga)}`
                                 : '-'}
@@ -3835,6 +3852,53 @@ export const MarketingInvoiceValidationView: React.FC<{
                       </tbody>
                     </table>
                   </div>
+
+                  {/* 3B. Footer Kartu Ringkas */}
+                  <div className="px-3.5 sm:px-4 py-2.5 bg-slate-50/70 border-t border-slate-200 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs min-w-0">
+                      <span className="font-medium text-slate-500 tabular-nums shrink-0">
+                        {validLines.length} Item
+                      </span>
+                      <span className="text-slate-300" aria-hidden="true">
+                        &bull;
+                      </span>
+                      <span className="font-mono tabular-nums font-bold text-slate-900 text-sm truncate">
+                        Rp {formatRupiahNumber(invoice.nominalTagihan)}
+                      </span>
+                    </div>
+
+                    {(canManageInvoices || isSuperAdmin) && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {canManageInvoices && (
+                          <button
+                            type="button"
+                            onClick={() => openWaModalForInvoice(invoice)}
+                            className="h-8 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>WA Sales</span>
+                          </button>
+                        )}
+
+                        {isSuperAdmin && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDeleteConfirmState({
+                                mode: 'single',
+                                invoice
+                              })
+                            }
+                            title={`Hapus faktur ${invoice.noInvoice}`}
+                            aria-label={`Hapus faktur ${invoice.noInvoice}`}
+                            className="h-8 w-8 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 hover:border-rose-200 inline-flex items-center justify-center transition cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -3843,22 +3907,22 @@ export const MarketingInvoiceValidationView: React.FC<{
       </div>
 
       {/* Modal Tambah Faktur & Rincian Barang */}
-      {isFormModalOpen && (
+      {canManageInvoices && isFormModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-xl max-w-3xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
-                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                <h3 className="text-base font-bold text-slate-900">
                   Tambah Faktur &amp; Rincian Barang
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Tersimpan langsung ke Server Database serta terintegrasi dengan Mapping Nama Sales
+                <p className="text-xs text-slate-500">
+                  Tersimpan otomatis dan terintegrasi dengan Mapping Nama Sales
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsFormModalOpen(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-white rounded-lg cursor-pointer"
+                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -3867,13 +3931,13 @@ export const MarketingInvoiceValidationView: React.FC<{
             <form onSubmit={handleSaveForm} className="space-y-4 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block font-semibold text-slate-700 mb-1">
                     Akun Sales (User Management) *
                   </label>
                   {isPersonalSalesMode ? (
-                    <div className="w-full px-3 py-2 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 font-bold text-blue-800 dark:text-blue-200 flex items-center justify-between gap-2">
+                    <div className="w-full px-3 py-2 rounded-lg bg-blue-50 border border-blue-200 font-semibold text-blue-800 flex items-center justify-between gap-2">
                       <span className="truncate">{currentUser.fullName}</span>
-                      <span className="text-[10px] font-mono text-blue-600 dark:text-blue-300 shrink-0">
+                      <span className="text-[10px] font-mono text-blue-600 shrink-0">
                         {currentUser.phone || 'Akun Pribadi'}
                       </span>
                     </div>
@@ -3905,7 +3969,7 @@ export const MarketingInvoiceValidationView: React.FC<{
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block font-semibold text-slate-700 mb-1">
                     Nama Sales pada Faktur (Master) *
                   </label>
                   <input
@@ -3915,7 +3979,7 @@ export const MarketingInvoiceValidationView: React.FC<{
                     value={formMasterSalesName}
                     onChange={e => setFormMasterSalesName(e.target.value)}
                     placeholder="Contoh: 17. ZAINAL LKT BALI"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-bold text-slate-900 dark:text-white uppercase"
+                    className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 font-semibold text-slate-900 uppercase focus:outline-none focus:border-blue-600 focus:bg-white"
                   />
                   <datalist id="master-sales-list">
                     {masterSalesOptionsForSelectedUser.map(opt => (
@@ -3925,7 +3989,7 @@ export const MarketingInvoiceValidationView: React.FC<{
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block font-semibold text-slate-700 mb-1">
                     Kalender Tanggal Kirim *
                   </label>
                   <ModernCalendarPopover
@@ -3939,7 +4003,7 @@ export const MarketingInvoiceValidationView: React.FC<{
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block font-semibold text-slate-700 mb-1">
                     Nama Pelanggan *
                   </label>
                   <input
@@ -3948,12 +4012,12 @@ export const MarketingInvoiceValidationView: React.FC<{
                     value={formCustomerName}
                     onChange={e => setFormCustomerName(e.target.value)}
                     placeholder="Contoh: BP UCE BADDRUDIN"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-bold text-slate-900 dark:text-white uppercase"
+                    className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 font-semibold text-slate-900 uppercase focus:outline-none focus:border-blue-600 focus:bg-white"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block font-semibold text-slate-700 mb-1">
                     No. Faktur *
                   </label>
                   <input
@@ -3962,12 +4026,12 @@ export const MarketingInvoiceValidationView: React.FC<{
                     value={formNoInvoice}
                     onChange={e => setFormNoInvoice(e.target.value)}
                     placeholder="FJ02-1126-1384"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono font-bold text-slate-900 dark:text-white uppercase"
+                    className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 font-mono font-semibold text-slate-900 uppercase focus:outline-none focus:border-blue-600 focus:bg-white"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block font-semibold text-slate-700 mb-1">
                     Status Validasi Marketing
                   </label>
                   <ModernValidationDropdown
@@ -3999,15 +4063,15 @@ export const MarketingInvoiceValidationView: React.FC<{
               </div>
 
               {/* Rincian Baris Barang */}
-              <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="space-y-2 pt-2 border-t border-slate-200">
                 <div className="flex items-center justify-between">
-                  <label className="font-extrabold text-slate-800 dark:text-slate-200">
+                  <label className="font-bold text-slate-800">
                     Rincian Barang (Keterangan Barang, Kts. Faktur, sat, Harga satuan, %, Diskon, Total Harga)
                   </label>
                   <button
                     type="button"
                     onClick={handleAddLineItemRow}
-                    className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 font-bold text-[11px] cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-600 border border-blue-200 font-semibold text-[11px] cursor-pointer hover:bg-blue-100"
                   >
                     + Tambah Baris Barang
                   </button>
@@ -4017,48 +4081,48 @@ export const MarketingInvoiceValidationView: React.FC<{
                   {formLineItems.map((li, idx) => (
                     <div
                       key={li.id}
-                      className="grid grid-cols-12 gap-2 items-center bg-slate-50 dark:bg-slate-950 p-2 rounded-xl border border-slate-200 dark:border-slate-800"
+                      className="grid grid-cols-6 sm:grid-cols-12 gap-2 items-center bg-slate-50 p-2.5 sm:p-2 rounded-xl border border-slate-200"
                     >
-                      <div className="col-span-4">
+                      <div className="col-span-6 sm:col-span-4">
                         <input
                           type="text"
                           required
                           value={li.keteranganBarang}
                           onChange={e => handleUpdateLineItemRow(idx, 'keteranganBarang', e.target.value)}
                           placeholder="Keterangan Barang"
-                          className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold uppercase"
+                          className="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-900 uppercase"
                         />
                       </div>
-                      <div className="col-span-1">
+                      <div className="col-span-2 sm:col-span-1">
                         <input
                           type="number"
                           min={1}
                           value={li.ktsFaktur}
                           onChange={e => handleUpdateLineItemRow(idx, 'ktsFaktur', Number(e.target.value))}
                           placeholder="Kts"
-                          className="w-full px-1.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] text-center font-mono"
+                          className="w-full px-1.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] text-center font-mono text-slate-900"
                         />
                       </div>
-                      <div className="col-span-1">
+                      <div className="col-span-2 sm:col-span-1">
                         <input
                           type="text"
                           value={li.satuan}
                           onChange={e => handleUpdateLineItemRow(idx, 'satuan', e.target.value)}
                           placeholder="SAT"
-                          className="w-full px-1.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] text-center uppercase font-bold"
+                          className="w-full px-1.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] text-center uppercase font-semibold text-slate-900"
                         />
                       </div>
-                      <div className="col-span-2">
+                      <div className="col-span-2 sm:col-span-2">
                         <input
                           type="number"
                           min={0}
                           value={li.hargaSatuan || ''}
                           onChange={e => handleUpdateLineItemRow(idx, 'hargaSatuan', Number(e.target.value))}
                           placeholder="Harga Satuan"
-                          className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] text-right font-mono"
+                          className="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] text-right font-mono text-slate-900"
                         />
                       </div>
-                      <div className="col-span-1">
+                      <div className="col-span-2 sm:col-span-1">
                         <input
                           type="number"
                           min={0}
@@ -4066,11 +4130,11 @@ export const MarketingInvoiceValidationView: React.FC<{
                           value={li.persenDiskon}
                           onChange={e => handleUpdateLineItemRow(idx, 'persenDiskon', e.target.value)}
                           placeholder="%"
-                          className="w-full px-1.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] text-center font-mono"
+                          className="w-full px-1.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] text-center font-mono text-slate-900"
                         />
                       </div>
-                      <div className="col-span-2">
-                        <div className="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] text-right font-mono font-bold">
+                      <div className="col-span-3 sm:col-span-2">
+                        <div className="px-2 py-1.5 rounded-lg bg-slate-100 text-[11px] text-right font-mono tabular-nums font-bold text-slate-900">
                           {li.totalHarga > 0 ? `Rp ${formatRupiahNumber(li.totalHarga)}` : 'Rp 0'}
                         </div>
                       </div>
@@ -4089,17 +4153,17 @@ export const MarketingInvoiceValidationView: React.FC<{
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
                 <button
                   type="button"
                   onClick={() => setIsFormModalOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold cursor-pointer"
+                  className="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold cursor-pointer"
+                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer"
                 >
                   Simpan Faktur
                 </button>
@@ -4110,27 +4174,27 @@ export const MarketingInvoiceValidationView: React.FC<{
       )}
 
       {/* Modal Integrasi WhatsApp Sales */}
-      {waModalData && (
+      {canManageInvoices && waModalData && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center">
+                <div className="w-9 h-9 rounded-lg bg-emerald-600 text-white flex items-center justify-center">
                   <MessageSquare className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                  <h3 className="text-sm font-bold text-slate-900">
                     {waModalData.title}
                   </h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Akun User Mgmt: <strong className="text-slate-700 dark:text-slate-200">{waModalData.salesName}</strong> ({waModalData.masterSalesNames})
+                  <p className="text-[11px] text-slate-500">
+                    Akun User Mgmt: <strong className="text-slate-700">{waModalData.salesName}</strong> ({waModalData.masterSalesNames})
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setWaModalData(null)}
-                className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-white rounded-lg cursor-pointer"
+                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -4139,13 +4203,13 @@ export const MarketingInvoiceValidationView: React.FC<{
             <div className="space-y-3 text-xs">
               {!isPersonalSalesMode && validationUsers.length > 0 && waModalData.salesUserId !== undefined && (
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block font-semibold text-slate-700 mb-1">
                     Pilih Penerima Sales Marketing (Cabang {activeBranchName})
                   </label>
                   <select
                     value={waModalData.salesUserId}
                     onChange={e => openBatchWaModalForSales(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-bold text-slate-900 dark:text-white cursor-pointer"
+                    className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 font-semibold text-slate-900 cursor-pointer focus:outline-none focus:border-blue-600 focus:bg-white"
                   >
                     {validationUsers.map(u => (
                       <option key={u.id} value={u.id}>
@@ -4157,7 +4221,7 @@ export const MarketingInvoiceValidationView: React.FC<{
               )}
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-semibold text-slate-700 mb-1">
                   Nomor WhatsApp Sales (Otomatis dari User Management)
                 </label>
                 <input
@@ -4167,12 +4231,12 @@ export const MarketingInvoiceValidationView: React.FC<{
                     setWaModalData(prev => (prev ? { ...prev, salesWhatsapp: e.target.value } : null))
                   }
                   placeholder="Contoh: 0812-3456-7890"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono font-bold text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 font-mono font-semibold text-slate-900 focus:outline-none focus:border-blue-600 focus:bg-white"
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-semibold text-slate-700 mb-1">
                   Isi Pesan Validasi Faktur
                 </label>
                 <textarea
@@ -4181,7 +4245,7 @@ export const MarketingInvoiceValidationView: React.FC<{
                   onChange={e =>
                     setWaModalData(prev => (prev ? { ...prev, messageText: e.target.value } : null))
                   }
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-[11px] text-slate-800 dark:text-slate-200"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 font-mono text-[11px] text-slate-800 focus:outline-none focus:border-blue-600 focus:bg-white"
                 />
               </div>
             </div>
@@ -4190,14 +4254,14 @@ export const MarketingInvoiceValidationView: React.FC<{
               <button
                 type="button"
                 onClick={() => setWaModalData(null)}
-                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+                className="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
               >
                 Batal
               </button>
               <button
                 type="button"
                 onClick={handleConfirmSendWa}
-                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>Kirim ke WhatsApp Sales</span>
@@ -4207,8 +4271,8 @@ export const MarketingInvoiceValidationView: React.FC<{
         </div>
       )}
 
-      {/* Modal Konfirmasi Validasi Semua Otomatis */}
-      {confirmValidateAllOpen && (
+      {/* Modal Konfirmasi Validasi Semua Otomatis (SPV Marketing & Super Admin) */}
+      {canManageInvoices && confirmValidateAllOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4">
             <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
@@ -4221,7 +4285,7 @@ export const MarketingInvoiceValidationView: React.FC<{
                     Konfirmasi Validasi Semua Faktur
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Perubahan status langsung disimpan ke database MySQL.
+                    Perubahan status akan langsung diperbarui dan tersimpan.
                   </p>
                 </div>
               </div>
@@ -4311,7 +4375,7 @@ export const MarketingInvoiceValidationView: React.FC<{
                 <p>
                   Hapus permanen faktur{' '}
                   <strong className="font-mono">{deleteConfirmState.invoice.noInvoice}</strong> atas nama pelanggan{' '}
-                  <strong>{deleteConfirmState.invoice.customerName}</strong> beserta seluruh rincian barangnya dari database MySQL?
+                  <strong>{deleteConfirmState.invoice.customerName}</strong> beserta seluruh rincian barangnya?
                 </p>
               )}
 
@@ -4319,14 +4383,14 @@ export const MarketingInvoiceValidationView: React.FC<{
                 <p>
                   Hapus permanen{' '}
                   <strong className="tabular-nums">{deleteConfirmState.ids?.length || 0} faktur terpilih</strong>{' '}
-                  beserta seluruh rincian barangnya dari database MySQL?
+                  beserta seluruh rincian barangnya?
                 </p>
               )}
 
               {deleteConfirmState.mode === 'all' && (
                 <div className="space-y-2">
                   <p>
-                    Pilih cakupan penghapusan data faktur dari tabel <span className="font-mono font-semibold">invoice_validations</span> dan rincian item di MySQL:
+                    Konfirmasi penghapusan seluruh data faktur beserta rincian barangnya:
                   </p>
                   {selectedDeliveryDate && (
                     <div className="space-y-1.5 pt-1">
@@ -4359,14 +4423,14 @@ export const MarketingInvoiceValidationView: React.FC<{
                           className="text-rose-600 focus:ring-rose-600 cursor-pointer"
                         />
                         <span>
-                          Semua tanggal / seluruh faktur di database ({records.length} faktur)
+                          Seluruh {records.length} data faktur yang tersimpan akan dihapus permanen dan tidak dapat dikembalikan
                         </span>
                       </label>
                     </div>
                   )}
                   {!selectedDeliveryDate && (
                     <p className="font-semibold">
-                      Seluruh {records.length} data faktur di database MySQL akan dihapus permanen.
+                      Seluruh {records.length} data faktur yang tersimpan akan dihapus permanen dan tidak dapat dikembalikan.
                     </p>
                   )}
                 </div>

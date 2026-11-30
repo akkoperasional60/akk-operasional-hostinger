@@ -156,7 +156,7 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
         }
       } catch (e) {
         if (alive.current) {
-          setFault((e as Error)?.message || 'Gagal memuat jadwal dari server MySQL. Tekan Coba Lagi.');
+          setFault((e as Error)?.message || 'Gagal memuat jadwal, silakan tekan Coba Lagi.');
         }
         if (afterMutation) throw e;
       } finally {
@@ -758,7 +758,7 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
               <LoaderCircle size={28} className="cv66-spin text-blue-600"/>
               <div className="space-y-1">
                 <p className="text-sm font-semibold text-slate-900">Memuat kiriman...</p>
-                <p className="text-xs text-slate-500">Mengambil data jadwal langsung dari server MySQL.</p>
+                <p className="text-xs text-slate-500">Mengambil data jadwal kiriman terbaru.</p>
               </div>
             </div>
           ) : !loadedOnce.current ? (
@@ -769,7 +769,7 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
               <div className="space-y-1 max-w-xs">
                 <h2 className="text-base font-bold text-slate-900">Gagal Memuat Kiriman</h2>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  {fault || 'Koneksi ke server MySQL gagal atau melewati batas waktu. Periksa sinyal Anda lalu tekan Coba Lagi.'}
+                  {fault || 'Koneksi terganggu atau melewati batas waktu. Periksa sinyal Anda lalu tekan Coba Lagi.'}
                 </p>
               </div>
               <button

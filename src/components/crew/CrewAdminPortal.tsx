@@ -52,7 +52,7 @@ export default function CrewAdminPortal({currentUser: user}: {currentUser: UserP
         }
       } catch (e) {
         if (!stopped) {
-          setError((e as Error)?.message || 'Jadwal gagal dimuat dari server MySQL. Tekan Coba Lagi.');
+          setError((e as Error)?.message || 'Jadwal gagal dimuat. Tekan Coba Lagi.');
         }
       } finally {
         inFlight = false;
@@ -177,7 +177,7 @@ export default function CrewAdminPortal({currentUser: user}: {currentUser: UserP
             <LoaderCircle size={28} className="cv66-spin text-blue-600"/>
             <div className="space-y-1">
               <p className="text-sm font-semibold text-slate-900">Memuat kiriman...</p>
-              <p className="text-xs text-slate-500">Mengambil data pemantauan kiriman langsung dari server MySQL.</p>
+              <p className="text-xs text-slate-500">Mengambil data pemantauan kiriman terbaru.</p>
             </div>
           </div>
         ) : (
@@ -188,7 +188,7 @@ export default function CrewAdminPortal({currentUser: user}: {currentUser: UserP
             <div className="space-y-1 max-w-xs">
               <h2 className="text-base font-bold text-slate-900">Gagal Memuat Kiriman</h2>
               <p className="text-xs text-slate-600 leading-relaxed">
-                {error || 'Koneksi ke server MySQL gagal atau melewati batas waktu. Tekan Coba Lagi.'}
+                {error || 'Koneksi gagal atau melewati batas waktu. Tekan Coba Lagi.'}
               </p>
             </div>
             <button

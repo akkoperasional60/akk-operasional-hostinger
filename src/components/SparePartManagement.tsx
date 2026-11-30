@@ -73,7 +73,7 @@ export const SparePartManagement: React.FC<SparePartManagementProps> = ({
       setUsages([...logisticsStore.getSparePartUsages()]);
       setAllFleets([...logisticsStore.getFleets()]);
     } catch (err: unknown) {
-      setSyncError(err instanceof Error ? err.message : 'Gagal memuat data sparepart dari MySQL.');
+      setSyncError(err instanceof Error ? err.message : 'Gagal memuat data sparepart, silakan coba lagi.');
     } finally {
       setIsRefreshing(false);
     }
@@ -513,7 +513,7 @@ export const SparePartManagement: React.FC<SparePartManagementProps> = ({
               Manajemen Sparepart &amp; Komponen Rutin
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 mt-0.5 max-w-2xl">
-              Pantau stok fisik sparepart gudang dan siklus penggantian komponen rutin tiap armada langsung dari database MySQL.
+              Pantau stok fisik sparepart gudang dan siklus penggantian komponen rutin tiap armada secara langsung.
             </p>
           </div>
 
@@ -596,7 +596,7 @@ export const SparePartManagement: React.FC<SparePartManagementProps> = ({
               onClick={handleRefreshFromServer}
               disabled={isRefreshing}
               className="px-3 py-2 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap disabled:opacity-50"
-              title="Muat ulang data sparepart dari MySQL"
+              title="Muat ulang data sparepart"
             >
               <RefreshCw className={`w-3.5 h-3.5 text-slate-500 ${isRefreshing ? 'animate-spin' : ''}`} />
               <span>Segarkan</span>

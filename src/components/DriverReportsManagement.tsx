@@ -472,7 +472,7 @@ export const DriverReportsManagement: React.FC = () => {
       );
       loadReports();
     } catch (err: any) {
-      setModalPhotoError(err?.message || 'Gagal memuat foto laporan dari MySQL.');
+      setModalPhotoError(err?.message || 'Gagal memuat foto laporan, silakan coba lagi.');
     } finally {
       setIsLoadingModalPhoto(false);
     }
@@ -3747,7 +3747,7 @@ export const DriverReportsManagement: React.FC = () => {
               {isLoadingModalPhoto ? (
                 <div className="p-10 flex flex-col items-center gap-2 text-xs text-slate-300">
                   <Loader2 className="w-6 h-6 animate-spin text-blue-400" />
-                  <span>Memuat foto bukti dari MySQL...</span>
+                  <span>Memuat foto bukti...</span>
                 </div>
               ) : modalPhotoError ? (
                 <div className="p-8 flex flex-col items-center gap-3 text-center">

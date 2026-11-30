@@ -2022,7 +2022,7 @@ export const WarehouseDatabaseBarangView: React.FC<WarehouseDatabaseBarangViewPr
                         type="button"
                         onClick={() => handleDecidePhotoDeleteRequest(req, 'approved')}
                         className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer transition shadow-2xs"
-                        title="Setujui & Hapus Foto dari Server Database"
+                        title="Setujui & Hapus Foto"
                       >
                         <Check className="w-3.5 h-3.5" />
                         <span>Setujui Hapus</span>

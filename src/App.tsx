@@ -479,7 +479,7 @@ export default function App() {
         logisticsStore.restoreServerSession().catch(() => {}),
         logisticsStore.refreshUsersFromHostinger().catch(() => {})
       ]);
-      addNotification('schedule', 'Profil Diperbarui', 'Data profil akun dan nomor WhatsApp berhasil disimpan ke database MySQL.');
+      addNotification('schedule', 'Profil Diperbarui', 'Data profil akun dan nomor WhatsApp berhasil disimpan.');
       setIsAccountProfileOpen(false);
     } catch (err: any) {
       addNotification('sla_warning', 'Gagal Menyimpan', err?.message || 'Terjadi kesalahan saat menyimpan profil.');
@@ -514,7 +514,7 @@ export default function App() {
       if (!res.ok) {
         throw new Error(json.error || 'Gagal mengubah password.');
       }
-      addNotification('schedule', 'Password Berhasil Diubah', 'Password akun Anda telah diperbarui di database MySQL.');
+      addNotification('schedule', 'Password Berhasil Diubah', 'Password akun Anda berhasil diperbarui.');
       setIsChangePasswordOpen(false);
     } catch (err: any) {
       addNotification('sla_warning', 'Gagal Ganti Password', err?.message || 'Terjadi kesalahan saat mengganti password.');

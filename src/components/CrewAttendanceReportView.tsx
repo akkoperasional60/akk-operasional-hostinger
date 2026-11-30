@@ -158,7 +158,7 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
       );
       loadAttendanceReports();
     } catch (err: any) {
-      setModalPhotoError(err?.message || 'Gagal memuat foto absen dari MySQL.');
+      setModalPhotoError(err?.message || 'Gagal memuat foto absen, silakan coba lagi.');
     } finally {
       setIsLoadingModalPhoto(false);
     }
@@ -597,7 +597,7 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
       addNotification(
         'delivery',
         'Absen Kiriman Pelanggan Tersimpan',
-        `Data absen kiriman ke pelanggan "${cleanCustomer}" (${preciseGps.coordsFormatted}) berhasil dicatat ke MySQL.`
+        `Data absen kiriman ke pelanggan "${cleanCustomer}" (${preciseGps.coordsFormatted}) berhasil dicatat.`
       );
     } catch (err: any) {
       if (createdReport) {
@@ -605,7 +605,7 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
         loadAttendanceReports();
       }
       setSaveAttendanceError(
-        err?.message || 'Gagal menyimpan absen pelanggan ke MySQL. Data form tetap aman, tekan Coba Lagi.'
+        err?.message || 'Gagal menyimpan absen pelanggan. Data form tetap aman, tekan Coba Lagi.'
       );
     } finally {
       setIsSavingAttendance(false);
@@ -1489,7 +1489,7 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
                       Klik untuk Ambil Foto Bukti Kiriman Pelanggan
                     </div>
                     <p className="text-[10px] text-slate-500 mt-0.5">
-                      Otomatis dikompresi (~150 KB) sebelum dikirim ke MySQL
+                      Otomatis dikompresi (~150 KB) sebelum dikirim
                     </p>
                   </div>
                 )}
@@ -1528,7 +1528,7 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
                   {isSavingAttendance ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Menyimpan ke MySQL...</span>
+                      <span>Menyimpan...</span>
                     </>
                   ) : (
                     <>
@@ -1570,7 +1570,7 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
               {isLoadingModalPhoto ? (
                 <div className="py-12 flex flex-col items-center gap-2 text-xs text-slate-300">
                   <Loader2 className="w-6 h-6 animate-spin text-blue-400" />
-                  <span>Memuat foto bukti absen dari MySQL...</span>
+                  <span>Memuat foto bukti absen...</span>
                 </div>
               ) : modalPhotoError ? (
                 <div className="py-8 flex flex-col items-center gap-3 text-center">
