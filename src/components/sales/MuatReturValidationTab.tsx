@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   RotateCcw,
   PackageMinus,
@@ -11,7 +11,6 @@ import {
   Search,
   RefreshCw,
   FileSpreadsheet,
-  Camera,
   MapPin,
   ExternalLink,
   ShieldCheck,
@@ -22,7 +21,8 @@ import {
   FileText,
   Package,
   Calendar,
-  Navigation
+  Navigation,
+  Loader2
 } from 'lucide-react';
 import {
   driverReportService,
@@ -34,6 +34,7 @@ import { branchStore } from '../../services/branchStore';
 import { useToast } from '../../context/ToastContext';
 import { ExifMetadataBadge } from '../../utils/exifMetadata';
 import { resolvePreciseCustomerGps } from '../../utils/preciseCustomerGps';
+import { fetchWithTimeout } from '../../utils/fetchWithTimeout';
 import { listenCrewChanged } from '../crew/crewApi';
 
 type IssueCategoryFilter = 'all' | 'salah_muat' | 'lebih_muat' | 'kurang_muat' | 'retur';
@@ -44,35 +45,64 @@ interface MuatReturValidationTabProps {
   warehouseOnlyMode?: boolean;
 }
 
+const DISCREPANCY_CATEGORIES = new Set<string>([
+  'salah_muat',
+  'lebih_muat',
+  'kurang_muat',
+  'retur'
+]);
+
+const getTodayWibIso = (): string => {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
+  } catch {
+    return getLocalDateStr();
+  }
+};
+
+const formatReadableWibDate = (isoDate: string): string => {
+  const clean = String(isoDate || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return 'Semua Tanggal';
+  const [y, m, d] = clean.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  return dt.toLocaleDateString('id-ID', {
+    weekday: 'short',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric'
+  });
+};
+
 const getCategoryMeta = (cat: DriverHelperReport['category']) => {
   if (cat === 'salah_muat') {
     return {
       label: 'Salah Muat',
-      badgeCls:
-        'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/35',
+      badgeCls: 'bg-rose-50 text-rose-700 border-rose-200',
       icon: <PackageX className="w-3.5 h-3.5" />
     };
   }
   if (cat === 'lebih_muat') {
     return {
       label: 'Lebih Muat',
-      badgeCls:
-        'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-500/35',
+      badgeCls: 'bg-blue-50 text-blue-700 border-blue-200',
       icon: <PackagePlus className="w-3.5 h-3.5" />
     };
   }
   if (cat === 'kurang_muat') {
     return {
       label: 'Kurang Muat',
-      badgeCls:
-        'bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-500/35',
+      badgeCls: 'bg-amber-50 text-amber-800 border-amber-200',
       icon: <PackageMinus className="w-3.5 h-3.5" />
     };
   }
   return {
     label: 'Barang Retur',
-    badgeCls:
-      'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700',
+    badgeCls: 'bg-slate-100 text-slate-700 border-slate-200',
     icon: <RotateCcw className="w-3.5 h-3.5" />
   };
 };
@@ -81,8 +111,7 @@ const getValidationStatusMeta = (rep: DriverHelperReport) => {
   if (rep.status === 'pending' || rep.validationDecision === 'pending') {
     return {
       label: 'Menunggu Validasi',
-      badgeCls:
-        'bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-500/35',
+      badgeCls: 'bg-amber-50 text-amber-800 border-amber-200',
       icon: <Clock className="w-3.5 h-3.5" />
     };
   }
@@ -90,30 +119,26 @@ const getValidationStatusMeta = (rep: DriverHelperReport) => {
     if (rep.validationDecision === 'approved') {
       return {
         label: 'Disetujui / Valid',
-        badgeCls:
-          'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/35',
+        badgeCls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
         icon: <CheckCircle2 className="w-3.5 h-3.5" />
       };
     }
     return {
       label: 'Ditolak / Tidak Sesuai',
-      badgeCls:
-        'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/35',
+      badgeCls: 'bg-rose-50 text-rose-700 border-rose-200',
       icon: <XCircle className="w-3.5 h-3.5" />
     };
   }
   if (rep.status === 'follow_up' || rep.validationDecision === 'follow_up') {
     return {
       label: 'Perlu Tindak Lanjut',
-      badgeCls:
-        'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-500/35',
+      badgeCls: 'bg-blue-50 text-blue-700 border-blue-200',
       icon: <AlertTriangle className="w-3.5 h-3.5" />
     };
   }
   return {
     label: 'Disetujui / Valid',
-    badgeCls:
-      'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/35',
+    badgeCls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
     icon: <CheckCircle2 className="w-3.5 h-3.5" />
   };
 };
@@ -123,26 +148,31 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
   warehouseOnlyMode = false
 }) => {
   const { addNotification } = useToast();
+  const todayWibIso = useMemo(() => getTodayWibIso(), []);
   const [branches, setBranches] = useState(() => branchStore.getActiveBranches());
   const [selectedBranchId, setSelectedBranchId] = useState<string>('all');
   const [currentUser, setCurrentUser] = useState(() => logisticsStore.getCurrentUser());
   const [reports, setReports] = useState<DriverHelperReport[]>([]);
-  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [storeTick, setStoreTick] = useState(0);
 
   const activeBranchLabel = useMemo(() => {
     if (selectedBranchId === 'all') return 'Semua Cabang';
     return branches.find(b => b.id === selectedBranchId)?.name || 'Semua Cabang';
   }, [selectedBranchId, branches]);
 
-  // Filters
+  // Filters — Default Tanggal Hari Ini (WIB YYYY-MM-DD)
   const [categoryFilter, setCategoryFilter] = useState<IssueCategoryFilter>('all');
   const [statusFilter, setStatusFilter] = useState<ValidationStatusFilter>('all');
-  const [selectedDate, setSelectedDate] = useState<string>('');
+  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayWibIso());
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Photo Modal
   const [photoModalReport, setPhotoModalReport] = useState<DriverHelperReport | null>(null);
   const [photoModalIndex, setPhotoModalIndex] = useState<number>(0);
+  const [isLoadingModalPhoto, setIsLoadingModalPhoto] = useState<boolean>(false);
 
   // Validation Modal
   const [validateModalReport, setValidateModalReport] = useState<DriverHelperReport | null>(null);
@@ -150,7 +180,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
   const [validationNoteInput, setValidationNoteInput] = useState<string>('');
   const [gpsStatusInput, setGpsStatusInput] = useState<'valid' | 'mismatch'>('valid');
 
-  // GPS Validation & Map Modal (Khusus Super Admin, SPV Operasional & SPV Logistik)
+  // GPS Validation & Map Modal
   const [gpsModalReport, setGpsModalReport] = useState<DriverHelperReport | null>(null);
   const [gpsModalDecision, setGpsModalDecision] = useState<'valid' | 'mismatch'>('valid');
   const [gpsModalNote, setGpsModalNote] = useState<string>('');
@@ -170,7 +200,6 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
     normalizedRole === 'warehouseadmin' ||
     normalizedRole === 'koordinatorgudang' ||
     normalizedRole === 'gudang';
-  // Validasi titik GPS disembunyikan bagi Admin Penjualan & Gudang; hanya terlihat untuk Super Admin, SPV Operasional & SPV Logistik
   const canViewGpsValidation = !isWarehouseRole && (isSuperAdmin || isSpvLogistik || isSpvOperasional);
   const roleGpsBadgeLabel = isSuperAdmin
     ? 'Super Admin'
@@ -178,14 +207,35 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
     ? 'SPV Operasional'
     : 'SPV Logistik';
 
-  const fleets = useMemo(() => logisticsStore.getFleets(), []);
+  const fleets = useMemo(() => logisticsStore.getFleets(), [storeTick]);
+  const schedules = useMemo(() => logisticsStore.getSchedules(), [storeTick]);
 
+  // Penguncian inisial armada mengikuti Jadwal Pengiriman Admin (N5 / NS3, NMR / DS4, dll.)
   const resolveFleetInitial = (rep: DriverHelperReport): string => {
-    const rawPlate = String(rep.plateNumber || '').trim();
+    const matchedSchedule = schedules.find(
+      s =>
+        (rep.scheduleId && (s.id === rep.scheduleId || s.trackingNumber === rep.scheduleId)) ||
+        (rep.deliveryId && (s.id === rep.deliveryId || s.trackingNumber === rep.deliveryId))
+    );
+    if (matchedSchedule) {
+      const schFleet =
+        matchedSchedule.fleet || fleets.find(f => f.id === matchedSchedule.fleetId);
+      const schCode = String(schFleet?.initialCode || matchedSchedule.armada || '').trim();
+      if (schCode && schCode !== '-') return schCode;
+    }
+
+    const explicitCode = String(
+      rep.scheduledFleetInitialCode || rep.fleetInitialCode || ''
+    ).trim();
+    if (explicitCode && explicitCode !== '-') return explicitCode;
+
+    const rawPlate = String(rep.scheduledPlateNumber || rep.plateNumber || '').trim();
     if (!rawPlate || rawPlate === '-') return '-';
     const norm = rawPlate.replace(/\s+/g, '').toUpperCase();
     const matchedFleet = fleets.find(
-      f => f.plateNumber.replace(/\s+/g, '').toUpperCase() === norm
+      f =>
+        f.plateNumber.replace(/\s+/g, '').toUpperCase() === norm ||
+        (f.initialCode || '').replace(/\s+/g, '').toUpperCase() === norm
     );
     if (matchedFleet?.initialCode) return matchedFleet.initialCode;
     return rawPlate;
@@ -212,7 +262,6 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
   const extractCleanIssueNote = (rep: DriverHelperReport): string => {
     const raw = String(rep.notes || '').trim();
     if (!raw) return '-';
-    // Legacy format: "[SALAH MUAT: ...] Barang: ... | GPS: ... — Keterangan aktual"
     if (/^\[(?:RETUR BARANG|KURANG MUAT|LEBIH MUAT|SALAH MUAT)/i.test(raw)) {
       const dashIdx = raw.lastIndexOf(' — ');
       if (dashIdx >= 0) {
@@ -232,51 +281,113 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
   };
 
   useEffect(() => {
-    const syncUser = () => setCurrentUser({ ...logisticsStore.getCurrentUser() });
-    const unsub = logisticsStore.subscribe(syncUser);
+    const syncStore = () => {
+      setCurrentUser({ ...logisticsStore.getCurrentUser() });
+      setStoreTick(t => t + 1);
+    };
+    const unsub = logisticsStore.subscribe(syncStore);
     return () => unsub();
   }, []);
 
-  const loadReports = () => {
-    const all = driverReportService.getReports();
-    const issueOnly = all.filter(
-      r =>
-        r.category === 'retur' ||
-        r.category === 'kurang_muat' ||
-        r.category === 'lebih_muat' ||
-        r.category === 'salah_muat'
-    );
-    setReports(issueOnly);
-  };
+  const syncFromMemoryCache = useCallback(
+    (targetDate: string) => {
+      const cached = driverReportService
+        .getReports()
+        .filter(r => DISCREPANCY_CATEGORIES.has(r.category))
+        .filter(r => {
+          if (!targetDate) return true;
+          const repDate = (r.date || getLocalDateStr(r.timestamp)).slice(0, 10);
+          return repDate === targetDate;
+        });
+      return cached;
+    },
+    []
+  );
+
+  const fetchDiscrepancies = useCallback(
+    async (dateOverride?: string, showSpinner = false) => {
+      const targetDate = dateOverride !== undefined ? dateOverride : selectedDate;
+      if (showSpinner) setIsLoading(true);
+      setLoadError(null);
+      try {
+        const params = new URLSearchParams();
+        if (targetDate) params.set('date', targetDate);
+        const qs = params.toString();
+        const url = qs ? `/api/item-discrepancies?${qs}` : '/api/item-discrepancies';
+        const res = await fetchWithTimeout(url, {
+          method: 'GET',
+          credentials: 'include',
+          headers: logisticsStore.buildSessionAuthHeaders({ 'Content-Type': 'application/json' }),
+          timeoutMs: 10000
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || json?.success === false) {
+          throw new Error(json?.error || `Gagal memuat data (${res.status})`);
+        }
+        const serverRows: DriverHelperReport[] = Array.isArray(json.reports)
+          ? json.reports
+          : Array.isArray(json.items)
+          ? json.items
+          : [];
+        // Sinkronkan foto yang sudah ada di memori agar thumbnail langsung tampil
+        const memById = new Map<string, DriverHelperReport>(
+          driverReportService.getReports().map(r => [r.id, r])
+        );
+        const merged = serverRows.map(r => {
+          const cached = memById.get(r.id);
+          if (!cached) return r;
+          return {
+            ...r,
+            photoUrl: r.photoUrl || cached.photoUrl,
+            photoUrls:
+              Array.isArray(r.photoUrls) && r.photoUrls.length > 0
+                ? r.photoUrls
+                : cached.photoUrls
+          };
+        });
+        setReports(merged);
+      } catch (err: any) {
+        const fallback = syncFromMemoryCache(targetDate);
+        if (fallback.length > 0) {
+          setReports(fallback);
+        } else {
+          setLoadError(err?.message || 'Gagal memuat laporan selisih muat & retur.');
+        }
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [selectedDate, syncFromMemoryCache]
+  );
 
   useEffect(() => {
-    loadReports();
-    void driverReportService.syncWithServer(true).then(() => {
-      loadReports();
-    });
+    void fetchDiscrepancies(selectedDate, true);
+  }, [selectedDate, fetchDiscrepancies]);
 
-    const handleUpdate = () => loadReports();
+  useEffect(() => {
+    const handleUpdate = () => {
+      void fetchDiscrepancies(selectedDate, false);
+    };
     window.addEventListener('driver-report-updated', handleUpdate);
     const unsubCrew = listenCrewChanged(() => {
-      void driverReportService.syncWithServer(true).then(() => loadReports());
+      void fetchDiscrepancies(selectedDate, false);
     });
     const poll = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      void driverReportService.syncWithServer(false).then(() => loadReports());
-    }, 10000);
+      void fetchDiscrepancies(selectedDate, false);
+    }, 12000);
 
     return () => {
       window.removeEventListener('driver-report-updated', handleUpdate);
       unsubCrew();
       clearInterval(poll);
     };
-  }, []);
+  }, [selectedDate, fetchDiscrepancies]);
 
   const handleManualRefresh = async () => {
     setIsRefreshing(true);
-    await driverReportService.syncWithServer(true);
-    loadReports();
-    setTimeout(() => setIsRefreshing(false), 350);
+    await fetchDiscrepancies(selectedDate, false);
+    setTimeout(() => setIsRefreshing(false), 300);
   };
 
   useEffect(() => {
@@ -285,6 +396,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
   }, []);
 
   const resolveReportBranchId = (rep: DriverHelperReport): string | null => {
+    if (rep.branchId) return rep.branchId;
     const matchedFleet = fleets.find(
       f =>
         rep.plateNumber &&
@@ -306,13 +418,17 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
   };
 
   const branchScopedReports = useMemo(() => {
-    if (selectedBranchId === 'all') return reports;
     return reports.filter(r => {
+      if (selectedDate) {
+        const repDate = (r.date || getLocalDateStr(r.timestamp)).slice(0, 10);
+        if (repDate !== selectedDate) return false;
+      }
+      if (selectedBranchId === 'all') return true;
       const bId = resolveReportBranchId(r);
       if (!bId) return true;
       return bId === selectedBranchId;
     });
-  }, [reports, selectedBranchId, fleets]);
+  }, [reports, selectedBranchId, selectedDate, fleets]);
 
   const summary = useMemo(() => {
     return {
@@ -330,10 +446,6 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
     return branchScopedReports.filter(rep => {
       if (categoryFilter !== 'all' && rep.category !== categoryFilter) return false;
       if (statusFilter !== 'all' && rep.status !== statusFilter) return false;
-      if (selectedDate) {
-        const repDate = rep.date || getLocalDateStr(rep.timestamp);
-        if (repDate !== selectedDate) return false;
-      }
       if (q) {
         const hayFields = isWarehouseRole
           ? [rep.issueItemName, rep.issueQty, getCategoryMeta(rep.category).label]
@@ -360,7 +472,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
       }
       return true;
     });
-  }, [branchScopedReports, categoryFilter, statusFilter, selectedDate, searchQuery, fleets, isWarehouseRole]);
+  }, [branchScopedReports, categoryFilter, statusFilter, searchQuery, fleets, schedules, isWarehouseRole]);
 
   const getResolvedReportGps = (rep: DriverHelperReport) => {
     return resolvePreciseCustomerGps({
@@ -370,6 +482,25 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
       rawLng: rep.longitude,
       rawGmapsUrl: rep.gmapsUrl
     });
+  };
+
+  const openPhotoModalForReport = async (rep: DriverHelperReport, startIdx = 0) => {
+    setPhotoModalReport(rep);
+    setPhotoModalIndex(startIdx);
+    const existing = getReportPhotos(rep);
+    if (existing.length === 0 && (rep.hasPhoto || rep.has_photo)) {
+      setIsLoadingModalPhoto(true);
+      try {
+        const fetched = await driverReportService.fetchReportPhoto(rep.id);
+        setPhotoModalReport(prev =>
+          prev && prev.id === rep.id
+            ? { ...prev, photoUrl: fetched.photoUrl || undefined, photoUrls: fetched.photoUrls }
+            : prev
+        );
+      } finally {
+        setIsLoadingModalPhoto(false);
+      }
+    }
   };
 
   const openValidationModal = (rep: DriverHelperReport) => {
@@ -397,8 +528,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
     noteText?: string
   ) => {
     if (!canViewGpsValidation) return;
-    const validatorName =
-      currentUser?.fullName || roleGpsBadgeLabel;
+    const validatorName = currentUser?.fullName || roleGpsBadgeLabel;
     const updated = driverReportService.validateReportGpsLocation({
       id: targetReport.id,
       gpsStatus: status,
@@ -406,7 +536,8 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
       validatedBy: validatorName
     });
     if (updated) {
-      loadReports();
+      setReports(prev => prev.map(r => (r.id === updated.id ? { ...r, ...updated } : r)));
+      void fetchDiscrepancies(selectedDate, false);
       const catLabel = getCategoryMeta(targetReport.category).label;
       addNotification(
         'delivery',
@@ -439,7 +570,8 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
       gpsValidationStatus: canViewGpsValidation ? gpsStatusInput : undefined
     });
     if (updated) {
-      loadReports();
+      setReports(prev => prev.map(r => (r.id === updated.id ? { ...r, ...updated } : r)));
+      void fetchDiscrepancies(selectedDate, false);
       const catLabel = getCategoryMeta(validateModalReport.category).label;
       addNotification(
         'delivery',
@@ -453,10 +585,12 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
 
   const handleConfirmDelete = () => {
     if (!deleteTargetReport || !isSuperAdmin) return;
+    const targetId = deleteTargetReport.id;
     const targetName = deleteTargetReport.driverName;
-    const ok = driverReportService.deleteReport(deleteTargetReport.id);
+    const ok = driverReportService.deleteReport(targetId);
     if (ok) {
-      loadReports();
+      setReports(prev => prev.filter(r => r.id !== targetId));
+      void fetchDiscrepancies(selectedDate, false);
       addNotification('delivery', 'Laporan Dihapus', `Laporan barang dari ${targetName} telah dihapus.`);
     }
     setDeleteTargetReport(null);
@@ -486,7 +620,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
         'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows].join('\n');
       const link = document.createElement('a');
       link.setAttribute('href', encodeURI(csvContent));
-      link.setAttribute('download', `Laporan_Item_Retur_Muat_Gudang_${getLocalDateStr()}.csv`);
+      link.setAttribute('download', `Laporan_Item_Retur_Muat_Gudang_${selectedDate || todayWibIso}.csv`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -559,7 +693,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
       'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows].join('\n');
     const link = document.createElement('a');
     link.setAttribute('href', encodeURI(csvContent));
-    link.setAttribute('download', `Validasi_Muat_Retur_Driver_Helper_${getLocalDateStr()}.csv`);
+    link.setAttribute('download', `Validasi_Muat_Retur_Driver_Helper_${selectedDate || todayWibIso}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -575,14 +709,23 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
     activeModalPhotos[photoModalIndex] || activeModalPhotos[0] || null;
 
   return (
-    <div className="space-y-4 animate-in fade-in duration-200">
-      {/* Header Banner (Ringkas) */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+    <div className="space-y-4 bg-slate-50 p-2 sm:p-4 rounded-xl text-slate-900">
+      {/* Header Banner (Visual Flat / Modern Clean Design) */}
+      <div className="bg-white border border-slate-200 rounded-xl px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-            Validasi Barang Salah Muat, Lebih Muat, Kurang Muat &amp; Retur
-          </h2>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
+              Validasi Barang Salah Muat, Lebih Muat, Kurang Muat &amp; Retur
+            </h2>
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-blue-50 text-blue-600 border border-blue-200 text-xs font-semibold">
+              {selectedDate === todayWibIso
+                ? `Hari Ini (${formatReadableWibDate(todayWibIso)})`
+                : selectedDate
+                ? formatReadableWibDate(selectedDate)
+                : 'Semua Tanggal'}
+            </span>
+          </div>
+          <p className="text-xs sm:text-sm text-slate-500 mt-1">
             {isWarehouseRole
               ? `Ringkasan item & kuantiti retur atau selisih muat Gudang (${activeBranchLabel}).`
               : `Verifikasi bukti foto barang${canViewGpsValidation ? ' & titik koordinat GPS' : ''} dari kru lapangan (${activeBranchLabel}).`}
@@ -595,7 +738,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
               value={selectedBranchId}
               onChange={(e) => setSelectedBranchId(e.target.value)}
               aria-label="Filter Cabang"
-              className="h-9 px-3 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-blue-500 cursor-pointer"
+              className="h-9 px-3 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm font-semibold text-slate-700 focus:outline-none focus:border-blue-600 cursor-pointer"
             >
               <option value="all">Semua Cabang</option>
               {branches.map(b => (
@@ -608,7 +751,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
           <button
             type="button"
             onClick={handleManualRefresh}
-            className="h-9 px-3.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 cursor-pointer transition"
+            className="h-9 px-3.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold flex items-center gap-1.5 border border-slate-200 cursor-pointer transition"
           >
             <RefreshCw className={`w-4 h-4 text-slate-500 ${isRefreshing ? 'animate-spin' : ''}`} />
             <span>Segarkan</span>
@@ -617,7 +760,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
             type="button"
             onClick={handleExportExcel}
             disabled={filteredReports.length === 0}
-            className="h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 cursor-pointer transition"
+            className="h-9 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 cursor-pointer transition disabled:cursor-not-allowed"
           >
             <FileSpreadsheet className="w-4 h-4" />
             <span>Ekspor Excel</span>
@@ -625,66 +768,66 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
         </div>
       </div>
 
-      {/* KPI Summary Cards (Flat Seragam) */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <span className="text-xs sm:text-sm font-semibold text-slate-500 dark:text-slate-400 block">
+      {/* KPI Summary Cards (Flat Clean Seragam) */}
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
+          <span className="text-xs font-semibold text-slate-500 block">
             Total Laporan
           </span>
-          <div className="text-3xl font-bold text-slate-900 dark:text-white font-mono tabular-nums mt-1.5 leading-none">
+          <div className="text-2xl sm:text-3xl font-bold text-slate-900 font-mono tabular-nums mt-1.5 leading-none">
             {summary.total}
           </div>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <span className="text-xs sm:text-sm font-semibold text-amber-700 dark:text-amber-400 block">
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
+          <span className="text-xs font-semibold text-amber-700 block">
             Menunggu Validasi
           </span>
-          <div className="text-3xl font-bold text-amber-600 dark:text-amber-400 font-mono tabular-nums mt-1.5 leading-none">
+          <div className="text-2xl sm:text-3xl font-bold text-amber-600 font-mono tabular-nums mt-1.5 leading-none">
             {summary.pending}
           </div>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <span className="text-xs sm:text-sm font-semibold text-rose-700 dark:text-rose-400 block">
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
+          <span className="text-xs font-semibold text-rose-700 block">
             Salah Muat
           </span>
-          <div className="text-3xl font-bold text-rose-600 dark:text-rose-400 font-mono tabular-nums mt-1.5 leading-none">
+          <div className="text-2xl sm:text-3xl font-bold text-rose-600 font-mono tabular-nums mt-1.5 leading-none">
             {summary.salahMuat}
           </div>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <span className="text-xs sm:text-sm font-semibold text-slate-600 dark:text-slate-300 block">
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
+          <span className="text-xs font-semibold text-slate-600 block">
             Lebih Muat
           </span>
-          <div className="text-3xl font-bold text-slate-900 dark:text-white font-mono tabular-nums mt-1.5 leading-none">
+          <div className="text-2xl sm:text-3xl font-bold text-slate-900 font-mono tabular-nums mt-1.5 leading-none">
             {summary.lebihMuat}
           </div>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <span className="text-xs sm:text-sm font-semibold text-slate-600 dark:text-slate-300 block">
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
+          <span className="text-xs font-semibold text-slate-600 block">
             Kurang Muat
           </span>
-          <div className="text-3xl font-bold text-slate-900 dark:text-white font-mono tabular-nums mt-1.5 leading-none">
+          <div className="text-2xl sm:text-3xl font-bold text-slate-900 font-mono tabular-nums mt-1.5 leading-none">
             {summary.kurangMuat}
           </div>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <span className="text-xs sm:text-sm font-semibold text-blue-600 dark:text-blue-400 block">
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
+          <span className="text-xs font-semibold text-blue-600 block">
             Barang Retur
           </span>
-          <div className="text-3xl font-bold text-blue-600 dark:text-blue-400 font-mono tabular-nums mt-1.5 leading-none">
+          <div className="text-2xl sm:text-3xl font-bold text-blue-600 font-mono tabular-nums mt-1.5 leading-none">
             {summary.retur}
           </div>
         </div>
       </div>
 
-      {/* Filters Toolbar (1 Baris Padat) */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3">
-        <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
+      {/* Filters Toolbar (Flat Border Seragam + Pintasan Hari Ini / Semua Tanggal) */}
+      <div className="bg-white border border-slate-200 rounded-xl p-3">
+        <div className="flex flex-col xl:flex-row xl:items-center gap-2.5">
           <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
             <input
@@ -696,54 +839,82 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                   ? 'Cari nama item barang atau kuantiti...'
                   : 'Cari driver/helper, barang, toko, no. faktur/SO, atau inisial armada...'
               }
-              className="w-full h-10 pl-10 pr-4 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-blue-500"
+              className="w-full h-10 pl-10 pr-4 rounded-lg bg-slate-50 border border-slate-200 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white"
             />
           </div>
 
-          <select
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value as IssueCategoryFilter)}
-            className="h-10 px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-blue-500 cursor-pointer shrink-0"
-          >
-            <option value="all">Semua Kategori</option>
-            <option value="salah_muat">Salah Muat</option>
-            <option value="lebih_muat">Lebih Muat</option>
-            <option value="kurang_muat">Kurang Muat</option>
-            <option value="retur">Barang Retur</option>
-          </select>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value as IssueCategoryFilter)}
+              aria-label="Filter Kategori Barang"
+              className="h-10 px-3 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:border-blue-600 cursor-pointer"
+            >
+              <option value="all">Semua Kategori</option>
+              <option value="salah_muat">Salah Muat</option>
+              <option value="lebih_muat">Lebih Muat</option>
+              <option value="kurang_muat">Kurang Muat</option>
+              <option value="retur">Barang Retur</option>
+            </select>
 
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as ValidationStatusFilter)}
-            className="h-10 px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-blue-500 cursor-pointer shrink-0"
-          >
-            <option value="all">Semua Status</option>
-            <option value="pending">Menunggu Validasi</option>
-            <option value="verified">Disetujui / Valid</option>
-            <option value="follow_up">Tindak Lanjut</option>
-            <option value="resolved">Ditolak</option>
-          </select>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as ValidationStatusFilter)}
+              aria-label="Filter Status Validasi"
+              className="h-10 px-3 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:border-blue-600 cursor-pointer"
+            >
+              <option value="all">Semua Status</option>
+              <option value="pending">Menunggu Validasi</option>
+              <option value="verified">Disetujui / Valid</option>
+              <option value="follow_up">Tindak Lanjut</option>
+              <option value="resolved">Ditolak</option>
+            </select>
 
-          <div className="flex items-center gap-2 shrink-0">
             <div className="relative flex items-center">
-              <Calendar className="w-4 h-4 absolute left-3 text-slate-400 pointer-events-none" />
+              <Calendar className="w-4 h-4 absolute left-3 text-blue-600 pointer-events-none" />
               <input
                 type="date"
                 value={selectedDate}
                 onChange={(e) => setSelectedDate(e.target.value)}
-                className="h-10 pl-9 pr-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm font-mono font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                aria-label="Filter Tanggal Laporan"
+                className="h-10 pl-9 pr-3 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm font-mono font-semibold text-slate-900 focus:outline-none focus:border-blue-600"
               />
             </div>
-            {(selectedDate || categoryFilter !== 'all' || statusFilter !== 'all' || searchQuery) && (
+
+            <button
+              type="button"
+              onClick={() => setSelectedDate(todayWibIso)}
+              className={`h-10 px-3 rounded-lg text-xs sm:text-sm font-semibold border transition cursor-pointer ${
+                selectedDate === todayWibIso
+                  ? 'bg-blue-600 text-white border-blue-600'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              Hari Ini
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSelectedDate('')}
+              className={`h-10 px-3 rounded-lg text-xs sm:text-sm font-semibold border transition cursor-pointer ${
+                selectedDate === ''
+                  ? 'bg-blue-600 text-white border-blue-600'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              Semua Tanggal
+            </button>
+
+            {(selectedDate !== todayWibIso || categoryFilter !== 'all' || statusFilter !== 'all' || searchQuery) && (
               <button
                 type="button"
                 onClick={() => {
-                  setSelectedDate('');
+                  setSelectedDate(todayWibIso);
                   setCategoryFilter('all');
                   setStatusFilter('all');
                   setSearchQuery('');
                 }}
-                className="h-10 px-3 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer shrink-0"
+                className="h-10 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs sm:text-sm font-semibold text-slate-700 cursor-pointer transition"
               >
                 Reset
               </button>
@@ -752,18 +923,52 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
         </div>
       </div>
 
+      {loadError && (
+        <div className="bg-rose-50 border border-rose-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-rose-700">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void fetchDiscrepancies(selectedDate, true)}
+            className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer self-start sm:self-auto"
+          >
+            Coba Lagi
+          </button>
+        </div>
+      )}
+
       {/* Report List */}
-      {filteredReports.length === 0 ? (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-2">
-          <div className="w-11 h-11 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mx-auto">
+      {isLoading ? (
+        <div className="bg-white border border-slate-200 rounded-xl p-10 flex items-center justify-center gap-2.5 text-sm font-medium text-slate-500">
+          <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+          <span>Memuat laporan selisih muat &amp; barang retur...</span>
+        </div>
+      ) : filteredReports.length === 0 ? (
+        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-3">
+          <div className="w-11 h-11 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
             <ShieldCheck className="w-5 h-5" />
           </div>
-          <h3 className="text-base font-bold text-slate-900 dark:text-white">
-            Belum Ada Laporan Retur atau Selisih Muat
+          <h3 className="text-base font-bold text-slate-900">
+            {selectedDate
+              ? `Tidak Ada Laporan pada Tanggal ${formatReadableWibDate(selectedDate)}`
+              : 'Belum Ada Laporan Retur atau Selisih Muat'}
           </h3>
-          <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+          <p className="text-sm text-slate-500 max-w-md mx-auto">
             Laporan beserta foto bukti dan titik koordinat GPS yang dikirim dari Portal Driver akan langsung muncul di sini.
           </p>
+          {selectedDate && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setSelectedDate('')}
+                className="px-4 py-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-xs sm:text-sm font-semibold text-blue-600 cursor-pointer transition"
+              >
+                Tampilkan Semua Tanggal
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <div className="space-y-3">
@@ -791,7 +996,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
               return (
                 <div
                   key={rep.id}
-                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="bg-white border border-slate-200 rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div className="min-w-0 space-y-1.5">
                     <div className="flex items-center gap-2 flex-wrap">
@@ -801,11 +1006,11 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                         {catMeta.icon}
                         <span>{catMeta.label}</span>
                       </span>
-                      <span className="text-sm font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      <span className="text-sm font-mono tabular-nums text-slate-500">
                         {dateFormatted}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
+                    <div className="flex items-center gap-2 text-base font-bold text-slate-900">
                       <Package className="w-4 h-4 text-blue-600 shrink-0" />
                       <span className="truncate">{rep.issueItemName || '-'}</span>
                     </div>
@@ -815,7 +1020,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                     <span className="text-xs font-medium text-slate-500 block">
                       Kuantiti / Qty
                     </span>
-                    <span className="text-lg font-bold font-mono tabular-nums text-blue-600 dark:text-blue-400">
+                    <span className="text-lg font-bold font-mono tabular-nums text-blue-600">
                       {rep.issueQty || '-'}{unitSuffix}
                     </span>
                   </div>
@@ -826,7 +1031,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
             return (
               <div
                 key={rep.id}
-                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 hover:border-blue-300 dark:hover:border-blue-500/40 transition space-y-3.5"
+                className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 hover:border-blue-300 transition space-y-3.5"
               >
                 {/* Top Status & Meta Line */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -849,10 +1054,10 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                       <span
                         className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border ${
                           rep.gpsValidationStatus === 'valid'
-                            ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/35'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                             : rep.gpsValidationStatus === 'mismatch'
-                            ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/35'
-                            : 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-500/35'
+                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                            : 'bg-blue-50 text-blue-700 border-blue-200'
                         }`}
                       >
                         <MapPin className="w-3.5 h-3.5" />
@@ -867,9 +1072,9 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-3 text-sm font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                  <div className="flex items-center gap-3 text-sm font-mono tabular-nums text-slate-600">
                     {rep.invoiceNumber && (
-                      <span className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1">
+                      <span className="font-bold text-slate-800 flex items-center gap-1">
                         <FileText className="w-3.5 h-3.5 text-slate-400" />
                         {rep.invoiceNumber}
                       </span>
@@ -881,30 +1086,30 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                 </div>
 
                 {/* Main 3-Column Flat Grid */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t border-slate-100 dark:border-slate-800">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t border-slate-100">
                   <div>
-                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+                    <span className="text-xs font-medium text-slate-500 block">
                       Pelapor &amp; Armada
                     </span>
-                    <div className="text-[15px] font-bold text-slate-900 dark:text-white mt-0.5 flex items-center gap-1.5">
+                    <div className="text-[15px] font-bold text-slate-900 mt-0.5 flex items-center gap-1.5">
                       <Truck className="w-4 h-4 text-blue-600 shrink-0" />
                       <span className="truncate">
                         {rep.driverName} ({rep.userRole || 'Driver'})
                       </span>
                     </div>
-                    <div className="text-sm text-slate-600 dark:text-slate-300 mt-0.5">
-                      <span className="font-mono font-bold text-slate-900 dark:text-slate-100">{armadaInitial}</span> · {cleanAreaName}
+                    <div className="text-sm text-slate-600 mt-0.5">
+                      <span className="font-mono font-bold text-slate-900">{armadaInitial}</span> · {cleanAreaName}
                     </div>
                   </div>
 
                   <div>
-                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+                    <span className="text-xs font-medium text-slate-500 block">
                       Barang &amp; Kuantiti
                     </span>
-                    <div className="text-[15px] font-bold text-slate-900 dark:text-white mt-0.5 flex items-center gap-1.5 flex-wrap">
+                    <div className="text-[15px] font-bold text-slate-900 mt-0.5 flex items-center gap-1.5 flex-wrap">
                       <Package className="w-4 h-4 text-slate-500 shrink-0" />
                       {rep.issueItemCode && (
-                        <span className="font-mono text-xs font-bold text-blue-700 dark:text-blue-300">
+                        <span className="font-mono text-xs font-bold text-blue-600">
                           [{rep.issueItemCode}]
                         </span>
                       )}
@@ -912,27 +1117,27 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                         {rep.issueItemName || 'Lihat Keterangan'}
                       </span>
                     </div>
-                    <div className="text-[15px] font-bold font-mono tabular-nums text-blue-600 dark:text-blue-400 mt-0.5">
+                    <div className="text-[15px] font-bold font-mono tabular-nums text-blue-600 mt-0.5">
                       Qty: {rep.issueQty || '-'}{unitSuffix}
                     </div>
                   </div>
 
                   <div>
-                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+                    <span className="text-xs font-medium text-slate-500 block">
                       Pelanggan / Toko &amp; Lokasi GPS
                     </span>
-                    <div className="text-[15px] font-bold text-slate-900 dark:text-white mt-0.5 flex items-center gap-1.5">
+                    <div className="text-[15px] font-bold text-slate-900 mt-0.5 flex items-center gap-1.5">
                       <Store className="w-4 h-4 text-emerald-600 shrink-0" />
                       <span className="truncate">
                         {rep.customerOutletName || cleanAreaName || '-'}
                       </span>
                     </div>
                     {canViewGpsValidation ? (
-                      <div className="text-xs sm:text-sm font-mono tabular-nums text-slate-600 dark:text-slate-300 mt-0.5 truncate">
+                      <div className="text-xs sm:text-sm font-mono tabular-nums text-slate-600 mt-0.5 truncate">
                         {resolvedGps.coordsFormatted} · <span className="font-sans font-semibold">{cleanSubAreaLabel}</span>
                       </div>
                     ) : (
-                      <div className="text-sm text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                      <div className="text-sm text-slate-500 mt-0.5 truncate">
                         Area: {cleanAreaName}
                       </div>
                     )}
@@ -940,22 +1145,22 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                 </div>
 
                 {/* Bottom Strip: Notes, Photos & Actions */}
-                <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="pt-3 border-t border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                   <div className="space-y-1 min-w-0 flex-1">
-                    <div className="text-sm text-slate-700 dark:text-slate-300">
-                      <span className="font-bold text-slate-900 dark:text-white mr-1.5">Keterangan:</span>
+                    <div className="text-sm text-slate-700">
+                      <span className="font-bold text-slate-900 mr-1.5">Keterangan:</span>
                       <span>{cleanNotes}</span>
                     </div>
                     {canViewGpsValidation && rep.gpsValidatedBy && (
-                      <div className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-                        GPS divalidasi oleh <strong className="text-slate-900 dark:text-white">{rep.gpsValidatedBy}</strong>
+                      <div className="text-xs sm:text-sm text-slate-600">
+                        GPS divalidasi oleh <strong className="text-slate-900">{rep.gpsValidatedBy}</strong>
                         {rep.gpsValidationNote ? ` — "${rep.gpsValidationNote}"` : ''}
                       </div>
                     )}
                     {(rep.validationNote || rep.validatedBy) && (
-                      <div className="text-xs sm:text-sm text-blue-700 dark:text-blue-300">
+                      <div className="text-xs sm:text-sm text-blue-700">
                         <strong className="mr-1.5">Hasil Validasi ({rep.validatedBy || 'Admin Penjualan'}):</strong>
-                        <span className="text-slate-800 dark:text-slate-200 font-medium">
+                        <span className="text-slate-800 font-medium">
                           {rep.validationNote || rep.solution}
                         </span>
                       </div>
@@ -963,7 +1168,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2.5 flex-wrap justify-between lg:justify-end shrink-0">
-                    {photos.length > 0 && (
+                    {photos.length > 0 ? (
                       <div className="flex items-center gap-2">
                         {photos.slice(0, 2).map((pUrl, pIdx) => {
                           const slotLabel =
@@ -976,12 +1181,9 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                             <button
                               key={`${rep.id}-thumb-${pIdx}`}
                               type="button"
-                              onClick={() => {
-                                setPhotoModalReport(rep);
-                                setPhotoModalIndex(pIdx);
-                              }}
+                              onClick={() => void openPhotoModalForReport(rep, pIdx)}
                               title={`Klik untuk memperbesar ${slotLabel}`}
-                              className="relative w-14 h-14 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 group cursor-pointer"
+                              className="relative w-14 h-14 rounded-lg overflow-hidden border border-slate-200 bg-slate-100 group cursor-pointer"
                             >
                               <img
                                 src={pUrl}
@@ -997,24 +1199,29 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                         {photos.length > 2 && (
                           <button
                             type="button"
-                            onClick={() => {
-                              setPhotoModalReport(rep);
-                              setPhotoModalIndex(2);
-                            }}
-                            className="h-14 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                            onClick={() => void openPhotoModalForReport(rep, 2)}
+                            className="h-14 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
                           >
                             +{photos.length - 2}
                           </button>
                         )}
                       </div>
-                    )}
+                    ) : (rep.hasPhoto || rep.has_photo) ? (
+                      <button
+                        type="button"
+                        onClick={() => void openPhotoModalForReport(rep, 0)}
+                        className="h-9 px-3 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold cursor-pointer transition"
+                      >
+                        Lihat Foto Bukti
+                      </button>
+                    ) : null}
 
                     <div className="flex items-center gap-2">
                       {canViewGpsValidation && (
                         <button
                           type="button"
                           onClick={() => openGpsValidationModal(rep)}
-                          className="h-9 px-3 rounded-lg bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 text-xs sm:text-sm font-semibold flex items-center gap-1.5 cursor-pointer transition"
+                          className="h-9 px-3 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-600 border border-blue-200 text-xs sm:text-sm font-semibold flex items-center gap-1.5 cursor-pointer transition"
                         >
                           <Navigation className="w-3.5 h-3.5" />
                           <span>Peta GPS</span>
@@ -1034,7 +1241,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                         <button
                           type="button"
                           onClick={() => setDeleteTargetReport(rep)}
-                          className="h-9 w-9 rounded-lg bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-600 text-rose-600 dark:text-rose-400 hover:text-white border border-rose-200 dark:border-rose-500/30 flex items-center justify-center cursor-pointer transition"
+                          className="h-9 w-9 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-200 flex items-center justify-center cursor-pointer transition"
                           title="Hapus Laporan (Super Admin)"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -1049,43 +1256,52 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
         </div>
       )}
 
-      {/* Photo Viewer Modal */}
-      {photoModalReport && activeModalPhotoUrl && (
+      {/* Photo Viewer Modal (Flat Modern Clean Design) */}
+      {photoModalReport && (
         <div
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
           onClick={() => setPhotoModalReport(null)}
         >
           <div
-            className="w-full max-w-2xl bg-slate-900 border border-slate-700 rounded-2xl overflow-hidden shadow-2xl space-y-3 p-4"
+            className="w-full max-w-2xl bg-white border border-slate-200 rounded-xl overflow-hidden space-y-3 p-4"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200">
               <div>
-                <h3 className="text-sm font-black text-white">
-                  Bukti Foto • {getCategoryMeta(photoModalReport.category).label}
+                <h3 className="text-sm font-bold text-slate-900">
+                  Bukti Foto · {getCategoryMeta(photoModalReport.category).label}
                   {photoModalReport.category === 'retur' && activeModalPhotos.length > 1
                     ? ` (${photoModalIndex === 0 ? 'Foto Faktur' : photoModalIndex === 1 ? 'Foto Barang' : `Foto #${photoModalIndex + 1}`})`
                     : ''}
                 </h3>
-                <p className="text-[11px] text-slate-400">
-                  {photoModalReport.driverName} (Armada: {resolveFleetInitial(photoModalReport)}) • {photoModalReport.issueItemName || '-'}
+                <p className="text-xs text-slate-500">
+                  {photoModalReport.driverName} (Armada: {resolveFleetInitial(photoModalReport)}) · {photoModalReport.issueItemName || '-'}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setPhotoModalReport(null)}
-                className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white cursor-pointer"
+                className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="bg-black rounded-xl overflow-hidden border border-slate-800 flex items-center justify-center max-h-[60vh]">
-              <img
-                src={activeModalPhotoUrl}
-                alt="Bukti Foto Laporan"
-                className="max-h-[58vh] w-auto object-contain"
-              />
+            <div className="bg-slate-50 rounded-xl overflow-hidden border border-slate-200 flex items-center justify-center min-h-[220px] max-h-[60vh]">
+              {isLoadingModalPhoto ? (
+                <div className="flex items-center gap-2 text-xs font-medium text-slate-500 py-10">
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                  <span>Memuat foto bukti...</span>
+                </div>
+              ) : activeModalPhotoUrl ? (
+                <img
+                  src={activeModalPhotoUrl}
+                  alt="Bukti Foto Laporan"
+                  className="max-h-[58vh] w-auto object-contain"
+                />
+              ) : (
+                <span className="text-xs text-slate-400 py-10">Foto bukti tidak tersedia.</span>
+              )}
             </div>
 
             {photoModalReport.exifMetadata && (
@@ -1108,12 +1324,12 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                       key={`val-photo-${idx}`}
                       type="button"
                       onClick={() => setPhotoModalIndex(idx)}
-                      className={`relative w-20 h-16 rounded-xl overflow-hidden border-2 shrink-0 cursor-pointer ${
-                        idx === photoModalIndex ? 'border-blue-500' : 'border-slate-700 opacity-70'
+                      className={`relative w-20 h-16 rounded-lg overflow-hidden border-2 shrink-0 cursor-pointer ${
+                        idx === photoModalIndex ? 'border-blue-600' : 'border-slate-200 opacity-75'
                       }`}
                     >
                       <img src={u} alt={thumbLabel} className="w-full h-full object-cover" />
-                      <span className="absolute inset-x-0 bottom-0 bg-slate-950/80 text-white text-[9px] font-bold py-0.5 text-center truncate px-1">
+                      <span className="absolute inset-x-0 bottom-0 bg-slate-900/80 text-white text-[9px] font-bold py-0.5 text-center truncate px-1">
                         {thumbLabel}
                       </span>
                     </button>
@@ -1125,7 +1341,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
         </div>
       )}
 
-      {/* 📍 GPS MAP & VALIDATION MODAL (Khusus Super Admin & SPV Logistik) */}
+      {/* GPS MAP & VALIDATION MODAL (Flat Modern Clean Design) */}
       {gpsModalReport && canViewGpsValidation && (() => {
         const gpsData = getResolvedReportGps(gpsModalReport);
         const lat = gpsData.latitude;
@@ -1136,65 +1352,64 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
 
         return (
           <div
-            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
+            className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
             onClick={() => setGpsModalReport(null)}
           >
             <div
-              className="w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden"
+              className="w-full max-w-2xl bg-white border border-slate-200 rounded-xl overflow-hidden"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
-                    <Navigation className="w-5 h-5" />
+                  <div className="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
+                    <Navigation className="w-4 h-4" />
                   </div>
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="text-sm font-black text-slate-900 dark:text-white">
-                        Validasi Titik GPS Lapangan • {catMeta.label}
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Validasi Titik GPS Lapangan · {catMeta.label}
                       </h3>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30">
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-blue-50 text-blue-600 border border-blue-200">
                         Akses {roleGpsBadgeLabel}
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {gpsModalReport.driverName} (Armada: {resolveFleetInitial(gpsModalReport)}) • {gpsModalReport.issueItemName || catMeta.label}
+                    <p className="text-xs text-slate-500">
+                      {gpsModalReport.driverName} (Armada: {resolveFleetInitial(gpsModalReport)}) · {gpsModalReport.issueItemName || catMeta.label}
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setGpsModalReport(null)}
-                  className="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-200 hover:text-slate-700 cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
               <div className="p-4 space-y-4 max-h-[80vh] overflow-y-auto">
-                {/* Embedded Map Preview */}
-                <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-950 relative h-56">
+                <div className="rounded-xl overflow-hidden border border-slate-200 bg-slate-100 relative h-56">
                   <iframe
                     title={`Peta GPS ${gpsModalReport.id}`}
                     src={osmEmbedUrl}
                     className="w-full h-full border-0"
                     loading="lazy"
                   />
-                  <div className="absolute bottom-2.5 left-2.5 right-2.5 bg-slate-950/90 backdrop-blur-xs border border-slate-800 rounded-xl px-3 py-2 flex items-center justify-between gap-2 flex-wrap">
+                  <div className="absolute bottom-2.5 left-2.5 right-2.5 bg-white border border-slate-200 rounded-lg px-3 py-2 flex items-center justify-between gap-2 flex-wrap">
                     <div className="text-xs">
-                      <div className="font-black text-white flex items-center gap-1.5">
-                        <MapPin className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                      <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                         <span>{formatCleanAreaName(gpsData.subAreaLabel)}</span>
                       </div>
-                      <div className="text-[11px] font-mono tabular-nums text-blue-300">
-                        Lat: {lat.toFixed(6)} • Lng: {lng.toFixed(6)}
+                      <div className="text-[11px] font-mono tabular-nums text-slate-500">
+                        Lat: {lat.toFixed(6)} · Lng: {lng.toFixed(6)}
                       </div>
                     </div>
                     <a
                       href={gpsData.gmapsUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold inline-flex items-center gap-1.5 shadow-xs"
+                      className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold inline-flex items-center gap-1.5"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       <span>Buka di Google Maps</span>
@@ -1202,46 +1417,44 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                   </div>
                 </div>
 
-                {/* Detail Barang & Lokasi */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+                  <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
                       Detail Barang ({catMeta.label})
                     </span>
-                    <div className="font-black text-slate-900 dark:text-white">
+                    <div className="font-bold text-slate-900">
                       {gpsModalReport.issueItemCode ? `[${gpsModalReport.issueItemCode}] ` : ''}
                       {gpsModalReport.issueItemName || '-'}
                     </div>
-                    <div className="text-slate-600 dark:text-slate-400">
-                      Qty: {gpsModalReport.issueQty || '-'} • Faktur/SO: {gpsModalReport.invoiceNumber || '-'}
+                    <div className="text-slate-600">
+                      Qty: {gpsModalReport.issueQty || '-'} · Faktur/SO: {gpsModalReport.invoiceNumber || '-'}
                     </div>
                   </div>
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+                  <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
                       Titik Pelanggan &amp; Rute Kirim
                     </span>
-                    <div className="font-black text-slate-900 dark:text-white">
+                    <div className="font-bold text-slate-900">
                       {gpsModalReport.customerOutletName || formatCleanAreaName(gpsModalReport.areaName) || '-'}
                     </div>
-                    <div className="text-slate-600 dark:text-slate-400">
+                    <div className="text-slate-600">
                       Area Surat Jalan: {formatCleanAreaName(gpsModalReport.areaName)}
                     </div>
                   </div>
                 </div>
 
-                {/* Pilihan Status Validasi GPS */}
                 <div className="space-y-1.5">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                     Keputusan Validasi Titik Koordinat GPS *
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <button
                       type="button"
                       onClick={() => setGpsModalDecision('valid')}
-                      className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition ${
+                      className={`p-3 rounded-lg border text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition ${
                         gpsModalDecision === 'valid'
-                          ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
-                          : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                          ? 'bg-emerald-600 border-emerald-600 text-white'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                       }`}
                     >
                       <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -1251,10 +1464,10 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                     <button
                       type="button"
                       onClick={() => setGpsModalDecision('mismatch')}
-                      className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition ${
+                      className={`p-3 rounded-lg border text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition ${
                         gpsModalDecision === 'mismatch'
-                          ? 'bg-rose-600 border-rose-600 text-white shadow-xs'
-                          : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                          ? 'bg-rose-600 border-rose-600 text-white'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                       }`}
                     >
                       <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -1264,7 +1477,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                     Catatan Validasi GPS (Opsional)
                   </label>
                   <input
@@ -1272,23 +1485,23 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                     value={gpsModalNote}
                     onChange={(e) => setGpsModalNote(e.target.value)}
                     placeholder="Contoh: Titik koordinat GPS akurat berada di lokasi gudang toko penerima..."
-                    className="w-full rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 px-3 py-2.5 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-blue-500"
+                    className="w-full rounded-lg bg-white border border-slate-200 px-3 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-600"
                   />
                 </div>
               </div>
 
-              <div className="p-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
+              <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setGpsModalReport(null)}
-                  className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+                  className="px-4 py-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
                 >
                   Tutup
                 </button>
                 <button
                   type="button"
                   onClick={() => handleConfirmGpsValidation(gpsModalReport, gpsModalDecision, gpsModalNote)}
-                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-black cursor-pointer shadow-xs"
+                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
                 >
                   Simpan Validasi GPS
                 </button>
@@ -1298,50 +1511,50 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
         );
       })()}
 
-      {/* Validation Decision Modal */}
+      {/* Validation Decision Modal (Flat Modern Clean Design) */}
       {validateModalReport && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
           onClick={() => setValidateModalReport(null)}
         >
           <div
-            className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden"
+            className="w-full max-w-lg bg-white border border-slate-200 rounded-xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+            <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center">
-                  <ShieldCheck className="w-5 h-5" />
+                <div className="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                  <h3 className="text-sm font-bold text-slate-900">
                     Validasi Laporan {getCategoryMeta(validateModalReport.category).label}
                   </h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {validateModalReport.driverName} • {validateModalReport.issueItemName || 'Item Laporan'}
+                  <p className="text-xs text-slate-500">
+                    {validateModalReport.driverName} · {validateModalReport.issueItemName || 'Item Laporan'}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setValidateModalReport(null)}
-                className="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-200 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="p-4 space-y-4">
-              <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3 text-xs space-y-1">
-                <div className="font-bold text-slate-900 dark:text-white">
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs space-y-1">
+                <div className="font-bold text-slate-900">
                   {validateModalReport.issueItemCode ? `[${validateModalReport.issueItemCode}] ` : ''}
                   {validateModalReport.issueItemName || '-'}{' '}
                   {validateModalReport.issueQty ? `(${validateModalReport.issueQty})` : ''}
                 </div>
-                <div className="text-slate-600 dark:text-slate-400">
-                  Pelanggan: {validateModalReport.customerOutletName || '-'} • No. Faktur/SO: {validateModalReport.invoiceNumber || '-'}
+                <div className="text-slate-600">
+                  Pelanggan: {validateModalReport.customerOutletName || '-'} · No. Faktur/SO: {validateModalReport.invoiceNumber || '-'}
                 </div>
-                <div className="text-slate-600 dark:text-slate-300 italic">
+                <div className="text-slate-600 italic">
                   &quot;{extractCleanIssueNote(validateModalReport)}&quot;
                 </div>
               </div>
@@ -1349,9 +1562,9 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
               {canViewGpsValidation && (() => {
                 const modalGps = getResolvedReportGps(validateModalReport);
                 return (
-                  <div className="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/35 border border-blue-200 dark:border-blue-500/30 space-y-2">
+                  <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 space-y-2">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div className="flex items-center gap-1.5 text-xs font-black text-blue-700 dark:text-blue-300">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-blue-700">
                         <MapPin className="w-3.5 h-3.5" />
                         <span>Validasi Titik GPS ({roleGpsBadgeLabel})</span>
                       </div>
@@ -1359,7 +1572,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                         href={modalGps.gmapsUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
+                        className="text-[11px] font-semibold text-blue-600 hover:underline inline-flex items-center gap-1"
                       >
                         <span>{modalGps.coordsFormatted}</span>
                         <ExternalLink className="w-3 h-3" />
@@ -1369,10 +1582,10 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                       <button
                         type="button"
                         onClick={() => setGpsStatusInput('valid')}
-                        className={`py-2 px-2.5 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                        className={`py-2 px-2.5 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${
                           gpsStatusInput === 'valid'
                             ? 'bg-emerald-600 border-emerald-600 text-white'
-                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                         }`}
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
@@ -1381,10 +1594,10 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                       <button
                         type="button"
                         onClick={() => setGpsStatusInput('mismatch')}
-                        className={`py-2 px-2.5 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                        className={`py-2 px-2.5 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${
                           gpsStatusInput === 'mismatch'
                             ? 'bg-rose-600 border-rose-600 text-white'
-                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                         }`}
                       >
                         <AlertTriangle className="w-3.5 h-3.5" />
@@ -1396,17 +1609,17 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
               })()}
 
               <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                   Keputusan Validasi *
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => setDecisionInput('approved')}
-                    className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                    className={`p-2.5 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${
                       decisionInput === 'approved'
-                        ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
-                        : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                        ? 'bg-emerald-600 border-emerald-600 text-white'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                     }`}
                   >
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -1416,10 +1629,10 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                   <button
                     type="button"
                     onClick={() => setDecisionInput('follow_up')}
-                    className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                    className={`p-2.5 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${
                       decisionInput === 'follow_up'
-                        ? 'bg-blue-600 border-blue-600 text-white shadow-xs'
-                        : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                        ? 'bg-blue-600 border-blue-600 text-white'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                     }`}
                   >
                     <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -1429,10 +1642,10 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                   <button
                     type="button"
                     onClick={() => setDecisionInput('rejected')}
-                    className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                    className={`p-2.5 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${
                       decisionInput === 'rejected'
-                        ? 'bg-rose-600 border-rose-600 text-white shadow-xs'
-                        : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                        ? 'bg-rose-600 border-rose-600 text-white'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                     }`}
                   >
                     <XCircle className="w-4 h-4 shrink-0" />
@@ -1442,7 +1655,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                   Catatan / Instruksi Validasi ke Driver &amp; Helper
                 </label>
                 <textarea
@@ -1450,23 +1663,23 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                   onChange={(e) => setValidationNoteInput(e.target.value)}
                   rows={3}
                   placeholder="Contoh: Barang retur sesuai foto telah divalidasi, serahkan ke gudang retur saat kembali ke pabrik..."
-                  className="w-full rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-indigo-500"
+                  className="w-full rounded-lg bg-white border border-slate-200 p-3 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-600"
                 />
               </div>
             </div>
 
-            <div className="p-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
+            <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setValidateModalReport(null)}
-                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+                className="px-4 py-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
               >
                 Batal
               </button>
               <button
                 type="button"
                 onClick={handleConfirmValidation}
-                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer shadow-xs"
+                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
               >
                 Simpan Hasil Validasi
               </button>
@@ -1475,25 +1688,25 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
         </div>
       )}
 
-      {/* Delete Confirmation Modal (Super Admin) */}
+      {/* Delete Confirmation Modal (Super Admin — Flat Modern Clean Design) */}
       {deleteTargetReport && isSuperAdmin && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
           onClick={() => setDeleteTargetReport(null)}
         >
           <div
-            className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-2xl space-y-4"
+            className="w-full max-w-sm bg-white border border-slate-200 rounded-xl p-5 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
                 <Trash2 className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                <h3 className="text-sm font-bold text-slate-900">
                   Hapus Laporan Barang?
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-500 mt-0.5">
                   Laporan {deleteTargetReport.issueItemName || getCategoryMeta(deleteTargetReport.category).label} dari {deleteTargetReport.driverName} akan dihapus permanen.
                 </p>
               </div>
@@ -1502,14 +1715,14 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
               <button
                 type="button"
                 onClick={() => setDeleteTargetReport(null)}
-                className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer"
+                className="px-3.5 py-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
               >
                 Batal
               </button>
               <button
                 type="button"
                 onClick={handleConfirmDelete}
-                className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-black text-white cursor-pointer"
+                className="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-xs font-semibold text-white cursor-pointer"
               >
                 Hapus Laporan
               </button>

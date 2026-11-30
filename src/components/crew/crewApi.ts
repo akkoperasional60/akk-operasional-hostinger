@@ -5,10 +5,10 @@ import { driverChecklistService, STANDARD_CHECKLIST_ITEMS } from '../../services
 import { driverShiftService } from '../../services/driverShiftService';
 import { driverReportService, getLocalDateStr } from '../../services/driverReportService';
 import {
-  assertTripVisible, fetchLiveTrips, fetchQaTrips, freshGps, getAuthHeaders, isQaAccount,
-  QA_EVENT, slotForUser, isCompleted, validateVehicleChecklist,
-  type CrewSlot, type DepartureValidationData, type FieldTrip, type FuelStationChoice,
-  type InspectionChecklistEntry, type WorkAction
+  addDaysWib, assertTripVisible, fetchLiveTrips, fetchQaTrips, formatWibDateIso, freshGps,
+  getAuthHeaders, getTodayAndTomorrowWib, isQaAccount, QA_EVENT, slotForUser, isCompleted,
+  validateVehicleChecklist, type CrewSlot, type DepartureValidationData, type FieldTrip,
+  type FuelStationChoice, type InspectionChecklistEntry, type WorkAction
 } from './crewModel';
 export { freshGps };
 import { validateCameraEvidence, type CameraEvidence } from './crewCaptureEvidence';
@@ -174,11 +174,13 @@ export function listenCrewChanged(listener: () => void): () => void {
   window.addEventListener('storage', handler);
   window.addEventListener(QA_EVENT, handler);
   window.addEventListener('akk-portal-schedule-updated', handler);
+  window.addEventListener('akk-new-schedule-added', handler);
   return () => {
     syncListeners.delete(listener);
     window.removeEventListener('storage', handler);
     window.removeEventListener(QA_EVENT, handler);
     window.removeEventListener('akk-portal-schedule-updated', handler);
+    window.removeEventListener('akk-new-schedule-added', handler);
     stopCrewSseIfIdle();
   };
 }
@@ -194,15 +196,16 @@ export async function getTripsForUser(
     ]);
   }
   const all = isQaAccount(user) ? await fetchQaTrips() : await fetchLiveTrips(options);
-  const today = new Date();
-  const earliest = new Date(today.getTime() - 90 * 86400000);
-  const latest = new Date(today.getTime() + 60 * 86400000);
+  const { todayWib, tomorrowWib } = getTodayAndTomorrowWib();
+  const earliestIso = addDaysWib(todayWib, -90);
+  const latestIso = addDaysWib(todayWib, 60);
   return all.filter(t => {
     if (!assertTripVisible(user, t)) return false;
-    if (isQaAccount(user) || (slotForUser(t,user) && !isCompleted(t))) return true;
-    if (!t.date) return false;
-    const d = new Date(t.date + 'T12:00:00');
-    return d >= earliest && d <= latest;
+    if (isQaAccount(user) || (slotForUser(t, user) && !isCompleted(t))) return true;
+    const dayIso = formatWibDateIso(t.date);
+    if (!dayIso) return false;
+    if (dayIso === todayWib || dayIso === tomorrowWib) return true;
+    return dayIso >= earliestIso && dayIso <= latestIso;
   }).sort((a, b) => (a.date === b.date ? a.departureTime.localeCompare(b.departureTime) : b.date.localeCompare(a.date)));
 }
 

@@ -104,7 +104,8 @@ export default defineConfig(() => {
       },
     },
     optimizeDeps: {
-      entries: ['index.html'],
+      entries: ['index.html', 'src/utils/tabLoaders.ts'],
+      holdUntilCrawlEnd: true,
       include: [
         'react',
         'react-dom',
@@ -126,6 +127,11 @@ export default defineConfig(() => {
         'jspdf',
         'html2canvas-pro',
         'react-to-print',
+        'date-fns',
+        'three',
+        'three/examples/jsm/controls/OrbitControls.js',
+        'three/examples/jsm/environments/RoomEnvironment.js',
+        'three/examples/jsm/lights/RectAreaLightUniformsLib.js',
       ],
       exclude: ['onnxruntime-web'],
     },

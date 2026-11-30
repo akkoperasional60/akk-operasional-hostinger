@@ -92,27 +92,66 @@ const jsonValue = (raw: unknown): any => {
 const clean = (value: unknown) => String(value ?? '').trim();
 const ident = (value: unknown) => clean(value).toLocaleLowerCase('id-ID').replace(/^(?:(?:crw|usr)-)+/, '');
 
-function tripDayKey(s: any): string {
-  const deliv = clean(s?.deliveryDate);
-  if (/^\d{4}-\d{2}-\d{2}/.test(deliv)) return deliv.slice(0, 10);
-  const dep = clean(s?.departureDate);
-  if (!dep) return '';
-  if (/^\d{4}-\d{2}-\d{2}$/.test(dep)) return dep;
-  const d = new Date(dep);
-  if (!Number.isNaN(d.getTime())) {
-    return d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
+const WIB_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Jakarta',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit'
+});
+
+function formatWibDateIso(value: unknown): string {
+  if (!value) return '';
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? '' : WIB_DATE_FORMATTER.format(value);
   }
-  return dep.slice(0, 10);
+  const raw = clean(value);
+  if (!raw) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\+07:?00)?$/i.test(raw)) {
+    return raw.slice(0, 10);
+  }
+  const d = new Date(raw);
+  if (!Number.isNaN(d.getTime())) {
+    return WIB_DATE_FORMATTER.format(d);
+  }
+  const match = raw.match(/^\d{4}-\d{2}-\d{2}/);
+  return match ? match[0] : '';
+}
+
+function addDaysWib(dateIso: string, days: number): string {
+  const cleanIso = formatWibDateIso(dateIso);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanIso)) return cleanIso;
+  const [y, m, d] = cleanIso.split('-').map(Number);
+  const shifted = new Date(Date.UTC(y, m - 1, d + days, 12, 0, 0));
+  return Number.isNaN(shifted.getTime()) ? cleanIso : WIB_DATE_FORMATTER.format(shifted);
+}
+
+export function getTodayAndTomorrowWib(): { todayWib: string; tomorrowWib: string } {
+  const todayWib = WIB_DATE_FORMATTER.format(new Date());
+  const tomorrowWib = addDaysWib(todayWib, 1);
+  return { todayWib, tomorrowWib };
+}
+
+function tripDayKey(s: any): string {
+  return (
+    formatWibDateIso(s?.schedule_date) ||
+    formatWibDateIso(s?.deliveryDate) ||
+    formatWibDateIso(s?.tanggal_berangkat) ||
+    formatWibDateIso(s?.departureDate) ||
+    ''
+  );
 }
 
 function scheduleBranch(schedule: any): string | null {
-  const direct = clean(schedule?.originBranchId || schedule?.branchId);
+  const direct = clean(schedule?.originBranchId || schedule?.branchId || schedule?.cabangId || schedule?.cabang_id);
   if (direct === 'cab-sidoarjo' || direct === 'cab-banyuwangi') return direct;
   const origin = clean(schedule?.originName).toLowerCase();
   if (/sidoarjo|surabaya/.test(origin)) return 'cab-sidoarjo';
-  if (/nusantara|banyuwangi/.test(origin)) return 'cab-banyuwangi';
+  if (/nusantara|banyuwangi|rogojampi/.test(origin)) return 'cab-banyuwangi';
   const fleetBranch = clean(schedule?.fleet?.branchId);
   if (fleetBranch === 'cab-sidoarjo' || fleetBranch === 'cab-banyuwangi') return fleetBranch;
+  const storeCity = clean(schedule?.store?.city).toLowerCase();
+  if (/sidoarjo|surabaya/.test(storeCity)) return 'cab-sidoarjo';
   return null; // Never silently assume Nusantara for unknown origin.
 }
 
@@ -194,12 +233,8 @@ function getPortalSlotMember(schedule: any, slot: Position): { id: string; name:
 }
 
 function getJakartaTodayTomorrow(): { today: string; tomorrow: string } {
-  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
-  const baseMs = Date.parse(`${today}T12:00:00Z`);
-  const tomorrow = Number.isFinite(baseMs)
-    ? new Date(baseMs + 86400000).toISOString().slice(0, 10)
-    : today;
-  return { today, tomorrow };
+  const { todayWib, tomorrowWib } = getTodayAndTomorrowWib();
+  return { today: todayWib, tomorrow: tomorrowWib };
 }
 
 function stripScheduleBase64ForList(schedule: any): any {
@@ -391,9 +426,11 @@ async function syncDeliveryScheduleRow(connOrPool: any, sch: any): Promise<void>
 
 function rowToPortalSchedule(row: any): any {
   const scheduleDate =
-    row.schedule_date instanceof Date
-      ? row.schedule_date.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' })
-      : String(row.schedule_date || '').slice(0, 10);
+    typeof row.schedule_date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(row.schedule_date)
+      ? row.schedule_date.slice(0, 10)
+      : row.schedule_date instanceof Date && !Number.isNaN(row.schedule_date.getTime())
+        ? `${row.schedule_date.getFullYear()}-${String(row.schedule_date.getMonth() + 1).padStart(2, '0')}-${String(row.schedule_date.getDate()).padStart(2, '0')}`
+        : formatWibDateIso(row.schedule_date);
   const branchId = clean(row.cabang_id) || 'cab-banyuwangi';
   const driverObj = row.driver_id
     ? { id: clean(row.driver_id), name: clean(row.driver_name) || 'Driver' }
@@ -801,10 +838,30 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
         return res.json({ success: true, shipments: [], schedules: [], reports: [], activeDates: [] });
       }
 
-      const { today, tomorrow } = getJakartaTodayTomorrow();
+      const { todayWib, tomorrowWib } = getTodayAndTomorrowWib();
       const requestedDate = clean(req.query?.date);
-      const targetDates = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) ? [requestedDate] : [today, tomorrow];
+      const targetDates = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)
+        ? [requestedDate]
+        : [todayWib, tomorrowWib];
       const includeHistory = clean(req.query?.includeHistory) === '1';
+
+      const payload = await readSchedulesPayload().catch(() => ({ schedules: [] }));
+      const payloadSchedules = Array.isArray(payload?.schedules) ? payload.schedules : [];
+      const payloadById = new Map<string, any>();
+      for (const s of payloadSchedules) {
+        if (s?.id) payloadById.set(clean(s.id), s);
+      }
+
+      const isCompletedTripStatus = (stRaw: unknown, actualArr?: unknown): boolean => {
+        if (actualArr) return true;
+        const st = clean(stRaw).toLowerCase();
+        return ['delivered', 'terkirim', 'completed', 'selesai', 'returned', 'cancelled'].includes(st);
+      };
+
+      const isInProgressStatus = (stRaw: unknown): boolean => {
+        const st = clean(stRaw).toLowerCase();
+        return ['in_transit', 'picked_up', 'berangkat', 'dalam perjalanan'].includes(st);
+      };
 
       let portalSchedules: any[] = [];
       let usedIndexedTable = false;
@@ -812,24 +869,57 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
       if (isDatabaseConfigured()) {
         const pool = getDbPool();
         try {
-          const [countRows] = await pool.execute('SELECT COUNT(*) AS total FROM delivery_schedules');
-          const totalRows = Number((countRows as any[])[0]?.total || 0);
-          if (totalRows === 0) {
-            const payload = await readSchedulesPayload();
-            const allSchedules = Array.isArray(payload?.schedules) ? payload.schedules : [];
-            for (const s of allSchedules) {
-              await syncDeliveryScheduleRow(pool, s);
-            }
-          }
-
           const branchPlaceholders = allowedBranches.map(() => '?').join(',');
           const datePlaceholders = targetDates.map(() => '?').join(',');
           const actorIdent = ident(actor.id);
           const actorNameLower = clean(actor.full_name || actor.fullName).toLocaleLowerCase('id-ID');
 
+          // Reconcile active/today/tomorrow schedules from schedules_payload into delivery_schedules
+          // so newly published admin schedules (e.g. tomorrow's date) are never missing even if async sync lagged.
+          const candidatePayloads = payloadSchedules.filter((s: any) => {
+            if (!s?.id || String(s.id).startsWith('batch-')) return false;
+            const b = scheduleBranch(s);
+            if (!b || !allowedBranches.includes(b as any)) return false;
+            const day = tripDayKey(s);
+            return targetDates.includes(day) || (!isCompletedTripStatus(s.status, s.actualArrival) && isInProgressStatus(s.status));
+          });
+
+          const [existingCheckRows] = await pool.execute(
+            `SELECT schedule_id, DATE_FORMAT(schedule_date, '%Y-%m-%d') AS schedule_date, trip_status, driver_id, helper_id, fleet_id, cabang_id
+             FROM delivery_schedules
+             WHERE cabang_id IN (${branchPlaceholders}) AND DATE(schedule_date) IN (${datePlaceholders})`,
+            [...allowedBranches, ...targetDates]
+          );
+          const existingById = new Map<string, any>(
+            (existingCheckRows as any[]).map(r => [clean(r.schedule_id), r])
+          );
+
+          for (const s of candidatePayloads) {
+            const sid = clean(s.id);
+            const exRow = existingById.get(sid);
+            const sDay = tripDayKey(s);
+            const sStatus = clean(s.status || 'scheduled') || 'scheduled';
+            const sDriver = getPortalSlotMember(s, 'driver')?.id || null;
+            const sHelper = getPortalSlotMember(s, 'helper')?.id || null;
+            const sFleet = clean(s.fleetId || s.fleet?.id) || null;
+            const sBranch = scheduleBranch(s) || 'cab-banyuwangi';
+            if (
+              !exRow ||
+              clean(exRow.schedule_date) !== sDay ||
+              clean(exRow.trip_status) !== sStatus ||
+              clean(exRow.driver_id) !== clean(sDriver) ||
+              clean(exRow.helper_id) !== clean(sHelper) ||
+              clean(exRow.fleet_id) !== clean(sFleet) ||
+              clean(exRow.cabang_id) !== sBranch
+            ) {
+              await syncDeliveryScheduleRow(pool, s);
+            }
+          }
+
           let sql = `
             SELECT
-              schedule_id, po_code, cabang_id, schedule_date,
+              schedule_id, po_code, cabang_id,
+              DATE_FORMAT(schedule_date, '%Y-%m-%d') AS schedule_date,
               driver_id, driver_name, helper_id, helper_name,
               fleet_id, fleet_code_snapshot, plate_number_snapshot,
               area_tujuan, target_depart_time, km_awal, km_akhir,
@@ -841,17 +931,73 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
           const params: any[] = [...allowedBranches];
 
           if (includeHistory) {
-            const earliest = new Date(Date.now() - 95 * 86400000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
-            sql += ` AND (schedule_date >= ? OR trip_status <> 'delivered')`;
-            params.push(earliest);
+            const earliest = addDaysWib(todayWib, -95);
+            sql += ` AND (
+              DATE(schedule_date) IN (${datePlaceholders})
+              OR DATE(schedule_date) >= ?
+              OR LOWER(COALESCE(trip_status, 'scheduled')) IN ('in_transit', 'picked_up', 'berangkat', 'dalam perjalanan')
+            ) ORDER BY DATE(schedule_date) DESC, target_depart_time ASC LIMIT 500`;
+            params.push(...targetDates, earliest);
           } else {
-            sql += ` AND (schedule_date IN (${datePlaceholders}) OR trip_status <> 'delivered' OR km_akhir IS NULL OR km_akhir = '')`;
-            params.push(...targetDates);
+            const sevenDaysAgo = addDaysWib(todayWib, -7);
+            sql += ` AND (
+              (
+                DATE(schedule_date) IN (${datePlaceholders})
+                AND LOWER(COALESCE(trip_status, 'scheduled')) NOT IN ('delivered', 'terkirim', 'completed', 'selesai', 'returned', 'cancelled')
+                AND actual_arrival IS NULL
+              )
+              OR (
+                DATE(schedule_date) >= ?
+                AND LOWER(COALESCE(trip_status, 'scheduled')) IN ('in_transit', 'picked_up', 'berangkat', 'dalam perjalanan')
+              )
+            ) ORDER BY DATE(schedule_date) ASC, target_depart_time ASC LIMIT 300`;
+            params.push(...targetDates, sevenDaysAgo);
           }
 
-          sql += ` ORDER BY schedule_date ASC, target_depart_time ASC LIMIT 300`;
           const [rows] = await pool.execute(sql, params);
-          const mapped = (rows as any[]).map(rowToPortalSchedule);
+          const mapped = (rows as any[]).map(r => {
+            const base = rowToPortalSchedule(r);
+            const rawMatch = payloadById.get(clean(r.schedule_id));
+            if (rawMatch) {
+              // Lock fleet_id and cabang_id strictly from the admin schedule payload if present
+              const lockedBranch = scheduleBranch(rawMatch) || base.cabang_id;
+              const lockedFleetId = clean(rawMatch.fleetId || rawMatch.fleet?.id) || base.fleet_id;
+              const lockedFleetCode = clean(rawMatch.fleet?.initialCode || rawMatch.armada) || base.fleet_code_snapshot;
+              const lockedPlate = clean(rawMatch.fleet?.plateNumber) || base.plate_number_snapshot;
+              return {
+                ...base,
+                cabang_id: lockedBranch,
+                originBranchId: lockedBranch,
+                branchId: lockedBranch,
+                fleet_id: lockedFleetId,
+                fleetId: lockedFleetId,
+                fleet_code_snapshot: lockedFleetCode,
+                plate_number_snapshot: lockedPlate,
+                armada: lockedFleetCode || lockedPlate || base.armada,
+                fleet: rawMatch.fleet
+                  ? { ...rawMatch.fleet, id: lockedFleetId || rawMatch.fleet.id, branchId: lockedBranch }
+                  : base.fleet,
+                crewInspectionDone: Boolean(rawMatch.crewInspectionDone ?? base.crewInspectionDone),
+                crewWaybillValidated: Boolean(rawMatch.crewWaybillValidated ?? base.crewWaybillValidated),
+                departureValidation: rawMatch.departureValidation
+                  ? stripScheduleBase64ForList(rawMatch).departureValidation
+                  : base.departureValidation,
+                crewInspectionChecklist: rawMatch.crewInspectionChecklist
+                  ? stripScheduleBase64ForList(rawMatch).crewInspectionChecklist
+                  : base.crewInspectionChecklist
+              };
+            }
+            return base;
+          });
+
+          // Ensure any schedule from schedules_payload for targetDates missing in SQL is still merged
+          const seenSqlIds = new Set(mapped.map(m => clean(m.id)));
+          for (const s of candidatePayloads) {
+            const sid = clean(s.id);
+            if (!sid || seenSqlIds.has(sid)) continue;
+            if (!includeHistory && isCompletedTripStatus(s.status, s.actualArrival)) continue;
+            mapped.push(sanitizeScheduleForPortal(s));
+          }
 
           portalSchedules = ALLOWED_CREW_ROLES.has(String(actor.role))
             ? mapped.filter(item => {
@@ -872,24 +1018,21 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
       }
 
       if (!usedIndexedTable) {
-        const payload = await readSchedulesPayload();
-        const schedules = Array.isArray(payload.schedules) ? payload.schedules : [];
-        const earliest = Date.now() - 95 * 86400000;
-        const latest = Date.now() + 65 * 86400000;
-        const filtered = schedules.filter((s: any) => {
+        const earliestIso = addDaysWib(todayWib, -95);
+        const latestIso = addDaysWib(todayWib, 65);
+        const filtered = payloadSchedules.filter((s: any) => {
           const branch = scheduleBranch(s);
           if (!branch || !allowedBranches.includes(branch as any)) return false;
           const day = tripDayKey(s);
-          const statusLower = clean(s.status).toLowerCase();
-          if (statusLower !== 'delivered') {
+          const completed = isCompletedTripStatus(s.status, s.actualArrival);
+          if (!completed) {
             if (ALLOWED_CREW_ROLES.has(String(actor.role)) && currentCrewPosition(s, actor)) return true;
             if (targetDates.includes(day)) return true;
           }
           if (includeHistory) {
-            const ms = new Date(s.departureDate || s.deliveryDate || 0).getTime();
-            return ms > earliest && ms < latest;
+            return Boolean(day && day >= earliestIso && day <= latestIso);
           }
-          return targetDates.includes(day);
+          return !completed && targetDates.includes(day);
         });
         portalSchedules = filtered.map(sanitizeScheduleForPortal);
       }

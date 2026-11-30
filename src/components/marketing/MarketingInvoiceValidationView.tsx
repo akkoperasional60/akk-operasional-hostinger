@@ -377,15 +377,25 @@ export function doesInvoiceBelongToUser(
   return tokens.some(t => containsWholeWord(strippedItemMaster || rawMasterUpper, t));
 }
 
-function getTomorrowIso(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function getTodayIso(): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
+  } catch {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
 }
 
-function getTodayIso(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function getTomorrowIso(): string {
+  const today = getTodayIso();
+  const [y, m, d] = today.split('-').map(Number);
+  const dt = new Date(Date.UTC(y || 2026, (m || 1) - 1, (d || 1) + 1));
+  return dt.toISOString().slice(0, 10);
 }
 
 function normalizeValidationStatus(raw?: string): MarketingValidationStatus {
@@ -1527,8 +1537,8 @@ export const MarketingInvoiceValidationView: React.FC<{
     [currentUser?.role]
   );
 
-  // Filters
-  const [selectedDeliveryDate, setSelectedDeliveryDate] = useState<string>(''); // '' = Semua Tanggal
+  // Filters (default otomatis Tanggal Hari Ini WIB YYYY-MM-DD)
+  const [selectedDeliveryDate, setSelectedDeliveryDate] = useState<string>(() => getTodayIso());
   const [selectedSalesUserFilter, setSelectedSalesUserFilter] = useState<string>('ALL');
   const [selectedStatusFilter, setSelectedStatusFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -1625,11 +1635,16 @@ export const MarketingInvoiceValidationView: React.FC<{
       item.salesUserId
     );
 
-  const loadInvoiceValidationsFromMysql = async () => {
+  const loadInvoiceValidationsFromMysql = async (dateFilterOverride?: string) => {
     setIsLoadingMysql(true);
     setDbErrorMessage(null);
     try {
+      const effectiveDate =
+        dateFilterOverride !== undefined
+          ? normalizeIsoDate(dateFilterOverride)
+          : normalizeIsoDate(selectedDeliveryDate);
       const params = new URLSearchParams();
+      if (effectiveDate) params.set('date', effectiveDate);
       if (currentUser?.id) params.set('userId', currentUser.id);
       if (currentUser?.role) params.set('role', currentUser.role);
       const res = await fetchJsonWithTimeout<{
@@ -1708,7 +1723,7 @@ export const MarketingInvoiceValidationView: React.FC<{
   };
 
   useEffect(() => {
-    void loadInvoiceValidationsFromMysql();
+    void loadInvoiceValidationsFromMysql(selectedDeliveryDate);
 
     const handleMappingUpdated = (evt: Event) => {
       const customEvt = evt as CustomEvent<SalesNameMappingRecord[]>;
@@ -1720,7 +1735,7 @@ export const MarketingInvoiceValidationView: React.FC<{
     return () => {
       window.removeEventListener(SALES_MAPPINGS_UPDATED_EVENT, handleMappingUpdated);
     };
-  }, [currentUser?.id, currentUser?.role]);
+  }, [currentUser?.id, currentUser?.role, selectedDeliveryDate]);
 
   // Parse file Excel pada Halaman Upload Excel (ArrayBuffer + deteksi header dinamis + Accurate split "Rp")
   const handleExcelFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2038,8 +2053,8 @@ export const MarketingInvoiceValidationView: React.FC<{
         },
         12000
       );
-      await loadInvoiceValidationsFromMysql();
       setSelectedDeliveryDate(targetIso);
+      await loadInvoiceValidationsFromMysql(targetIso);
       showToast(
         `${syncedWithDate.length} faktur berhasil disimpan (${
           uploadImportMode === 'replace' ? 'Timpa Data' : 'Gabungkan Data'
@@ -2645,7 +2660,8 @@ export const MarketingInvoiceValidationView: React.FC<{
 
     setRecords(next);
     await persistToMysql([payload], uniformDate, 'merge', '/api/invoice-validations');
-    await loadInvoiceValidationsFromMysql();
+    setSelectedDeliveryDate(uniformDate);
+    await loadInvoiceValidationsFromMysql(uniformDate);
     setIsFormModalOpen(false);
     showToast(`Faktur ${payload.noInvoice} berhasil disimpan.`);
   };
@@ -3667,24 +3683,35 @@ export const MarketingInvoiceValidationView: React.FC<{
                   ? 'Silakan unggah file Excel 10 kolom melalui tombol Upload Excel atau klik Tambah Faktur.'
                   : 'Belum ada data faktur yang tersedia untuk ditampilkan.'}
               </p>
-              {canManageInvoices && (
-                <div className="flex items-center justify-center gap-2 pt-2">
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                {selectedDeliveryDate && (
                   <button
                     type="button"
-                    onClick={() => setViewMode('upload_excel')}
-                    className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
-                  >
-                    Buka Halaman Upload Excel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={openAddModal}
+                    onClick={() => setSelectedDeliveryDate('')}
                     className="px-3.5 py-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
                   >
-                    Tambah Faktur Manual
+                    Tampilkan Semua Tanggal
                   </button>
-                </div>
-              )}
+                )}
+                {canManageInvoices && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('upload_excel')}
+                      className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Buka Halaman Upload Excel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openAddModal}
+                      className="px-3.5 py-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+                    >
+                      Tambah Faktur Manual
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
         ) : (

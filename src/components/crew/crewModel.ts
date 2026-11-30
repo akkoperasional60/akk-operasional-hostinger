@@ -1,6 +1,9 @@
 import type { Schedule, UserProfile, Crew } from '../../types';
 import { branchStore } from '../../services/branchStore';
 import { logisticsStore } from '../../services/store';
+import { addDaysWib, formatWibDateIso, getTodayAndTomorrowWib } from '../../utils/wibDate';
+
+export { addDaysWib, formatWibDateIso, getTodayAndTomorrowWib };
 
 export const QA_EVENT = 'akk-qa-kiriman-updated';
 let inMemoryQaTrips: any[] = [];
@@ -219,8 +222,12 @@ export function saveQaTripPatch(tripId: string, change: (trip: FieldTrip) => Fie
 
 export function assertTripVisible(user: UserProfile, trip: FieldTrip): boolean {
   if (!trip.branchId) return false;
-  return branchStore.getActiveBranches().some(b => b.id === trip.branchId) &&
-    branchStore.canUserAccessBranch(user, trip.branchId);
+  if (user.role === 'super_admin' && user.status === 'approved') return true;
+  const activeBranches = branchStore.getActiveBranches();
+  if (activeBranches.length > 0 && !activeBranches.some(b => b.id === trip.branchId)) {
+    return false;
+  }
+  return branchStore.canUserAccessBranch(user, trip.branchId);
 }
 
 export function memberFromUser(user: UserProfile): Member {
@@ -281,19 +288,23 @@ export function normalizeLiveSchedule(s: Schedule): FieldTrip | null {
   const branchId = strictScheduleBranch(s) || (extra.cabang_id === 'cab-sidoarjo' || extra.cabang_id === 'cab-banyuwangi' ? extra.cabang_id : null);
   const id = s.id || extra.schedule_id || '';
   if (!branchId || !id) return null;
-  const status = String(s.status || extra.trip_status || '').toLowerCase();
+  const status = String(s.status || extra.trip_status || '').trim().toLowerCase();
   const hasArrived =
     status === 'delivered' ||
+    status === 'terkirim' ||
     status === 'completed' ||
+    status === 'selesai' ||
     status === 'returned' ||
+    status === 'cancelled' ||
     Boolean(s.actualArrival);
   const phase: TripPhase = hasArrived
     ? 'returned'
-    : status === 'picked_up' || status === 'in_transit'
+    : status === 'picked_up' || status === 'in_transit' || status === 'berangkat' || status === 'dalam perjalanan'
       ? 'going'
       : 'waiting';
-  const dateRaw = s.deliveryDate || s.departureDate || extra.schedule_date || '';
-  const date = dateRaw.match(/^\d{4}-\d{2}-\d{2}/)?.[0] || '';
+  const date =
+    formatWibDateIso(extra.schedule_date || s.deliveryDate || s.departureDate) ||
+    formatWibDateIso(s.departureDate);
   const driver = getPortalSlotMember(s, 'driver');
   const helper = getPortalSlotMember(s, 'helper');
   const fleetLabel =
@@ -303,13 +314,25 @@ export function normalizeLiveSchedule(s: Schedule): FieldTrip | null {
     s.fleet?.plateNumber ||
     extra.plate_number_snapshot ||
     'Armada belum dipilih';
+  const explicitDepartTime =
+    s.departureTime ||
+    extra.target_depart_time ||
+    (s.departureDate && /\+07:?00$/.test(s.departureDate) ? s.departureDate.match(/T(\d{2}:\d{2})/)?.[1] : undefined) ||
+    (s.departureDate && /Z$/i.test(s.departureDate)
+      ? new Date(s.departureDate).toLocaleTimeString('id-ID', {
+          hour: '2-digit',
+          minute: '2-digit',
+          timeZone: 'Asia/Jakarta',
+          hour12: false
+        }).replace('.', ':')
+      : s.departureDate?.match(/T(\d{2}:\d{2})/)?.[1]);
   return {
     id,
     branchId,
     area: s.areaName || extra.area_tujuan || s.store?.storeName || 'Area belum ditentukan',
     fleetLabel,
     date,
-    departureTime: s.departureTime || extra.target_depart_time || s.departureDate?.match(/T(\d{2}:\d{2})/)?.[1] || '07:30',
+    departureTime: explicitDepartTime || '07:30',
     trackingNumber: s.trackingNumber,
     driver,
     helper,
@@ -436,30 +459,36 @@ export function safeDate(iso: string): string {
 }
 
 export function getTodayTomorrowJakarta(): { today: string; tomorrow: string } {
-  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
-  const baseMs = Date.parse(`${today}T12:00:00Z`);
-  const tomorrow = Number.isFinite(baseMs)
-    ? new Date(baseMs + 86400000).toISOString().slice(0, 10)
-    : today;
-  return { today, tomorrow };
+  const { todayWib, tomorrowWib } = getTodayAndTomorrowWib();
+  return { today: todayWib, tomorrow: tomorrowWib };
 }
 
 export function isTodayOrTomorrowTrip(trip: FieldTrip): boolean {
-  const { today, tomorrow } = getTodayTomorrowJakarta();
+  const { todayWib, tomorrowWib } = getTodayAndTomorrowWib();
   const candidates = [
     trip.date,
+    (trip.schedule as (Schedule & { schedule_date?: string }) | undefined)?.schedule_date,
     trip.schedule?.deliveryDate,
     trip.schedule?.departureDate
   ]
-    .map(v => String(v || '').match(/^\d{4}-\d{2}-\d{2}/)?.[0] || '')
+    .map(v => formatWibDateIso(v))
     .filter(Boolean);
-  return candidates.some(d => d === today || d === tomorrow);
+  return candidates.some(d => d === todayWib || d === tomorrowWib);
 }
 
-export const isCompleted = (t: FieldTrip): boolean =>
-  t.phase === 'returned' ||
-  Boolean(t.returnedAt) ||
-  String(t.schedule?.status || '').toLowerCase() === 'delivered';
+export const isCompleted = (t: FieldTrip): boolean => {
+  const st = String(t.schedule?.status || (t.schedule as any)?.trip_status || '').trim().toLowerCase();
+  return (
+    t.phase === 'returned' ||
+    Boolean(t.returnedAt) ||
+    st === 'delivered' ||
+    st === 'terkirim' ||
+    st === 'completed' ||
+    st === 'selesai' ||
+    st === 'returned' ||
+    st === 'cancelled'
+  );
+};
 export const tripPhaseLabel = (t: FieldTrip): string => isCompleted(t) ? 'Selesai' : t.phase === 'going' ? 'Dalam perjalanan' : 'Belum berangkat';
 
 export function freshGps(): Promise<{ latitude: number; longitude: number; accuracy: number }> {

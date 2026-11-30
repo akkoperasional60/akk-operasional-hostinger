@@ -61,6 +61,7 @@ import {
 } from '../services/formKirimStore';
 import { getAreaScheduleTiming } from '../utils/areaScheduleRules';
 import { listenCrewChanged } from './crew/crewApi';
+import { canEdit } from '../utils/rbac';
 
 export type DateFilterMode = 'single_date' | 'this_week' | 'this_month' | 'all';
 
@@ -135,11 +136,24 @@ export const DriverReportsManagement: React.FC = () => {
     );
   }, [currentUser]);
 
-  // Role authorization: Hapus laporan HANYA berlaku untuk role Super Admin
+  // Role authorization: Hapus laporan umum khusus Super Admin; hapus jadwal/shift Check-In & Check-Out untuk Super Admin & Admin Jadwal
   const isSuperAdmin = useMemo(() => {
     const r = String(currentUser?.role || '').toLowerCase().trim().replace(/[\s_-]+/g, '');
     return r === 'superadmin';
   }, [currentUser]);
+
+  const canManageCheckinDelete = useMemo(() => {
+    const r = String(currentUser?.role || '').toLowerCase().trim().replace(/[\s_-]+/g, '');
+    return (
+      isSuperAdmin ||
+      r === 'admin' ||
+      r === 'spvlogistik' ||
+      r === 'dispatcher' ||
+      r === 'operasional' ||
+      r === 'pengiriman' ||
+      canEdit(currentUser, 'schedules')
+    );
+  }, [isSuperAdmin, currentUser]);
 
   const [storeTick, setStoreTick] = useState(0);
   useEffect(() => {
@@ -395,16 +409,18 @@ export const DriverReportsManagement: React.FC = () => {
   const [solutionText, setSolutionText] = useState<string>('');
   const [solutionStatus, setSolutionStatus] = useState<'follow_up' | 'verified' | 'resolved'>('resolved');
 
-  // Super Admin Delete Confirmation Modal State
+  // Delete Confirmation Modal State
   const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<{
     id: string;
     shiftId?: string;
+    scheduleId?: string;
     driverName: string;
     plateNumber: string;
     areaName: string;
     date?: string;
     label: string;
     isShiftRecord?: boolean;
+    isScheduledOnly?: boolean;
     formKirimGpsTarget?: {
       formKirimId: string;
       itemIds: string[];
@@ -843,10 +859,18 @@ export const DriverReportsManagement: React.FC = () => {
     setSolutionModalReport(null);
   };
 
-  const handleConfirmDeleteReport = () => {
+  const handleConfirmDeleteReport = async () => {
     if (!deleteConfirmTarget) return;
-    if (!isSuperAdmin) {
-      addNotification('sla_warning', 'Akses Dibatasi', 'Fitur hapus laporan hanya diizinkan untuk Super Admin.');
+    const isCheckinOrScheduleDelete = Boolean(
+      deleteConfirmTarget.isScheduledOnly || deleteConfirmTarget.isShiftRecord
+    );
+    const hasDeletePermission = isCheckinOrScheduleDelete ? canManageCheckinDelete : isSuperAdmin;
+    if (!hasDeletePermission) {
+      addNotification(
+        'sla_warning',
+        'Akses Dibatasi',
+        'Anda tidak memiliki izin untuk menghapus data ini.'
+      );
       setDeleteConfirmTarget(null);
       return;
     }
@@ -860,9 +884,56 @@ export const DriverReportsManagement: React.FC = () => {
       addNotification(
         'schedule',
         'Riwayat GPS Form Kirim Dihapus',
-        `Riwayat GPS ${deleteConfirmTarget.label} (${deleteConfirmTarget.driverName} • ${deleteConfirmTarget.plateNumber}) telah dihapus oleh Super Admin.`
+        `Riwayat GPS ${deleteConfirmTarget.label} (${deleteConfirmTarget.driverName} • ${deleteConfirmTarget.plateNumber}) telah dihapus.`
       );
       setDeleteConfirmTarget(null);
+      return;
+    }
+
+    const targetScheduleId =
+      deleteConfirmTarget.scheduleId ||
+      (deleteConfirmTarget.id.startsWith('sched-')
+        ? deleteConfirmTarget.id.slice('sched-'.length)
+        : '');
+
+    if (deleteConfirmTarget.isScheduledOnly && targetScheduleId) {
+      try {
+        const res = await fetch(`/api/schedules/${encodeURIComponent(targetScheduleId)}`, {
+          method: 'DELETE',
+          credentials: 'include',
+          headers: logisticsStore.buildSessionAuthHeaders({ 'Content-Type': 'application/json' })
+        });
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => ({}));
+          throw new Error(errJson?.error || 'Gagal menghapus jadwal pengiriman dari server');
+        }
+        logisticsStore.deleteSchedule(targetScheduleId);
+        // Bersihkan juga shift/laporan presensi yang mungkin tertaut ke jadwal ini
+        driverShiftService
+          .getShifts()
+          .filter(
+            s =>
+              (s as any).scheduleId === targetScheduleId ||
+              s.id === `SHF-CREW-${targetScheduleId}`
+          )
+          .forEach(s => driverShiftService.deleteShift(s.id, s.driverName, s.date));
+
+        loadReports();
+        setStoreTick(t => t + 1);
+        addNotification(
+          'schedule',
+          'Jadwal Berhasil Dihapus',
+          `Jadwal ${deleteConfirmTarget.driverName} (${deleteConfirmTarget.plateNumber} • ${deleteConfirmTarget.areaName}) telah dihapus permanen.`
+        );
+      } catch (err: any) {
+        addNotification(
+          'sla_warning',
+          'Gagal Menghapus Jadwal',
+          err?.message || 'Terjadi kendala saat menghapus jadwal kiriman.'
+        );
+      } finally {
+        setDeleteConfirmTarget(null);
+      }
       return;
     }
 
@@ -871,7 +942,6 @@ export const DriverReportsManagement: React.FC = () => {
       driverReportService.deleteReport(deleteConfirmTarget.shiftId);
     }
     if (deleteConfirmTarget.isShiftRecord) {
-      // Hapus juga semua laporan presensi_shift yang cocok dengan kru & tanggal yang sama agar tidak muncul kembali
       reports
         .filter(
           r =>
@@ -896,7 +966,7 @@ export const DriverReportsManagement: React.FC = () => {
     addNotification(
       'schedule',
       'Laporan Berhasil Dihapus',
-      `Laporan ${deleteConfirmTarget.label} (${deleteConfirmTarget.driverName} • ${deleteConfirmTarget.plateNumber}) telah dihapus oleh Super Admin.`
+      `Laporan ${deleteConfirmTarget.label} (${deleteConfirmTarget.driverName} • ${deleteConfirmTarget.plateNumber}) telah dihapus.`
     );
     setDeleteConfirmTarget(null);
   };
@@ -1400,8 +1470,14 @@ export const DriverReportsManagement: React.FC = () => {
       const targetDepartureLabel = `${formatMinutesHHMM(targetDepMinutes)} WIB`;
       const targetReturnLabel = `${formatMinutesHHMM(targetArrMinutes)} WIB`;
 
+      const resolvedStatus: CheckinRow['status'] =
+        base.status === 'selesai_shift' || matchedSchedule?.status === 'delivered'
+          ? 'selesai_shift'
+          : base.status;
+
       return {
         ...base,
+        status: resolvedStatus,
         scheduleId: base.scheduleId || matchedSchedule?.id,
         trackingNumber: base.trackingNumber || matchedSchedule?.trackingNumber,
         plateNumber: resolvedPlate,
@@ -1804,7 +1880,7 @@ export const DriverReportsManagement: React.FC = () => {
                     item.checkoutTime,
                     `"${item.checkoutPunctuality.label}"`,
                     item.status === 'selesai_shift'
-                      ? 'Selesai Shift'
+                      ? 'Sudah Terkirim'
                       : item.status === 'sedang_bertugas'
                       ? 'Sedang Bertugas'
                       : 'Terjadwal / Belum Berangkat'
@@ -1913,13 +1989,13 @@ export const DriverReportsManagement: React.FC = () => {
             >
               <div>
                 <span className="text-sm font-semibold text-emerald-700 dark:text-emerald-400 block">
-                  Selesai Shift
+                  Sudah Terkirim
                 </span>
                 <div className="text-3xl font-bold text-emerald-600 dark:text-emerald-400 font-mono tabular-nums mt-1.5">
                   {checkinCheckoutSummary.counts.selesaiShift}
                 </div>
                 <span className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 block">
-                  Check-In &amp; Check-Out lengkap
+                  Kiriman selesai &amp; kembali ke gudang
                 </span>
               </div>
               <div className="w-11 h-11 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0">
@@ -1949,7 +2025,7 @@ export const DriverReportsManagement: React.FC = () => {
               <option value="all">Semua Status ({checkinCheckoutSummary.counts.total})</option>
               <option value="belum_checkin">Terjadwal / Belum Berangkat ({checkinCheckoutSummary.counts.belumCheckin})</option>
               <option value="sedang_bertugas">Sedang Bertugas ({checkinCheckoutSummary.counts.sedangBertugas})</option>
-              <option value="selesai_shift">Selesai Shift ({checkinCheckoutSummary.counts.selesaiShift})</option>
+              <option value="selesai_shift">Sudah Terkirim ({checkinCheckoutSummary.counts.selesaiShift})</option>
             </select>
           </div>
 
@@ -1969,13 +2045,13 @@ export const DriverReportsManagement: React.FC = () => {
                     <th className="py-3.5 px-4 text-center">Waktu Tiba</th>
                     <th className="py-3.5 px-4 text-center">Ketepatan Waktu &amp; Selisih</th>
                     <th className="py-3.5 px-4 text-center">Status Shift</th>
-                    {isSuperAdmin && <th className="py-3.5 px-4 text-center">Tindakan</th>}
+                    {canManageCheckinDelete && <th className="py-3.5 px-4 text-center">Tindakan</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {checkinCheckoutList.length === 0 ? (
                     <tr>
-                      <td colSpan={isSuperAdmin ? 11 : 10} className="py-12 text-center text-sm text-slate-500">
+                      <td colSpan={canManageCheckinDelete ? 11 : 10} className="py-12 text-center text-sm text-slate-500">
                         Belum ada data laporan Check-In &amp; Check-Out kru pengiriman.
                       </td>
                     </tr>
@@ -2117,7 +2193,7 @@ export const DriverReportsManagement: React.FC = () => {
                         <td className="py-3.5 px-4 text-center whitespace-nowrap">
                           {item.status === 'selesai_shift' ? (
                             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[13px] font-bold bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30">
-                              <CheckCircle2 className="w-3.5 h-3.5" /> Selesai Shift
+                              <CheckCircle2 className="w-3.5 h-3.5" /> Sudah Terkirim
                             </span>
                           ) : item.status === 'sedang_bertugas' ? (
                             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[13px] font-bold bg-amber-50 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30">
@@ -2129,34 +2205,37 @@ export const DriverReportsManagement: React.FC = () => {
                             </span>
                           )}
                         </td>
-                        {isSuperAdmin && (
+                        {canManageCheckinDelete && (
                           <td className="py-3.5 px-4 text-center whitespace-nowrap">
-                            {item.isScheduledOnly ? (
-                              <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700 text-xs font-semibold">
-                                Dari Jadwal
-                              </span>
-                            ) : (
+                            <div className="inline-flex items-center justify-center gap-1.5">
+                              {item.isScheduledOnly && (
+                                <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-xs font-semibold">
+                                  Dari Jadwal
+                                </span>
+                              )}
                               <button
                                 type="button"
                                 onClick={() =>
                                   setDeleteConfirmTarget({
                                     id: item.id,
                                     shiftId: item.shiftId,
+                                    scheduleId: item.scheduleId || (item.id.startsWith('sched-') ? item.id.slice('sched-'.length) : undefined),
                                     driverName: item.driverName,
                                     plateNumber: formatPlateWithInitial(item.plateNumber),
                                     areaName: item.areaName,
                                     date: item.date,
-                                    label: 'Presensi Check-In / Check-Out',
-                                    isShiftRecord: true
+                                    label: item.isScheduledOnly ? 'Jadwal & Shift Kiriman' : 'Presensi Check-In / Check-Out',
+                                    isShiftRecord: !item.isScheduledOnly,
+                                    isScheduledOnly: Boolean(item.isScheduledOnly)
                                   })
                                 }
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 dark:text-rose-400 hover:text-white border border-rose-200 dark:border-rose-500/35 hover:border-rose-600 text-xs font-bold transition cursor-pointer"
-                                title="Hapus Data Check-In/Out (Khusus Super Admin)"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-600 hover:text-white hover:border-rose-600 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30 dark:hover:bg-rose-600 dark:hover:text-white text-xs font-semibold transition cursor-pointer"
+                                title={item.isScheduledOnly ? 'Hapus Jadwal Kiriman' : 'Hapus Data Check-In/Out'}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                                 <span>Hapus</span>
                               </button>
-                            )}
+                            </div>
                           </td>
                         )}
                       </tr>
@@ -3801,68 +3880,73 @@ export const DriverReportsManagement: React.FC = () => {
         </div>
       )}
 
-      {/* 🗑️ MODAL KONFIRMASI HAPUS LAPORAN (KHUSUS SUPER ADMIN) */}
-      {deleteConfirmTarget && isSuperAdmin && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="bg-slate-900 border border-rose-500/40 rounded-2xl max-w-md w-full overflow-hidden shadow-2xl">
-            <div className="p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
+      {/* 🗑️ MODAL KONFIRMASI HAPUS (FLAT MODERN CLEAN DESIGN) */}
+      {deleteConfirmTarget &&
+        (deleteConfirmTarget.isScheduledOnly || deleteConfirmTarget.isShiftRecord
+          ? canManageCheckinDelete
+          : isSuperAdmin) && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-md w-full overflow-hidden">
+            <div className="p-4 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-rose-500/20 border border-rose-500/30 flex items-center justify-center text-rose-400 shrink-0">
+                <div className="w-9 h-9 rounded-lg bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 flex items-center justify-center text-rose-600 dark:text-rose-400 shrink-0">
                   <Trash2 className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-black text-white">
-                    Hapus Laporan {deleteConfirmTarget.label}
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Hapus {deleteConfirmTarget.label}
                   </h3>
-                  <p className="text-[10px] font-bold text-rose-400 uppercase tracking-wider">
-                    Otorisasi Khusus Super Admin
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Konfirmasi penghapusan permanen
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setDeleteConfirmTarget(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="p-4 space-y-3 text-xs">
-              <p className="text-slate-300 leading-relaxed">
-                Apakah Anda yakin ingin menghapus data laporan ini secara permanen dari sistem?
+              <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                {deleteConfirmTarget.isScheduledOnly
+                  ? 'Apakah Anda yakin ingin menghapus jadwal kiriman ini secara permanen dari daftar jadwal & Check-In/Out?'
+                  : 'Apakah Anda yakin ingin menghapus data presensi/laporan ini secara permanen dari sistem?'}
               </p>
-              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400">Kru Pengiriman:</span>
-                  <span className="font-bold text-white">{deleteConfirmTarget.driverName}</span>
+              <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-3 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">Kru Pengiriman:</span>
+                  <span className="font-bold text-slate-900 dark:text-white">{deleteConfirmTarget.driverName}</span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400">Armada:</span>
-                  <span className="font-mono font-bold text-amber-300">{deleteConfirmTarget.plateNumber}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">Armada:</span>
+                  <span className="font-mono font-bold text-blue-600 dark:text-blue-400">{deleteConfirmTarget.plateNumber}</span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400">Area / Lokasi:</span>
-                  <span className="font-semibold text-slate-200 truncate max-w-[200px]">{deleteConfirmTarget.areaName}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">Area / Lokasi:</span>
+                  <span className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[200px]">{deleteConfirmTarget.areaName}</span>
                 </div>
               </div>
             </div>
 
-            <div className="p-3.5 bg-slate-950 border-t border-slate-800 flex items-center justify-end gap-2">
+            <div className="p-3.5 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setDeleteConfirmTarget(null)}
-                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs transition cursor-pointer"
+                className="px-3.5 py-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-slate-700 dark:text-slate-200 font-semibold text-xs transition cursor-pointer"
               >
                 Batal
               </button>
               <button
                 type="button"
-                onClick={handleConfirmDeleteReport}
-                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs flex items-center gap-1.5 shadow-md shadow-rose-600/20 transition cursor-pointer active:scale-95"
+                onClick={() => void handleConfirmDeleteReport()}
+                className="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>Ya, Hapus Laporan</span>
+                <span>Ya, Hapus Permanen</span>
               </button>
             </div>
           </div>

@@ -7,6 +7,13 @@ import { canEdit } from '../utils/rbac';
 import type { Crew, Schedule, UserProfile } from '../types';
 import { getAuthHeaders } from './crew/crewModel';
 import { notifyCrewChanged } from './crew/crewApi';
+import {
+  FlatFleetSelect,
+  FlatSelect,
+  SearchableCrewSelect,
+  type FlatFleetOption
+} from './ui/FlatDropdowns';
+import { getTodayAndTomorrowWib } from '../utils/wibDate';
 
 const QA_EVENT = 'akk-qa-kiriman-updated';
 const CUSTOM_AREA_VALUE = '__manual__';
@@ -51,11 +58,11 @@ const SCHEDULE_AREA_LIST = [
 
 type QaTrip = {id:string;branchId:string;area:string;fleetLabel:string;date:string;departureTime:string;
   driver:{id:string;name:string}|null;helper:{id:string;name:string}|null;createdAt:string};
-const todayJakarta = (): string => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
+const todayJakarta = (): string => getTodayAndTomorrowWib().todayWib;
 
-const fieldClass = 'w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-[15px] font-medium text-slate-900 outline-none transition focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100';
+const fieldClass = 'w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-[14.5px] font-medium text-slate-900 outline-none transition focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100';
 const labelClass = 'mb-1.5 block text-[13px] font-semibold text-slate-700 dark:text-slate-300';
-const buttonClass = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-[10px] bg-blue-600 px-5 text-sm font-bold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer';
+const buttonClass = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-bold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer';
 const HOURS_24 = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
 const MINUTES_60 = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
 
@@ -66,12 +73,12 @@ const Time24Field: React.FC<{ label: string; value: string; onChange: (next: str
   return (
     <div className="block">
       <span className={labelClass}>{label} <span className="font-normal text-slate-500 dark:text-slate-400">(24 jam)</span></span>
-      <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[15px] font-semibold text-slate-900 transition focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-600/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
+      <div className="flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[14.5px] font-semibold text-slate-900 transition focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-600/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
         <select
           aria-label={`Jam ${label}`}
           value={hour}
           onChange={e => onChange(`${e.target.value}:${minute}`)}
-          className="flex-1 bg-transparent py-1 text-center text-[15px] font-bold tabular-nums text-slate-900 outline-none dark:bg-slate-900 dark:text-white"
+          className="flex-1 bg-transparent py-1 text-center text-[14.5px] font-bold tabular-nums text-slate-900 outline-none dark:bg-slate-900 dark:text-white cursor-pointer"
         >
           {HOURS_24.map(h => <option key={h} value={h}>{h}</option>)}
         </select>
@@ -80,7 +87,7 @@ const Time24Field: React.FC<{ label: string; value: string; onChange: (next: str
           aria-label={`Menit ${label}`}
           value={minute}
           onChange={e => onChange(`${hour}:${e.target.value}`)}
-          className="flex-1 bg-transparent py-1 text-center text-[15px] font-bold tabular-nums text-slate-900 outline-none dark:bg-slate-900 dark:text-white"
+          className="flex-1 bg-transparent py-1 text-center text-[14.5px] font-bold tabular-nums text-slate-900 outline-none dark:bg-slate-900 dark:text-white cursor-pointer"
         >
           {MINUTES_60.map(m => <option key={m} value={m}>{m}</option>)}
         </select>
@@ -98,7 +105,7 @@ interface Props {
 
 /**
  * Add-on inside the EXISTING AKK navigation, not a new portal. Real schedules
- * follow normal logisticsStore persistence; QA schedules are browser-only.
+ * follow normal logisticsStore persistence; QA schedules are server-isolated.
  */
 export const ShipmentScheduleWorkbench: React.FC<Props> = ({ activeTab, user }) => {
   const realCreator = activeTab === 'schedules' && user.status === 'approved' && canEdit(user, 'schedules');
@@ -280,6 +287,10 @@ export const ShipmentScheduleWorkbench: React.FC<Props> = ({ activeTab, user }) 
     if (testCreator) { await addQaTrip(); return; }
     const fleet = fleets.find(f => f.id === fleetId);
     if (!fleet) return setError('Pilih armada dari cabang yang benar.');
+    const resolvedFleetBranchId = branchStore.getFleetBranchId(fleet.id, fleet.plateNumber, fleet.initialCode, fleet.branchId);
+    if (resolvedFleetBranchId && resolvedFleetBranchId !== effectiveBranchId) {
+      return setError('Armada tidak sesuai dengan cabang yang dipilih.');
+    }
     if (driverId && helperId && driverId === helperId) return setError('Satu orang tidak boleh mengisi dua slot di kiriman yang sama.');
     if (!canEdit(user, 'schedules', undefined, effectiveBranchId)) return setError('Akun tidak punya izin membuat jadwal pada cabang ini.');
 
@@ -316,21 +327,24 @@ export const ShipmentScheduleWorkbench: React.FC<Props> = ({ activeTab, user }) 
     const isSda = effectiveBranchId === 'cab-sidoarjo';
     const originCoords: [number, number] = isSda ? [-7.4478, 112.7183] : [-8.1906, 114.3708];
     const now = new Date().toISOString();
-    const scheduleInput: Omit<Schedule, 'id' | 'createdAt'> & { branchId: string } = {
+    const lockedFleet = { ...fleet, branchId: effectiveBranchId };
+    const departureWibIso = `${departureDate}T${departureTime}:00+07:00`;
+    const returnWibIso = `${returnDate}T${returnTime}:00+07:00`;
+    const scheduleInput: Omit<Schedule, 'id' | 'createdAt'> & { branchId: string; originBranchId: string } = {
       trackingNumber: `PO-AKK-${date.replace(/-/g, '')}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
       originName: branch.warehouseName || `Gudang ${branch.name}`,
       originCoords,
       storeId: `area-${effectiveArea.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
       fleetId: fleet.id,
-      fleet,
+      fleet: lockedFleet,
       armada: fleet.initialCode || fleet.plateNumber,
       crewId: driver?.id || '',
       crew: driver,
       crewHelperId: helper?.id || undefined,
       crewHelper: helper,
       status: 'scheduled',
-      departureDate: starts.toISOString(),
-      estimatedArrival: ends.toISOString(),
+      departureDate: departureWibIso,
+      estimatedArrival: returnWibIso,
       deliveryDate: date,
       returnDate,
       departureTime,
@@ -342,16 +356,43 @@ export const ShipmentScheduleWorkbench: React.FC<Props> = ({ activeTab, user }) 
       notes: driver || helper ? 'Jadwal terbit, slot kru lain menunggu.' : 'Jadwal terbit, menunggu Driver dan Helper.',
       updatedAt: now,
       isManuallyEdited: true,
-      branchId: effectiveBranchId
+      branchId: effectiveBranchId,
+      originBranchId: effectiveBranchId
     };
     setBusy(true);
     try {
       const created = logisticsStore.addSchedule(scheduleInput);
       if (!created?.id || created.id === 'sch-readonly-blocked') throw new Error('Tidak punya izin menyimpan jadwal.');
       branchStore.setScheduleBranchId(created.id, effectiveBranchId);
+
+      // Persist immediately to dedicated POST /api/schedules so DATE(schedule_date) is stored cleanly in WIB YYYY-MM-DD
+      const serverRes = await fetch('/api/schedules', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          schedule: {
+            ...created,
+            branchId: effectiveBranchId,
+            originBranchId: effectiveBranchId,
+            cabang_id: effectiveBranchId,
+            schedule_date: date,
+            tanggal_berangkat: departureDate,
+            deliveryDate: date,
+            returnDate,
+            fleetId: fleet.id,
+            fleet: lockedFleet
+          }
+        })
+      });
+      const serverJson = await serverRes.json().catch(() => ({}));
+      if (!serverRes.ok || serverJson?.success === false) {
+        throw new Error(serverJson?.error || 'Gagal menyimpan jadwal pengiriman ke server.');
+      }
+
       window.dispatchEvent(new CustomEvent('akk-new-schedule-added', { detail: created }));
       notifyCrewChanged();
-      setNotice(`Kiriman ${created.trackingNumber} (${fleet.plateNumber}${fleet.initialCode ? ` / ${fleet.initialCode}` : ''}) diterbitkan & tersinkron ke Laporan Check-In/Out, Riwayat Kru Pengiriman, dan Data Armada.`);
+      setNotice(`Kiriman ${created.trackingNumber} (${fleet.initialCode || fleet.plateNumber}) diterbitkan & tersinkron ke Portal Driver, Laporan Check-In/Out, Riwayat Kru, dan Data Armada.`);
       setOpen(false);
       setAreaSelect(''); setCustomArea(''); setDriverId(''); setHelperId('');
       setDepartureDateEdited(false); setReturnDateEdited(false);
@@ -373,17 +414,84 @@ export const ShipmentScheduleWorkbench: React.FC<Props> = ({ activeTab, user }) 
     } catch (e) { setError(e instanceof Error ? e.message : 'Gagal menghapus jadwal.'); }
   };
 
+  const fleetOptions = useMemo<FlatFleetOption[]>(() => {
+    return fleets.map(f => {
+      const live = logisticsStore.getFleetLiveOperationalInfo(f, departureDate);
+      const initialLabel = (f.initialCode || f.plateNumber || '-').trim();
+      if (live.effectiveStatus === 'maintenance') {
+        return {
+          id: f.id,
+          initialLabel,
+          statusText: 'Servis',
+          statusTone: 'servis'
+        };
+      }
+      if (live.statusLabel === 'Kirim') {
+        return {
+          id: f.id,
+          initialLabel,
+          statusText: live.areaName ? `Kirim • ${live.areaName}` : 'Kirim',
+          statusTone: 'kirim'
+        };
+      }
+      if (live.statusLabel === 'Terjadwal') {
+        return {
+          id: f.id,
+          initialLabel,
+          statusText: live.areaName ? `Terjadwal • ${live.areaName}` : 'Terjadwal',
+          statusTone: 'terjadwal'
+        };
+      }
+      return {
+        id: f.id,
+        initialLabel,
+        statusText: 'Ready',
+        statusTone: 'ready'
+      };
+    });
+  }, [fleets, departureDate, storeTick]);
+
+  const driverCrewOptions = useMemo(() => {
+    return [...crews]
+      .filter(c => c.id !== helperId)
+      .sort((a, b) => {
+        const aDriver = !String(a.role || '').toLowerCase().includes('helper');
+        const bDriver = !String(b.role || '').toLowerCase().includes('helper');
+        if (aDriver !== bDriver) return aDriver ? -1 : 1;
+        return a.name.localeCompare(b.name, 'id');
+      })
+      .map(c => ({
+        id: c.id,
+        name: c.name,
+        roleLabel: String(c.role || '').toLowerCase().includes('helper') ? 'Helper' : 'Driver'
+      }));
+  }, [crews, helperId]);
+
+  const helperCrewOptions = useMemo(() => {
+    return [...crews]
+      .filter(c => c.id !== driverId)
+      .sort((a, b) => {
+        const aHelper = String(a.role || '').toLowerCase().includes('helper');
+        const bHelper = String(b.role || '').toLowerCase().includes('helper');
+        if (aHelper !== bHelper) return aHelper ? -1 : 1;
+        return a.name.localeCompare(b.name, 'id');
+      })
+      .map(c => ({
+        id: c.id,
+        name: c.name,
+        roleLabel: String(c.role || '').toLowerCase().includes('helper') ? 'Helper' : 'Driver'
+      }));
+  }, [crews, driverId]);
+
+  const areaOptions = useMemo(() => {
+    return [
+      ...SCHEDULE_AREA_LIST.map(item => ({ value: item, label: item })),
+      { value: CUSTOM_AREA_VALUE, label: 'Area lainnya (ketik manual)...' }
+    ];
+  }, []);
+
   if (!active || typeof document === 'undefined') return null;
   const scopedQa = qaTrips.filter(t => branches.some(b => b.id === t.branchId));
-  const picker = (name: string, value: string, onChange: (s: string) => void, options: Array<{ value: string; label: string }>, required = false) => (
-    <label className="block" key={name}>
-      <span className={labelClass}>{name}</span>
-      <select className={fieldClass} value={value} onChange={e => onChange(e.target.value)} required={required}>
-        <option value="">{required ? 'Pilih salah satu' : 'Belum ditentukan'}</option>
-        {options.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
-      </select>
-    </label>
-  );
 
   return createPortal(
     <>
@@ -402,104 +510,93 @@ export const ShipmentScheduleWorkbench: React.FC<Props> = ({ activeTab, user }) 
             </div>
             <div className="akk-ship-dialog-body">
               {testCreator && <div className="akk-ship-qa-warning"><ShieldCheck size={18}/> Data percobaan disimpan terpisah dan tersinkron antar-akun uji.</div>}
-              <form id="akk-ship-create-form" onSubmit={create} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {picker('Cabang', effectiveBranchId, setBranchId, branches.map(b => ({ value: b.id, label: b.name })), true)}
-                <label><span className={labelClass}>Tanggal kirim</span><input className={fieldClass} type="date" required value={date} onChange={e => handleDeliveryDateChange(e.target.value)}/></label>
+              <form id="akk-ship-create-form" onSubmit={create} className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                <FlatSelect
+                  label="Cabang"
+                  value={effectiveBranchId}
+                  onChange={setBranchId}
+                  options={branches.map(b => ({ value: b.id, label: b.name }))}
+                  placeholder="Pilih cabang"
+                  required
+                />
+                <label className="block">
+                  <span className={labelClass}>Tanggal kirim <span className="text-rose-500">*</span></span>
+                  <input className={fieldClass} type="date" required value={date} onChange={e => handleDeliveryDateChange(e.target.value)} />
+                </label>
                 <div className="sm:col-span-2 space-y-2">
-                  <label className="block">
-                    <span className={labelClass}>Area tujuan</span>
-                    <select className={fieldClass} value={areaSelect} onChange={e => setAreaSelect(e.target.value)} required={areaSelect !== CUSTOM_AREA_VALUE}>
-                      <option value="">Pilih area tujuan</option>
-                      {SCHEDULE_AREA_LIST.map(item => <option key={item} value={item}>{item}</option>)}
-                      <option value={CUSTOM_AREA_VALUE}>Area lainnya (ketik manual)...</option>
-                    </select>
-                  </label>
+                  <FlatSelect
+                    label="Area tujuan"
+                    value={areaSelect}
+                    onChange={setAreaSelect}
+                    options={areaOptions}
+                    placeholder="Pilih area tujuan"
+                    searchable
+                    searchPlaceholder="Ketik nama area tujuan..."
+                    required={areaSelect !== CUSTOM_AREA_VALUE}
+                  />
                   {areaSelect === CUSTOM_AREA_VALUE && (
                     <input className={fieldClass} required minLength={2} maxLength={100} value={customArea} onChange={e => setCustomArea(e.target.value)} placeholder="Tulis nama area tujuan"/>
                   )}
                 </div>
                 <div className="sm:col-span-2">
-                  {picker(
-                    'Armada',
-                    fleetId,
-                    setFleetId,
-                    fleets.map(f => {
-                      const live = logisticsStore.getFleetLiveOperationalInfo(f, departureDate);
-                      const statusTag =
-                        live.effectiveStatus === 'maintenance'
-                          ? 'Servis'
-                          : live.statusLabel === 'Terjadwal' || live.statusLabel === 'Kirim'
-                          ? `${live.statusLabel}${live.areaName ? ` • ${live.areaName}` : ''}`
-                          : 'Ready';
-                      return {
-                        value: f.id,
-                        label: `${f.plateNumber}${f.initialCode ? ` (${f.initialCode})` : ''}${f.vehicleType ? ` — ${f.vehicleType}` : ''} [${statusTag}]`
-                      };
-                    }),
-                    !testCreator
-                  )}
+                  <FlatFleetSelect
+                    label="Armada"
+                    value={fleetId}
+                    options={fleetOptions}
+                    onChange={setFleetId}
+                    placeholder="Pilih inisial armada..."
+                    required={!testCreator}
+                  />
                 </div>
-                <label><span className={labelClass}>Tanggal berangkat</span><input className={fieldClass} type="date" required value={departureDate} onChange={e => { setDepartureDateEdited(true); setDepartureDate(e.target.value); }}/></label>
+                <label className="block">
+                  <span className={labelClass}>Tanggal berangkat <span className="text-rose-500">*</span></span>
+                  <input className={fieldClass} type="date" required value={departureDate} onChange={e => { setDepartureDateEdited(true); setDepartureDate(e.target.value); }}/>
+                </label>
                 <Time24Field label="Target Berangkat" value={departureTime} onChange={setDepartureTime} />
-                <label><span className={labelClass}>Tanggal pulang</span><input className={fieldClass} type="date" required value={returnDate} onChange={e => { setReturnDateEdited(true); setReturnDate(e.target.value); }}/></label>
+                <label className="block">
+                  <span className={labelClass}>Tanggal pulang <span className="text-rose-500">*</span></span>
+                  <input className={fieldClass} type="date" required value={returnDate} onChange={e => { setReturnDateEdited(true); setReturnDate(e.target.value); }}/>
+                </label>
                 <Time24Field label="Target Pulang" value={returnTime} onChange={setReturnTime} />
                 {!testCreator && <div className="sm:col-span-2 akk-ship-crew-picker">
                   <strong className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white"><Users size={18} className="text-blue-600"/> Slot kru <span className="text-xs font-normal text-slate-500 dark:text-slate-400">(boleh kosong)</span></strong>
                   <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {picker(
-                      'Driver',
-                      driverId,
-                      setDriverId,
-                      [...crews]
-                        .filter(c => c.id !== helperId)
-                        .sort((a, b) => {
-                          const aDriver = !String(a.role || '').toLowerCase().includes('helper');
-                          const bDriver = !String(b.role || '').toLowerCase().includes('helper');
-                          if (aDriver !== bDriver) return aDriver ? -1 : 1;
-                          return a.name.localeCompare(b.name, 'id');
-                        })
-                        .map(c => ({
-                          value: c.id,
-                          label: `${c.name} (${String(c.role || '').toLowerCase().includes('helper') ? 'Helper' : 'Driver'})`
-                        }))
-                    )}
-                    {picker(
-                      'Helper',
-                      helperId,
-                      setHelperId,
-                      [...crews]
-                        .filter(c => c.id !== driverId)
-                        .sort((a, b) => {
-                          const aHelper = String(a.role || '').toLowerCase().includes('helper');
-                          const bHelper = String(b.role || '').toLowerCase().includes('helper');
-                          if (aHelper !== bHelper) return aHelper ? -1 : 1;
-                          return a.name.localeCompare(b.name, 'id');
-                        })
-                        .map(c => ({
-                          value: c.id,
-                          label: `${c.name} (${String(c.role || '').toLowerCase().includes('helper') ? 'Helper' : 'Driver'})`
-                        }))
-                    )}
+                    <SearchableCrewSelect
+                      label="Driver"
+                      value={driverId}
+                      options={driverCrewOptions}
+                      onChange={setDriverId}
+                      emptyLabel="Belum ditentukan"
+                      searchPlaceholder="Ketik nama Driver..."
+                    />
+                    <SearchableCrewSelect
+                      label="Helper"
+                      value={helperId}
+                      options={helperCrewOptions}
+                      onChange={setHelperId}
+                      emptyLabel="Belum ditentukan"
+                      searchPlaceholder="Ketik nama Helper..."
+                    />
                   </div>
-                  <p className="mt-2.5 text-[13px] leading-relaxed text-slate-600 dark:text-slate-400">Boleh dikosongkan. Jadwal terbit otomatis menjadi sumber target jam berangkat/pulang &amp; nomor kendaraan di Laporan Check-In/Out serta Riwayat Kru Pengiriman.</p>
+                  <p className="mt-2.5 text-[13px] leading-relaxed text-slate-600 dark:text-slate-400">Boleh dikosongkan. Jadwal terbit otomatis menjadi sumber target jam berangkat/pulang &amp; armada di Laporan Check-In/Out serta Riwayat Kru Pengiriman.</p>
                 </div>}
                 {!testCreator && (effectiveArea || fleetId) && (() => {
                   const selFleet = fleets.find(f => f.id === fleetId);
                   const selDriver = crews.find(c => c.id === driverId);
                   const selHelper = crews.find(c => c.id === helperId);
                   return (
-                    <div className="sm:col-span-2 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-sm text-slate-800 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-slate-200">
-                      <div className="font-bold text-blue-700 dark:text-blue-300 text-xs uppercase tracking-wider mb-1">
+                    <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-800 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200">
+                      <div className="font-bold text-blue-600 dark:text-blue-400 text-xs uppercase tracking-wider mb-1">
                         Ringkasan Target Kiriman Terintegrasi
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13.5px]">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13.5px]">
                         <span><strong className="text-slate-900 dark:text-white">{effectiveArea || 'Area belum dipilih'}</strong></span>
                         <span className="text-slate-400">•</span>
-                        <span className="font-mono font-bold text-slate-900 dark:text-white">
-                          {selFleet ? `${selFleet.plateNumber}${selFleet.initialCode ? ` (${selFleet.initialCode})` : ''}` : 'Armada belum dipilih'}
+                        <span className="font-bold text-slate-900 dark:text-white">
+                          {selFleet ? (selFleet.initialCode || selFleet.plateNumber) : 'Armada belum dipilih'}
                         </span>
                         <span className="text-slate-400">•</span>
-                        <span className="font-mono font-semibold text-blue-700 dark:text-blue-300">
+                        <span className="font-mono font-semibold tabular-nums text-blue-600 dark:text-blue-400">
                           {departureDate} ({departureTime}–{returnTime} WIB)
                         </span>
                         {(selDriver || selHelper) && (

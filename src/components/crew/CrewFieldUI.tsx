@@ -20,8 +20,11 @@ export const REPORT_ICONS: Record<WorkAction, typeof Fuel> = {
 };
 export function shortDate(date: string) {
   if (!date) return '-';
-  const value = new Date(`${date}T12:00:00`);
-  return Number.isNaN(value.getTime()) ? safeDate(date) : value.toLocaleDateString('id-ID', {day: 'numeric', month: 'short'});
+  const cleanIso = String(date).trim().slice(0, 10);
+  const value = /^\d{4}-\d{2}-\d{2}$/.test(cleanIso) ? new Date(`${cleanIso}T12:00:00+07:00`) : new Date(date);
+  return Number.isNaN(value.getTime())
+    ? safeDate(date)
+    : value.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', timeZone: 'Asia/Jakarta' });
 }
 export function initials(name: string) {
   return String(name || 'A').trim().split(/\s+/).slice(0, 2).map(s => s[0]?.toUpperCase()).join('') || 'A';

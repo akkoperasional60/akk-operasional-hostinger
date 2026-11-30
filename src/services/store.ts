@@ -1,3 +1,4 @@
+import { formatWibDateIso, getTodayAndTomorrowWib } from '../utils/wibDate';
 import {
   Fleet,
   Crew,
@@ -5497,49 +5498,22 @@ class LogisticsStore {
   }
 
   public getWibTodayIso(): string {
-    const now = new Date();
-    const wibMs = now.getTime() + 7 * 60 * 60 * 1000;
-    return new Date(wibMs).toISOString().slice(0, 10);
+    return getTodayAndTomorrowWib().todayWib;
   }
 
   public getScheduleCalendarIso(sch: Schedule): string {
-    const toLocalWibIso = (raw?: string): string => {
-      if (!raw) return '';
-      const s = String(raw).trim();
-      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
-      // Extract YYYY-MM-DD directly when +07:00 or plain ISO date prefix exists
-      if (/^\d{4}-\d{2}-\d{2}T/.test(s) && s.includes('+07:00')) return s.slice(0, 10);
-      const d = new Date(s);
-      if (!isNaN(d.getTime())) {
-        return new Date(d.getTime() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
-      }
-      return s.slice(0, 10);
-    };
-
-    const depIso = toLocalWibIso(sch.deliveryDate || sch.departureDate);
-    const retIso = toLocalWibIso(sch.returnDate || sch.estimatedArrival);
+    const depIso = formatWibDateIso(sch.deliveryDate || sch.departureDate);
+    const retIso = formatWibDateIso(sch.returnDate || sch.estimatedArrival);
     if (retIso && depIso && retIso > depIso) {
       return retIso;
     }
-    return depIso || retIso || toLocalWibIso(sch.createdAt);
+    return depIso || retIso || formatWibDateIso(sch.createdAt);
   }
 
   public doesScheduleCoverDate(sch: Schedule, targetIso: string): boolean {
     if (!targetIso) return false;
-    const toIso = (raw?: string): string => {
-      if (!raw) return '';
-      const s = String(raw).trim();
-      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
-      if (/^\d{4}-\d{2}-\d{2}T/.test(s) && s.includes('+07:00')) return s.slice(0, 10);
-      const d = new Date(s);
-      if (!isNaN(d.getTime())) {
-        return new Date(d.getTime() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
-      }
-      return s.slice(0, 10);
-    };
-
-    const depIso = toIso(sch.deliveryDate || sch.departureDate);
-    const retIso = toIso(sch.returnDate || sch.estimatedArrival) || depIso;
+    const depIso = formatWibDateIso(sch.deliveryDate || sch.departureDate);
+    const retIso = formatWibDateIso(sch.returnDate || sch.estimatedArrival) || depIso;
     const calIso = this.getScheduleCalendarIso(sch);
 
     if (calIso === targetIso || depIso === targetIso || retIso === targetIso) return true;

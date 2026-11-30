@@ -2,6 +2,7 @@ import { logisticsStore } from './store';
 import { Schedule, RetailStore, Fleet, Crew } from '../types';
 import { ParsedSheetTrip } from './googleSheetsApiService';
 import { standardizeAreaName } from '../utils/areaNormalizer';
+import { formatWibDateIso } from '../utils/wibDate';
 
 export type ValidationStatus = 
   | 'valid' 
@@ -297,7 +298,7 @@ export const scheduleImportValidator = {
    */
   validatePoNumber(rawPo: string | undefined, defaultDate: Date, armada: string, seqIdx: number): { poNumber: string; isValid: boolean; error?: string } {
     const cleanArmada = (armada || 'FLT').replace(/[^A-Za-z0-9]/g, '').toUpperCase() || 'FLT';
-    const dateStamp = defaultDate.toISOString().substring(0, 10).replace(/-/g, '');
+    const dateStamp = (formatWibDateIso(defaultDate) || '').replace(/-/g, '');
     const defaultGenerated = `PO-AKK-${dateStamp}-${cleanArmada}-${String(seqIdx + 1).padStart(3, '0')}`;
 
     if (!rawPo || rawPo.trim() === '' || rawPo.trim() === '-' || rawPo.trim().toUpperCase() === 'N/A') {
@@ -414,28 +415,20 @@ export const scheduleImportValidator = {
         });
       }
 
-      // 2. Date Validation
+      // 2. Date Validation (Pure WIB calendar date without UTC shift)
       const { date: parsedDate, error: dateError } = this.parseDate(trip.dateStr, defaultDate);
-      let depDateIso = defaultDate.toISOString();
-      let arrDateIso = new Date(defaultDate.getTime() + 8.5 * 3600000).toISOString();
-      let dateDisplay = defaultDate.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
       const effectiveDateForKey = parsedDate || defaultDate;
       const localDateKey = `${effectiveDateForKey.getFullYear()}-${String(effectiveDateForKey.getMonth() + 1).padStart(2, '0')}-${String(effectiveDateForKey.getDate()).padStart(2, '0')}`;
+      const depDateIso = `${localDateKey}T07:30:00+07:00`;
+      const arrDateIso = `${localDateKey}T16:00:00+07:00`;
+      const dateDisplay = effectiveDateForKey.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
 
       if (dateError || !parsedDate) {
-        depDateIso = defaultDate.toISOString();
-        arrDateIso = new Date(defaultDate.getTime() + 8.5 * 3600000).toISOString();
-        dateDisplay = defaultDate.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
         issues.push({
           severity: 'warning',
           field: 'date',
           message: `Tanggal disesuaikan otomatis ke ${dateDisplay}.`
         });
-      } else {
-        depDateIso = parsedDate.toISOString();
-        const arr = new Date(parsedDate.getTime() + 8.5 * 3600000);
-        arrDateIso = arr.toISOString();
-        dateDisplay = parsedDate.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
       }
 
       // 3. PO / Tracking Number Validation
@@ -721,12 +714,15 @@ export const scheduleImportValidator = {
               return;
             }
 
+            const pureDayKey = formatWibDateIso(item.departureDateIso);
             itemsToUpdate.push({
               id: existing.id,
               data: {
                 trackingNumber: item.poNumber,
                 departureDate: item.departureDateIso,
                 estimatedArrival: item.estimatedArrivalIso,
+                deliveryDate: pureDayKey || existing.deliveryDate,
+                returnDate: pureDayKey || existing.returnDate,
                 fleetId: matchedFleet ? matchedFleet.id : existing.fleetId,
                 fleet: matchedFleet || existing.fleet,
                 crewId: matchedDriver ? matchedDriver.id : existing.crewId,
@@ -753,6 +749,7 @@ export const scheduleImportValidator = {
       }
 
       // 3. Add fresh new schedule item (Tambahan data)
+      const pureDayKey = formatWibDateIso(item.departureDateIso);
       const scheduleData: Schedule = {
         id: `sch-import-${Date.now()}-${Math.floor(Math.random() * 9000 + 1000)}-${item.index}`,
         trackingNumber: item.poNumber,
@@ -772,6 +769,8 @@ export const scheduleImportValidator = {
         status: 'scheduled',
         departureDate: item.departureDateIso,
         estimatedArrival: item.estimatedArrivalIso,
+        deliveryDate: pureDayKey,
+        returnDate: pureDayKey,
         cargoDescription: `Karton Box & Sheet Kemasan - Area ${effectiveAreaName}`,
         cargoWeightTon: isBaliLuarPulau ? 4.5 : 2.5,
         isInterIsland: isBaliLuarPulau,

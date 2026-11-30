@@ -86,6 +86,9 @@ import { QuickCreateAreaModal } from './QuickCreateAreaModal';
 import { QuickCreateCrewModal } from './QuickCreateCrewModal';
 import { AreaAutoMappingSection } from './AreaAutoMappingSection';
 import { CrewAutoMappingSection } from './CrewAutoMappingSection';
+import { driverShiftService } from '../services/driverShiftService';
+import { driverReportService, getLocalDateStr } from '../services/driverReportService';
+import { listenCrewChanged } from './crew/crewApi';
 
 const FLEET_SPEC_MAP: Record<string, { model: string; category: string }> = {
   'DS1': { model: 'Isuzu Giga CDD Long', category: 'Luar Kota (Bali Spec)' },
@@ -2457,9 +2460,14 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
         backupTargetName: previousCrewName,
         cargoDescription: 'Karton Box Pengiriman AKK',
         cargoWeightTon: 1.2,
-        departureDate: `${dateIsoStr}T07:30:00`,
-        returnDate: `${dateIsoStr}T16:00:00`,
-        estimatedArrival: '16:00 WIB',
+        departureDate: `${dateIsoStr}T07:30:00+07:00`,
+        deliveryDate: dateIsoStr,
+        returnDate: dateIsoStr,
+        departureTime: '07:30',
+        targetReturnTime: '16:00',
+        estimatedArrival: `${dateIsoStr}T16:00:00+07:00`,
+        branchId: matchedFleet?.branchId || 'cab-banyuwangi',
+        originBranchId: matchedFleet?.branchId || 'cab-banyuwangi',
         status: 'scheduled',
         isManuallyEdited: true
       });
@@ -2837,8 +2845,13 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
       .catch(err => console.warn('[Database Persistence Load Error]', err));
   }, []);
 
+  const [shiftSyncTick, setShiftSyncTick] = useState(0);
+
   // Keep weeks and store in sync whenever selectedYear, selectedMonth changes or store updates
   useEffect(() => {
+    void driverShiftService.syncFromServer().then(() => setShiftSyncTick(t => t + 1)).catch(() => {});
+    void driverReportService.syncWithServer(false).then(() => setShiftSyncTick(t => t + 1)).catch(() => {});
+
     const effectiveMonth = selectedMonth === -1 ? new Date().getMonth() : selectedMonth;
     const storeSchedules = logisticsStore.getSchedules();
     const weeksFromStore = convertSchedulesToAdminWeeks(storeSchedules, selectedYear, effectiveMonth);
@@ -2868,13 +2881,33 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
       setWeeks(updatedWeeks);
     };
 
+    const handleCrewShiftRefresh = () => {
+      setShiftSyncTick(t => t + 1);
+    };
+
+    let crewEvtTimer: number | null = null;
+    const unsubCrew = listenCrewChanged(() => {
+      if (crewEvtTimer) window.clearTimeout(crewEvtTimer);
+      crewEvtTimer = window.setTimeout(() => {
+        void logisticsStore.hydrateOperationalDataFromHostinger(true).then(() => refreshWeeksFromStore());
+        void driverShiftService.syncFromServer().then(() => setShiftSyncTick(t => t + 1));
+        void driverReportService.syncWithServer(true).then(() => setShiftSyncTick(t => t + 1));
+      }, 280);
+    });
+
     const unsubscribe = logisticsStore.subscribe(refreshWeeksFromStore);
     window.addEventListener('akk-portal-schedule-updated', refreshWeeksFromStore);
+    window.addEventListener('driver-shift-updated', handleCrewShiftRefresh);
+    window.addEventListener('driver-report-updated', handleCrewShiftRefresh);
     window.addEventListener('storage', refreshWeeksFromStore);
 
     return () => {
+      if (crewEvtTimer) window.clearTimeout(crewEvtTimer);
+      unsubCrew();
       unsubscribe();
       window.removeEventListener('akk-portal-schedule-updated', refreshWeeksFromStore);
+      window.removeEventListener('driver-shift-updated', handleCrewShiftRefresh);
+      window.removeEventListener('driver-report-updated', handleCrewShiftRefresh);
       window.removeEventListener('storage', refreshWeeksFromStore);
     };
   }, [selectedYear, selectedMonth]);
@@ -3426,6 +3459,8 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
         trackingNumber: `PO-AKK-${targetYr}${monthPadded}${dayPadded}-${resolvedArmadaCode}-${Date.now().toString().slice(-4)}`,
         originName: modalOriginWarehouse,
         originCoords: modalOriginCoords,
+        branchId: modalBranchId,
+        originBranchId: modalBranchId,
         storeId: `area-${stdArea.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
         store: {
           id: `area-${stdArea.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
@@ -3619,8 +3654,10 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
         const newSch: Schedule = {
           id: generatedId,
           trackingNumber: `PO-AKK-${targetYr}${monthPadded}${dayPadded}-${resolvedArmadaCode}-${Date.now().toString().slice(-4)}`,
-          originName: 'Gudang Pusat AKK Banyuwangi DC',
-          originCoords: [-8.1906, 114.3708],
+          originName: modalOriginWarehouse,
+          originCoords: modalOriginCoords,
+          branchId: modalBranchId,
+          originBranchId: modalBranchId,
           storeId: `area-${stdArea.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
           store: {
             id: `area-${stdArea.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
@@ -5532,7 +5569,60 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
                       if (areaMatches && driverMatches) return true;
                       return false;
                     });
-                    const effStatus: ShipmentStatus = matched?.status || 'scheduled';
+                    const completedShifts = driverShiftService
+                      .getShifts()
+                      .filter(sh => sh.status === 'checked_out' || Boolean(sh.checkoutTimeFormatted) || Boolean(sh.arrivedAtWarehouseAt));
+                    const completedShiftReports = driverReportService
+                      .getReports()
+                      .filter(rp => rp.category === 'presensi_shift' && Boolean(rp.checkoutTimeFormatted));
+                    const pFleetClean = (pFleet?.plateNumber || '').replace(/\s+/g, '').toUpperCase();
+                    const pStdAreaUpper = standardizeAreaName(p.area, effectiveActiveBranchId).trim().toUpperCase();
+                    const matchedId = matched?.id || p.id;
+                    const matchedTrk = matched?.trackingNumber;
+                    const crewShiftCompleted =
+                      Boolean(
+                        matched?.shiftCheckedOut ||
+                          matched?.actualArrival ||
+                          (Array.isArray(matched?.crewFieldEvents) && matched.crewFieldEvents.some(ev => ev?.action === 'arrive'))
+                      ) ||
+                      completedShifts.some(sh => {
+                        const shSchedId = String((sh as any).scheduleId || '').trim();
+                        if (matchedId && (shSchedId === matchedId || sh.id === `SHF-CREW-${matchedId}`)) return true;
+                        if (sh.date !== rowDateIso) return false;
+                        const shPlate = (sh.plateNumber || '').replace(/\s+/g, '').toUpperCase();
+                        const shArea = standardizeAreaName(sh.selectedArea || sh.locationName || '', effectiveActiveBranchId).trim().toUpperCase();
+                        const plateOk = Boolean(pFleetClean && shPlate && pFleetClean === shPlate);
+                        const driverOk = Boolean(p.driver && isSameCrewPerson(sh.driverName, p.driver));
+                        const areaOk = Boolean(pStdAreaUpper && shArea && (shArea === pStdAreaUpper || shArea.includes(pStdAreaUpper) || pStdAreaUpper.includes(shArea)));
+                        return (plateOk && (driverOk || areaOk)) || (driverOk && areaOk);
+                      }) ||
+                      completedShiftReports.some(rp => {
+                        const rpSchedId = String(rp.scheduleId || rp.deliveryId || '').trim();
+                        if (matchedId && rpSchedId === matchedId) return true;
+                        if (matchedTrk && rp.trackingNumber === matchedTrk) return true;
+                        const rpDate = rp.date || getLocalDateStr(rp.timestamp);
+                        if (rpDate !== rowDateIso) return false;
+                        const rpPlate = (rp.plateNumber || '').replace(/\s+/g, '').toUpperCase();
+                        const rpArea = standardizeAreaName(rp.areaName || '', effectiveActiveBranchId).trim().toUpperCase();
+                        const plateOk = Boolean(pFleetClean && rpPlate && pFleetClean === rpPlate);
+                        const driverOk = Boolean(p.driver && isSameCrewPerson(rp.driverName, p.driver));
+                        const areaOk = Boolean(pStdAreaUpper && rpArea && (rpArea === pStdAreaUpper || rpArea.includes(pStdAreaUpper) || pStdAreaUpper.includes(rpArea)));
+                        return (plateOk && (driverOk || areaOk)) || (driverOk && areaOk);
+                      });
+
+                    const isUnverifiedDelivered =
+                      selectedYear >= 2026 &&
+                      (selectedYear > 2026 || dayMo > 10 || (dayMo === 10 && activeDayObj.dayNumber >= 12)) &&
+                      matched?.status === 'delivered' &&
+                      !matched?.podPhotoUrl &&
+                      !matched?.isChecklistBypassed &&
+                      !crewShiftCompleted;
+
+                    const effStatus: ShipmentStatus = crewShiftCompleted
+                      ? 'delivered'
+                      : isUnverifiedDelivered
+                      ? 'scheduled'
+                      : (matched?.status || 'scheduled');
                     if (effStatus !== scheduleStatusFilter) {
                       return false;
                     }
@@ -5771,14 +5861,60 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
 
                               const driverInitials = getDriverInitials(displayDriver);
 
+                              void shiftSyncTick;
+                              const completedShifts = driverShiftService
+                                .getShifts()
+                                .filter(sh => sh.status === 'checked_out' || Boolean(sh.checkoutTimeFormatted) || Boolean(sh.arrivedAtWarehouseAt));
+                              const completedShiftReports = driverReportService
+                                .getReports()
+                                .filter(rp => rp.category === 'presensi_shift' && Boolean(rp.checkoutTimeFormatted));
+                              const pFleetClean = (pFleet?.plateNumber || '').replace(/\s+/g, '').toUpperCase();
+                              const pStdAreaUpper = standardArea.trim().toUpperCase();
+                              const matchedId = matchedSch?.id || p.id;
+                              const matchedTrk = matchedSch?.trackingNumber;
+
+                              const crewShiftCompleted =
+                                Boolean(
+                                  matchedSch?.shiftCheckedOut ||
+                                    matchedSch?.actualArrival ||
+                                    (Array.isArray(matchedSch?.crewFieldEvents) && matchedSch.crewFieldEvents.some(ev => ev?.action === 'arrive'))
+                                ) ||
+                                completedShifts.some(sh => {
+                                  const shSchedId = String((sh as any).scheduleId || '').trim();
+                                  if (matchedId && (shSchedId === matchedId || sh.id === `SHF-CREW-${matchedId}`)) return true;
+                                  if (sh.date !== rowDateIso) return false;
+                                  const shPlate = (sh.plateNumber || '').replace(/\s+/g, '').toUpperCase();
+                                  const shArea = standardizeAreaName(sh.selectedArea || sh.locationName || '', effectiveActiveBranchId).trim().toUpperCase();
+                                  const plateOk = Boolean(pFleetClean && shPlate && pFleetClean === shPlate);
+                                  const driverOk = Boolean(displayDriver && isSameCrewPerson(sh.driverName, displayDriver));
+                                  const areaOk = Boolean(pStdAreaUpper && shArea && (shArea === pStdAreaUpper || shArea.includes(pStdAreaUpper) || pStdAreaUpper.includes(shArea)));
+                                  return (plateOk && (driverOk || areaOk)) || (driverOk && areaOk);
+                                }) ||
+                                completedShiftReports.some(rp => {
+                                  const rpSchedId = String(rp.scheduleId || rp.deliveryId || '').trim();
+                                  if (matchedId && rpSchedId === matchedId) return true;
+                                  if (matchedTrk && rp.trackingNumber === matchedTrk) return true;
+                                  const rpDate = rp.date || getLocalDateStr(rp.timestamp);
+                                  if (rpDate !== rowDateIso) return false;
+                                  const rpPlate = (rp.plateNumber || '').replace(/\s+/g, '').toUpperCase();
+                                  const rpArea = standardizeAreaName(rp.areaName || '', effectiveActiveBranchId).trim().toUpperCase();
+                                  const plateOk = Boolean(pFleetClean && rpPlate && pFleetClean === rpPlate);
+                                  const driverOk = Boolean(displayDriver && isSameCrewPerson(rp.driverName, displayDriver));
+                                  const areaOk = Boolean(pStdAreaUpper && rpArea && (rpArea === pStdAreaUpper || rpArea.includes(pStdAreaUpper) || pStdAreaUpper.includes(rpArea)));
+                                  return (plateOk && (driverOk || areaOk)) || (driverOk && areaOk);
+                                });
+
                               const isFutureOrTodayUnverified =
                                 selectedYear >= 2026 &&
                                 (selectedYear > 2026 || targetDayMo > 10 || (targetDayMo === 10 && activeDayObj.dayNumber >= 12)) &&
                                 matchedSch?.status === 'delivered' &&
                                 !matchedSch?.podPhotoUrl &&
-                                !matchedSch?.isChecklistBypassed;
+                                !matchedSch?.isChecklistBypassed &&
+                                !crewShiftCompleted;
 
-                              const currentStatus: ShipmentStatus = isFutureOrTodayUnverified
+                              const currentStatus: ShipmentStatus = crewShiftCompleted
+                                ? 'delivered'
+                                : isFutureOrTodayUnverified
                                 ? 'scheduled'
                                 : (matchedSch?.status || 'scheduled');
 

@@ -434,22 +434,54 @@ async function startServer() {
     return safe.toISOString().slice(0, 19).replace('T', ' ');
   };
 
-  const resolveScheduleDateStr = (sch: any): string => {
-    const raw = String(sch?.deliveryDate || sch?.departureDate || '').trim();
-    if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
-    if (raw) {
-      const d = new Date(raw);
-      if (!Number.isNaN(d.getTime())) return d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
+  const WIB_DATE_FORMATTER_SERVER = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  });
+
+  const toWibDateStrServer = (value: unknown): string => {
+    if (!value) return '';
+    if (value instanceof Date) {
+      return Number.isNaN(value.getTime()) ? '' : WIB_DATE_FORMATTER_SERVER.format(value);
     }
-    return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
+    const raw = String(value).trim();
+    if (!raw) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+    if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\+07:?00)?$/i.test(raw)) {
+      return raw.slice(0, 10);
+    }
+    const d = new Date(raw);
+    if (!Number.isNaN(d.getTime())) {
+      return WIB_DATE_FORMATTER_SERVER.format(d);
+    }
+    const match = raw.match(/^\d{4}-\d{2}-\d{2}/);
+    return match ? match[0] : '';
+  };
+
+  const getTodayAndTomorrowWibServer = (): { todayWib: string; tomorrowWib: string } => {
+    const todayWib = WIB_DATE_FORMATTER_SERVER.format(new Date());
+    const [y, m, d] = todayWib.split('-').map(Number);
+    const tomorrowWib = WIB_DATE_FORMATTER_SERVER.format(new Date(Date.UTC(y, m - 1, d + 1, 12, 0, 0)));
+    return { todayWib, tomorrowWib };
+  };
+
+  const resolveScheduleDateStr = (sch: any): string => {
+    const resolved =
+      toWibDateStrServer(sch?.schedule_date) ||
+      toWibDateStrServer(sch?.deliveryDate) ||
+      toWibDateStrServer(sch?.tanggal_berangkat) ||
+      toWibDateStrServer(sch?.departureDate);
+    return resolved || WIB_DATE_FORMATTER_SERVER.format(new Date());
   };
 
   const resolveScheduleCabangId = (sch: any): string => {
-    const direct = String(sch?.originBranchId || sch?.branchId || sch?.cabangId || '').trim();
+    const direct = String(sch?.originBranchId || sch?.branchId || sch?.cabangId || sch?.cabang_id || '').trim();
     if (direct === 'cab-sidoarjo' || direct === 'cab-banyuwangi') return direct;
     const origin = String(sch?.originName || '').toLowerCase();
     if (/sidoarjo|surabaya/.test(origin)) return 'cab-sidoarjo';
-    if (/nusantara|banyuwangi/.test(origin)) return 'cab-banyuwangi';
+    if (/nusantara|banyuwangi|rogojampi/.test(origin)) return 'cab-banyuwangi';
     const fleetBranch = String(sch?.fleet?.branchId || '').trim();
     if (fleetBranch === 'cab-sidoarjo' || fleetBranch === 'cab-banyuwangi') return fleetBranch;
     return 'cab-banyuwangi';
@@ -476,30 +508,32 @@ async function startServer() {
       (sch.departureValidation?.signatures && Object.keys(sch.departureValidation.signatures).length > 0)
     ) ? 1 : 0;
 
-    await mysqlQuery(
-      `INSERT INTO schedules (
-         id, tracking_number, origin_name, origin_latitude, origin_longitude, store_id, fleet_id, crew_id,
-         crew_helper_id, crew_helper2_id, status, departure_date, estimated_arrival, actual_arrival,
-         cargo_description, cargo_weight_ton, is_inter_island, ferry_booking_code, transit_port, notes,
-         schedule_date, cabang_id, payload_json
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE
-         tracking_number=VALUES(tracking_number), origin_name=VALUES(origin_name), origin_latitude=VALUES(origin_latitude),
-         origin_longitude=VALUES(origin_longitude), store_id=VALUES(store_id), fleet_id=VALUES(fleet_id), crew_id=VALUES(crew_id),
-         crew_helper_id=VALUES(crew_helper_id), crew_helper2_id=VALUES(crew_helper2_id), status=VALUES(status),
-         departure_date=VALUES(departure_date), estimated_arrival=VALUES(estimated_arrival), actual_arrival=VALUES(actual_arrival),
-         cargo_description=VALUES(cargo_description), cargo_weight_ton=VALUES(cargo_weight_ton), is_inter_island=VALUES(is_inter_island),
-         ferry_booking_code=VALUES(ferry_booking_code), transit_port=VALUES(transit_port), notes=VALUES(notes),
-         schedule_date=VALUES(schedule_date), cabang_id=VALUES(cabang_id), payload_json=VALUES(payload_json)`,
-      [
-        String(sch.id), tracking, sch.originName || 'Gudang Pusat Banyuwangi DC', Number(originCoords[0] ?? -8.1906), Number(originCoords[1] ?? 114.3708),
-        sch.storeId || null, fleetId, sch.crewId || null, sch.crewHelperId || null, sch.crewHelper2Id || null,
-        sch.status || 'scheduled', toMysqlDateTime(sch.departureDate), toMysqlDateTime(sch.estimatedArrival, new Date(Date.now() + 8 * 60 * 60 * 1000)),
-        sch.actualArrival ? toMysqlDateTime(sch.actualArrival) : null, sch.cargoDescription || '-', Number(sch.cargoWeightTon || 0), sch.isInterIsland ? 1 : 0,
-        sch.ferryBookingCode || null, sch.transitPort || null, sch.notes || null,
-        scheduleDateStr, cabangId, JSON.stringify(sch)
-      ]
-    );
+    try {
+      await mysqlQuery(
+        `INSERT INTO schedules (
+           id, tracking_number, origin_name, origin_latitude, origin_longitude, store_id, fleet_id, crew_id,
+           crew_helper_id, crew_helper2_id, status, departure_date, estimated_arrival, actual_arrival,
+           cargo_description, cargo_weight_ton, is_inter_island, ferry_booking_code, transit_port, notes,
+           schedule_date, cabang_id, payload_json
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           tracking_number=VALUES(tracking_number), origin_name=VALUES(origin_name), origin_latitude=VALUES(origin_latitude),
+           origin_longitude=VALUES(origin_longitude), store_id=VALUES(store_id), fleet_id=VALUES(fleet_id), crew_id=VALUES(crew_id),
+           crew_helper_id=VALUES(crew_helper_id), crew_helper2_id=VALUES(crew_helper2_id), status=VALUES(status),
+           departure_date=VALUES(departure_date), estimated_arrival=VALUES(estimated_arrival), actual_arrival=VALUES(actual_arrival),
+           cargo_description=VALUES(cargo_description), cargo_weight_ton=VALUES(cargo_weight_ton), is_inter_island=VALUES(is_inter_island),
+           ferry_booking_code=VALUES(ferry_booking_code), transit_port=VALUES(transit_port), notes=VALUES(notes),
+           schedule_date=VALUES(schedule_date), cabang_id=VALUES(cabang_id), payload_json=VALUES(payload_json)`,
+        [
+          String(sch.id), tracking, sch.originName || 'Gudang Pusat Banyuwangi DC', Number(originCoords[0] ?? -8.1906), Number(originCoords[1] ?? 114.3708),
+          sch.storeId || null, fleetId, sch.crewId || null, sch.crewHelperId || null, sch.crewHelper2Id || null,
+          sch.status || 'scheduled', toMysqlDateTime(sch.departureDate), toMysqlDateTime(sch.estimatedArrival, new Date(Date.now() + 8 * 60 * 60 * 1000)),
+          sch.actualArrival ? toMysqlDateTime(sch.actualArrival) : null, sch.cargoDescription || '-', Number(sch.cargoWeightTon || 0), sch.isInterIsland ? 1 : 0,
+          sch.ferryBookingCode || null, sch.transitPort || null, sch.notes || null,
+          scheduleDateStr, cabangId, JSON.stringify(sch)
+        ]
+      );
+    } catch {}
 
     await mysqlQuery(
       `INSERT INTO delivery_schedules (
@@ -3463,27 +3497,185 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       writePersistentAppState('schedules_payload', payload);
       broadcastCrewSyncEvent('schedules_persist');
 
-      setImmediate(() => {
-        mysqlQuery(
+      const { todayWib, tomorrowWib } = getTodayAndTomorrowWibServer();
+      const activeWindowSchedules = finalSchedules
+        .filter((s: any) => {
+          const day = resolveScheduleDateStr(s);
+          return day === todayWib || day === tomorrowWib;
+        })
+        .slice(0, 60);
+
+      if (isDatabaseConfigured()) {
+        await mysqlQuery(
           `INSERT INTO app_state (state_key, state_json, updated_at) VALUES (?, ?, NOW())
            ON DUPLICATE KEY UPDATE state_json = VALUES(state_json), updated_at = NOW()`,
           ['schedules_payload', JSON.stringify(payload)]
-        ).catch(err => console.warn("[Schedule MySQL Async Write Warning]", err?.message || err));
+        ).catch(err => console.warn("[Schedule DB Async Write Warning]", err?.message || err));
+        for (const activeSch of activeWindowSchedules) {
+          await upsertScheduleRow(activeSch).catch(() => {});
+        }
+      }
+
+      setImmediate(() => {
         triggerBackgroundScheduleTableSync(safeIncomingSchedules);
         void propagateScheduleFleetToReportsAndShifts(finalSchedules).catch(() => {});
       });
 
       return res.json({
         success: true,
-        source: 'hostinger_mysql',
-        message: `${count} jadwal pengiriman berhasil disimpan permanen di Hostinger MySQL`,
+        source: 'database',
+        message: `${count} jadwal pengiriman berhasil disimpan permanen.`,
         count,
         weeksCount,
         timestamp: payload.updatedAt
       });
     } catch (err: any) {
-      console.warn("[Schedule MySQL Persistence Warning]", err?.message || err);
-      return res.status(503).json({ success: false, error: err?.message || "Gagal menyimpan jadwal ke Hostinger MySQL" });
+      console.warn("[Schedule Persistence Warning]", err?.message || err);
+      return res.status(503).json({ success: false, error: err?.message || "Gagal menyimpan jadwal ke database." });
+    }
+  });
+
+  app.post("/api/schedules", requireScheduleWrite, express.json({ limit: '5mb' }), async (req: any, res) => {
+    try {
+      const body = req.body || {};
+      const raw = body.schedule && typeof body.schedule === 'object' ? body.schedule : body;
+      if (!raw || typeof raw !== 'object') {
+        return res.status(400).json({ success: false, error: 'Data jadwal pengiriman tidak valid.' });
+      }
+
+      const scheduleDate =
+        toWibDateStrServer(raw.schedule_date || raw.deliveryDate || raw.tanggal_berangkat || raw.departureDate) ||
+        getTodayAndTomorrowWibServer().todayWib;
+      const tanggalBerangkat =
+        toWibDateStrServer(raw.tanggal_berangkat || raw.deliveryDate || raw.schedule_date || raw.departureDate) ||
+        scheduleDate;
+      const departTime = String(raw.departureTime || raw.target_depart_time || '07:30').trim().slice(0, 5) || '07:30';
+      const returnDate = toWibDateStrServer(raw.returnDate || raw.estimatedArrival) || scheduleDate;
+      const returnTime = String(raw.targetReturnTime || '17:00').trim().slice(0, 5) || '17:00';
+
+      const cabangId = resolveScheduleCabangId(raw);
+      if (String(req.authUser?.role || '') !== 'super_admin') {
+        let parsedPerms: any = req.authUser?.permissions_json ?? req.authUser?.permissions ?? {};
+        if (typeof parsedPerms === 'string') {
+          try { parsedPerms = JSON.parse(parsedPerms); } catch { parsedPerms = {}; }
+        }
+        let branchPerms = parsedPerms?.branchPermissions;
+        if (!branchPerms || typeof branchPerms !== 'object' || Object.keys(branchPerms).length === 0) {
+          let bState: any = readPersistentAppState('branch_state_payload');
+          if (!bState && isDatabaseConfigured()) {
+            const bRows = await mysqlQuery<any>('SELECT state_json FROM app_state WHERE state_key = ? LIMIT 1', ['branch_state_payload']).catch(() => []);
+            const rawB = bRows?.[0]?.state_json;
+            if (typeof rawB === 'string') {
+              try { bState = JSON.parse(rawB); } catch { bState = null; }
+            } else if (rawB && typeof rawB === 'object') {
+              bState = rawB;
+            }
+          }
+          const uid = String(req.authUser?.id || '').trim();
+          if (uid && bState?.userBranchPerms?.[uid]) {
+            branchPerms = bState.userBranchPerms[uid];
+          }
+        }
+        if (branchPerms && typeof branchPerms === 'object' && Object.keys(branchPerms).length > 0) {
+          const entry = branchPerms[cabangId];
+          const allowed = entry ? Boolean(entry.enabled) : !Object.values(branchPerms).some((v: any) => Boolean(v?.enabled));
+          if (!allowed) {
+            return res.status(403).json({
+              success: false,
+              error: 'Akses Ditolak: Akun Anda tidak memiliki izin menerbitkan jadwal pada cabang ini.'
+            });
+          }
+        }
+      }
+
+      const fleetId = String(raw.fleetId || raw.fleet_id || raw.fleet?.id || '').trim();
+      const lockedFleet = raw.fleet && typeof raw.fleet === 'object'
+        ? { ...raw.fleet, id: fleetId || raw.fleet.id, branchId: cabangId }
+        : undefined;
+
+      const scheduleId =
+        String(raw.id || raw.schedule_id || '').trim() ||
+        `sch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const trackingNumber =
+        String(raw.trackingNumber || raw.po_code || '').trim() ||
+        `PO-AKK-${scheduleDate.replace(/-/g, '')}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+      const nowIso = new Date().toISOString();
+
+      const normalizedSchedule = {
+        ...raw,
+        id: scheduleId,
+        trackingNumber,
+        branchId: cabangId,
+        originBranchId: cabangId,
+        cabang_id: cabangId,
+        schedule_date: scheduleDate,
+        tanggal_berangkat: tanggalBerangkat,
+        deliveryDate: scheduleDate,
+        returnDate,
+        departureTime: departTime,
+        targetReturnTime: returnTime,
+        departureDate: `${tanggalBerangkat}T${departTime}:00+07:00`,
+        estimatedArrival: `${returnDate}T${returnTime}:00+07:00`,
+        fleetId: fleetId || raw.fleetId,
+        fleet: lockedFleet,
+        status: String(raw.status || 'scheduled').trim() || 'scheduled',
+        updatedAt: nowIso,
+        createdAt: String(raw.createdAt || nowIso)
+      };
+
+      let existingPayload: any = inMemorySchedulesPayload;
+      if (!existingPayload) {
+        existingPayload = await Promise.race([
+          refreshSchedulesPayloadFromDb(),
+          new Promise<any>(resolve => setTimeout(() => resolve(null), 1200))
+        ]);
+      }
+      if (!existingPayload) {
+        existingPayload = readPersistentAppState('schedules_payload') || {};
+      }
+      const existingList = Array.isArray(existingPayload?.schedules) ? existingPayload.schedules : [];
+      const nextList = [
+        normalizedSchedule,
+        ...existingList.filter((s: any) => String(s?.id || '') !== scheduleId)
+      ];
+      const deletedIds = (Array.isArray(existingPayload?.deletedIds) ? existingPayload.deletedIds : [])
+        .map((x: any) => String(x))
+        .filter((x: string) => x !== scheduleId);
+
+      const nextPayload = {
+        ...(existingPayload || {}),
+        updatedAt: nowIso,
+        source: 'post_schedule',
+        count: nextList.length,
+        deletedIds,
+        schedules: nextList
+      };
+
+      inMemorySchedulesPayload = nextPayload;
+      lastSchedulesDbSyncAt = Date.now();
+      writePersistentAppState('schedules_payload', nextPayload);
+
+      if (isDatabaseConfigured()) {
+        await mysqlQuery(
+          `INSERT INTO app_state (state_key, state_json, updated_at) VALUES (?, ?, NOW())
+           ON DUPLICATE KEY UPDATE state_json = VALUES(state_json), updated_at = NOW()`,
+          ['schedules_payload', JSON.stringify(nextPayload)]
+        );
+        await upsertScheduleRow(normalizedSchedule);
+      }
+
+      broadcastCrewSyncEvent('schedule_created');
+      return res.json({
+        success: true,
+        schedule: normalizedSchedule,
+        schedule_date: scheduleDate,
+        tanggal_berangkat: tanggalBerangkat,
+        cabang_id: cabangId,
+        fleet_id: normalizedSchedule.fleetId || null
+      });
+    } catch (err: any) {
+      console.warn("[POST /api/schedules Warning]", err?.message || err);
+      return res.status(503).json({ success: false, error: err?.message || 'Gagal menyimpan jadwal pengiriman.' });
     }
   });
 
@@ -3523,20 +3715,72 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       let schedules = (Array.isArray(data?.schedules) ? data.schedules : []).filter(
         (sch: any) => sch && typeof sch === 'object' && sch.id && !String(sch.id).startsWith('batch-') && !deletedIdsSet.has(String(sch.id)) && (sch.departureDate || sch.areaName || sch.trackingNumber)
       );
+
+      const [{ shifts: allShiftRecords }, allReportRecords] = await Promise.all([
+        loadDriverShiftsFromDbIfNeeded().catch(() => ({ shifts: inMemoryDriverShifts, pins: inMemoryDriverPins })),
+        loadDriverReportsFromDbIfNeeded().catch(() => inMemoryDriverReports)
+      ]);
+      const completedShiftRecords = [
+        ...(Array.isArray(allShiftRecords) ? allShiftRecords : []).filter(
+          (sh: any) => sh && (sh.status === 'checked_out' || Boolean(sh.checkoutTimeFormatted) || Boolean(sh.arrivedAtWarehouseAt))
+        ),
+        ...(Array.isArray(allReportRecords) ? allReportRecords : []).filter(
+          (rp: any) => rp && rp.category === 'presensi_shift' && Boolean(rp.checkoutTimeFormatted)
+        )
+      ];
+
       let sanitized = false;
       schedules = schedules.map((sch: any) => {
-        const depIso = String(sch?.departureDate || '').slice(0, 10);
+        const depIso = resolveScheduleDateStr(sch);
+        const schDate = depIso;
+        const schId = String(sch?.id || '').trim();
+        const schTrk = String(sch?.trackingNumber || '').trim();
+        const schPlate = String(sch?.fleet?.plateNumber || sch?.armada || '').replace(/\s+/g, '').toUpperCase();
+        const schDriver = String(sch?.crew?.name || sch?.portalCrew?.name || '').trim().toLowerCase();
+        const schHelper = String(sch?.crewHelper?.name || sch?.portalCrewHelper?.name || '').trim().toLowerCase();
+        const schArea = String(sch?.areaName || sch?.store?.storeName || '').trim().toLowerCase();
+
+        const matchedCompleted = completedShiftRecords.find((rec: any) => {
+          const recSchedId = String(rec?.scheduleId || rec?.deliveryId || '').trim();
+          const recTrk = String(rec?.trackingNumber || '').trim();
+          const recId = String(rec?.id || '').trim();
+          if (recSchedId && (recSchedId === schId || (schTrk && recSchedId === schTrk))) return true;
+          if (recTrk && schTrk && recTrk === schTrk) return true;
+          if (recId === `SHF-CREW-${schId}`) return true;
+          const recDate = String(rec?.date || (rec?.timestamp ? String(rec.timestamp).slice(0, 10) : '')).slice(0, 10);
+          if (!recDate || !schDate || recDate !== schDate) return false;
+          const recPlate = String(rec?.plateNumber || '').replace(/\s+/g, '').toUpperCase();
+          const recDriver = String(rec?.driverName || '').trim().toLowerCase();
+          const recArea = String(rec?.selectedArea || rec?.areaName || rec?.locationName || '').trim().toLowerCase();
+          const plateMatches = Boolean(recPlate && recPlate !== '-' && schPlate && recPlate === schPlate);
+          const crewMatches = Boolean(recDriver && (recDriver === schDriver || (schHelper && recDriver === schHelper)));
+          const areaMatches = Boolean(recArea && schArea && (recArea === schArea || recArea.includes(schArea) || schArea.includes(recArea)));
+          return (plateMatches && (crewMatches || areaMatches)) || (crewMatches && areaMatches);
+        });
+
+        if (matchedCompleted && sch?.status !== 'cancelled' && (sch?.status !== 'delivered' || !sch?.shiftCheckedOut)) {
+          sanitized = true;
+          return {
+            ...sch,
+            status: 'delivered',
+            shiftCheckedOut: true,
+            actualArrival: sch?.actualArrival || matchedCompleted?.arrivedAtWarehouseAt || new Date().toISOString()
+          };
+        }
+
         /* AKK_CREW_ARRIVAL_V71 */
         const crewArrivalRecorded = Boolean(sch?.actualArrival && Array.isArray(sch?.crewFieldEvents) && sch.crewFieldEvents.some((event: any) =>
           event?.action === 'arrive' && event?.at === sch.actualArrival && event?.actorId && event?.gps));
         if (depIso >= '2026-11-12' && sch?.status === 'delivered' && !sch?.podPhotoUrl && !sch?.isChecklistBypassed && !crewArrivalRecorded) {
-          sanitized = true;
-          return {
-            ...sch,
-            status: 'scheduled',
-            isChecklistBypassed: false,
-            actualArrival: undefined
-          };
+          if (!Boolean(sch?.shiftCheckedOut) && !matchedCompleted) {
+            sanitized = true;
+            return {
+              ...sch,
+              status: 'scheduled',
+              isChecklistBypassed: false,
+              actualArrival: undefined
+            };
+          }
         }
         return sch;
       });
@@ -3918,15 +4162,114 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
   app.get("/api/driver-shifts/:id/photo", handleGetShiftPhoto);
   app.get("/api/check-ins/:id/photo", handleGetShiftPhoto);
 
+  const syncShiftRecordsToSchedules = async (records: any[]): Promise<void> => {
+    const completed = (Array.isArray(records) ? records : []).filter((rec: any) => {
+      if (!rec || typeof rec !== 'object') return false;
+      if (rec.category && rec.category !== 'presensi_shift') return false;
+      return (
+        rec.status === 'checked_out' ||
+        Boolean(rec.checkoutTimeFormatted) ||
+        Boolean(rec.arrivedAtWarehouseAt)
+      );
+    });
+    if (completed.length === 0) return;
+
+    let payload: any = inMemorySchedulesPayload;
+    if (!payload) {
+      payload = await refreshSchedulesPayloadFromDb().catch(() => null);
+    }
+    if (!payload) {
+      payload = readPersistentAppState('schedules_payload');
+    }
+    if (!payload || !Array.isArray(payload.schedules) || payload.schedules.length === 0) return;
+
+    const nowIso = new Date().toISOString();
+    const changedSchedules: any[] = [];
+    const nextSchedules = payload.schedules.map((sch: any) => {
+      if (!sch || !sch.id || String(sch.status) === 'cancelled') return sch;
+      const schId = String(sch.id).trim();
+      const schTrk = String(sch.trackingNumber || '').trim();
+      const schDate = resolveScheduleDateStr(sch);
+      const schPlate = String(sch.fleet?.plateNumber || sch.armada || '').replace(/\s+/g, '').toUpperCase();
+      const schDriver = String(sch.crew?.name || sch.portalCrew?.name || '').trim().toLowerCase();
+      const schHelper = String(sch.crewHelper?.name || sch.portalCrewHelper?.name || '').trim().toLowerCase();
+      const schArea = String(sch.areaName || sch.store?.storeName || '').trim().toLowerCase();
+
+      const match = completed.find((rec: any) => {
+        const recSchedId = String(rec.scheduleId || rec.deliveryId || '').trim();
+        const recTrk = String(rec.trackingNumber || '').trim();
+        const recId = String(rec.id || '').trim();
+        if (recSchedId && (recSchedId === schId || (schTrk && recSchedId === schTrk))) return true;
+        if (recTrk && schTrk && recTrk === schTrk) return true;
+        if (recId === `SHF-CREW-${schId}`) return true;
+        const recDate = String(rec.date || (rec.timestamp ? String(rec.timestamp).slice(0, 10) : '')).slice(0, 10);
+        if (!recDate || !schDate || recDate !== schDate) return false;
+        const recPlate = String(rec.plateNumber || '').replace(/\s+/g, '').toUpperCase();
+        const recDriver = String(rec.driverName || '').trim().toLowerCase();
+        const recArea = String(rec.selectedArea || rec.areaName || rec.locationName || '').trim().toLowerCase();
+        const plateMatches = Boolean(recPlate && recPlate !== '-' && schPlate && recPlate === schPlate);
+        const crewMatches = Boolean(recDriver && (recDriver === schDriver || (schHelper && recDriver === schHelper)));
+        const areaMatches = Boolean(recArea && schArea && (recArea === schArea || recArea.includes(schArea) || schArea.includes(recArea)));
+        return (plateMatches && (crewMatches || areaMatches)) || (crewMatches && areaMatches);
+      });
+
+      if (!match) return sch;
+      if (sch.status === 'delivered' && sch.shiftCheckedOut) return sch;
+
+      const updated = {
+        ...sch,
+        status: 'delivered',
+        shiftCheckedOut: true,
+        actualArrival: sch.actualArrival || match.arrivedAtWarehouseAt || nowIso,
+        updatedAt: nowIso
+      };
+      changedSchedules.push(updated);
+      return updated;
+    });
+
+    if (changedSchedules.length === 0) return;
+
+    const nextPayload = {
+      ...payload,
+      updatedAt: nowIso,
+      count: nextSchedules.length,
+      schedules: nextSchedules
+    };
+    inMemorySchedulesPayload = nextPayload;
+    lastSchedulesDbSyncAt = Date.now();
+    writePersistentAppState('schedules_payload', nextPayload);
+    broadcastCrewSyncEvent('shift_completed', changedSchedules[0]?.id);
+
+    if (isDatabaseConfigured()) {
+      setImmediate(async () => {
+        try {
+          await mysqlQuery(
+            `INSERT INTO app_state (state_key, state_json, updated_at) VALUES (?, ?, NOW())
+             ON DUPLICATE KEY UPDATE state_json = VALUES(state_json), updated_at = NOW()`,
+            ['schedules_payload', JSON.stringify(nextPayload)]
+          );
+          for (const sch of changedSchedules) {
+            await upsertScheduleRow(sch).catch(() => {});
+          }
+        } catch (syncErr: any) {
+          console.warn('[Shift -> Schedule Sync Warning]', syncErr?.message || syncErr);
+        }
+      });
+    }
+  };
+
   app.post("/api/driver-shifts", express.json({ limit: '5mb' }), async (req, res) => {
     await loadDriverShiftsFromDbIfNeeded();
     const { shift, shifts, pins } = req.body || {};
     let nextShifts = [...inMemoryDriverShifts];
+    const affectedShifts: any[] = [];
     if (Array.isArray(shifts)) {
       const map = new Map<string, any>();
       for (const s of [...shifts, ...nextShifts]) {
         if (s && s.id) {
-          map.set(String(s.id), sanitizeShiftRecord(s));
+          const norm = sanitizeShiftRecord(s);
+          map.set(String(s.id), norm);
+          affectedShifts.push(norm);
         }
       }
       nextShifts = Array.from(map.values()).sort(
@@ -3937,12 +4280,15 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       const idx = nextShifts.findIndex((s: any) => s.id === sanitizedShift.id);
       if (idx >= 0) {
         nextShifts[idx] = { ...nextShifts[idx], ...sanitizedShift };
+        affectedShifts.push(nextShifts[idx]);
       } else {
         nextShifts.unshift(sanitizedShift);
+        affectedShifts.push(sanitizedShift);
       }
     }
     const nextPins = pins && typeof pins === 'object' ? { ...inMemoryDriverPins, ...pins } : undefined;
     await persistDriverShiftsToDb(nextShifts, nextPins);
+    await syncShiftRecordsToSchedules(affectedShifts).catch(() => {});
     return res.json({
       success: true,
       shifts: inMemoryDriverShifts,
@@ -3954,8 +4300,23 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
   app.delete("/api/driver-shifts/:id", async (req: any, res) => {
     const authUser = await getSessionUser(req);
     const authRole = String(authUser?.role || '').toLowerCase().trim().replace(/[\s_-]+/g, '');
-    if (authUser && authRole !== 'superadmin') {
-      return res.status(403).json({ success: false, error: "Akses hapus shift khusus Super Admin" });
+    const allowedShiftDeleteRoles = new Set([
+      'superadmin', 'admin', 'spvlogistik', 'dispatcher', 'operasional',
+      'koordinatordriver', 'pengiriman', 'adminpenjualan', 'adminnusantara', 'adminsidoarjo'
+    ]);
+    const hasShiftDeletePerm = Boolean(
+      authUser &&
+      resolveServerSubMenuAccess(authUser, 'logistics', ['schedules', 'driver_reports', 'crew_reports']) === 'full_access'
+    );
+    if (isDatabaseConfigured()) {
+      if (!authUser) {
+        return res.status(401).json({ success: false, error: "Sesi login diperlukan untuk menghapus data shift" });
+      }
+      if (!allowedShiftDeleteRoles.has(authRole) && !hasShiftDeletePerm) {
+        return res.status(403).json({ success: false, error: "Akses hapus shift khusus Admin / SPV Logistik / Super Admin" });
+      }
+    } else if (authUser && !allowedShiftDeleteRoles.has(authRole) && !hasShiftDeletePerm) {
+      return res.status(403).json({ success: false, error: "Akses hapus shift khusus Admin / SPV Logistik / Super Admin" });
     }
     await loadDriverShiftsFromDbIfNeeded();
     const shiftId = String(req.params.id || '').trim();
@@ -3970,6 +4331,7 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       return true;
     });
     await persistDriverShiftsToDb(filtered);
+    broadcastCrewSyncEvent('shift_deleted', shiftId);
     return res.json({ success: true, shifts: inMemoryDriverShifts, count: inMemoryDriverShifts.length });
   });
 
@@ -5491,6 +5853,54 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
     });
   });
 
+  app.get("/api/item-discrepancies", requireAuth, async (req: any, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const list = await loadDriverReportsFromDbIfNeeded();
+      const discrepancyCategories = new Set(['salah_muat', 'lebih_muat', 'kurang_muat', 'retur']);
+      const dateFilter = formatIsoDateWithoutUtcShift(req.query?.date);
+      const branchFilter = String(req.query?.branchId || req.query?.cabangId || '').trim().toLowerCase();
+      const categoryFilter = String(req.query?.category || '').trim().toLowerCase();
+      const statusFilter = String(req.query?.status || '').trim().toLowerCase();
+
+      const filtered = (Array.isArray(list) ? list : []).filter((r: any) => {
+        if (!r || !discrepancyCategories.has(String(r.category || '').toLowerCase())) return false;
+        if (dateFilter) {
+          const repDate = formatIsoDateWithoutUtcShift(
+            r.date || (r.timestamp ? String(r.timestamp).slice(0, 10) : '')
+          );
+          if (repDate !== dateFilter) return false;
+        }
+        if (branchFilter && branchFilter !== 'all') {
+          const rb = String(r.branchId || r.cabangId || '').trim().toLowerCase();
+          if (rb && rb !== branchFilter) return false;
+        }
+        if (categoryFilter && categoryFilter !== 'all' && String(r.category || '').toLowerCase() !== categoryFilter) {
+          return false;
+        }
+        if (statusFilter && statusFilter !== 'all' && String(r.status || '').toLowerCase() !== statusFilter) {
+          return false;
+        }
+        return true;
+      });
+
+      const lightweight = filtered.map(stripDriverReportPhotos);
+      return res.json({
+        success: true,
+        date: dateFilter || null,
+        reports: lightweight,
+        items: lightweight,
+        deletedIds: Array.from(deletedDriverReportIds),
+        count: lightweight.length
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: err?.message || 'Gagal memuat data Validasi Barang Salah Muat.'
+      });
+    }
+  });
+
   app.get("/api/driver-reports/:id/photo", async (req, res) => {
     const list = await loadDriverReportsFromDbIfNeeded();
     const id = String(req.params.id || '').trim();
@@ -5584,6 +5994,9 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       );
       await persistDriverReportsToDb(inMemoryDriverReports);
       const saved = inMemoryDriverReports.find((r: any) => r.id === safeReport.id) || safeReport;
+      if (saved?.category === 'presensi_shift' && saved?.checkoutTimeFormatted) {
+        await syncShiftRecordsToSchedules([saved]).catch(() => {});
+      }
       broadcastDriverReportEvent("report_upserted", saved);
       broadcastCrewSyncEvent("report_upserted", saved?.scheduleId || saved?.deliveryId);
       return res.json({ success: true, report: saved, count: inMemoryDriverReports.length });
@@ -5621,6 +6034,7 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
         (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
       );
       await persistDriverReportsToDb(inMemoryDriverReports);
+      await syncShiftRecordsToSchedules(reports.slice(0, 60)).catch(() => {});
       broadcastDriverReportEvent("reports_synced", { count: inMemoryDriverReports.length });
       return res.json({
         success: true,
@@ -6038,6 +6452,117 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       return res.json({ success: true, source: 'hostinger_mysql', timestamp: payload.updatedAt });
     } catch (err: any) {
       return res.status(503).json({ success: false, error: err?.message || 'Gagal memperbarui status jadwal' });
+    }
+  });
+
+  app.delete("/api/schedules/:id", requireScheduleWrite, async (req: any, res) => {
+    try {
+      const scheduleId = String(req.params.id || '').trim();
+      if (!scheduleId) {
+        return res.status(400).json({ success: false, error: 'ID jadwal wajib diisi' });
+      }
+      const roleNorm = String(req.authUser?.role || '').toLowerCase().trim().replace(/[\s_-]+/g, '');
+      const allowedDeleteRoles = new Set([
+        'superadmin', 'admin', 'spvlogistik', 'dispatcher', 'operasional',
+        'koordinatordriver', 'pengiriman', 'adminpenjualan', 'adminnusantara', 'adminsidoarjo'
+      ]);
+      const hasScheduleFullPerm =
+        resolveServerSubMenuAccess(req.authUser, 'logistics', ['schedules', 'rencana_rute']) === 'full_access';
+      if (!allowedDeleteRoles.has(roleNorm) && !hasScheduleFullPerm) {
+        return res.status(403).json({
+          success: false,
+          error: 'Akses hapus jadwal khusus Admin / SPV Logistik / Super Admin'
+        });
+      }
+
+      let payload: any = inMemorySchedulesPayload;
+      if (!payload) {
+        payload = await Promise.race([
+          refreshSchedulesPayloadFromDb(),
+          new Promise<any>(resolve => setTimeout(() => resolve(null), 1200))
+        ]);
+      }
+      if (!payload) {
+        payload = readPersistentAppState('schedules_payload');
+      }
+      if (!payload || typeof payload !== 'object') {
+        payload = { schedules: [], weeks: [], deletedIds: [] };
+      }
+
+      const existingSchedules = Array.isArray(payload.schedules) ? payload.schedules : [];
+      const removedItem = existingSchedules.find(
+        (s: any) => String(s?.id || '') === scheduleId || String(s?.trackingNumber || '') === scheduleId
+      );
+      const removedTracking = String(removedItem?.trackingNumber || '').trim();
+      const nextSchedules = existingSchedules.filter(
+        (s: any) => String(s?.id || '') !== scheduleId && String(s?.trackingNumber || '') !== scheduleId
+      );
+      const deletedSet = new Set<string>(
+        Array.isArray(payload.deletedIds) ? payload.deletedIds.map((x: any) => String(x)) : []
+      );
+      deletedSet.add(scheduleId);
+      if (removedItem?.id) deletedSet.add(String(removedItem.id));
+
+      const nowIso = new Date().toISOString();
+      const nextPayload = {
+        ...payload,
+        updatedAt: nowIso,
+        count: nextSchedules.length,
+        deletedIds: Array.from(deletedSet).slice(-500),
+        schedules: nextSchedules
+      };
+      inMemorySchedulesPayload = nextPayload;
+      lastSchedulesDbSyncAt = Date.now();
+      writePersistentAppState('schedules_payload', nextPayload);
+
+      if (Array.isArray(inMemoryAdminCalendarSchedules) && inMemoryAdminCalendarSchedules.length > 0) {
+        const nextAdminCal = inMemoryAdminCalendarSchedules.filter((s: any) => {
+          const sId = String(s?.id || '').trim();
+          const sTrk = String(s?.trackingNumber || '').trim();
+          if (sId === scheduleId || sTrk === scheduleId) return false;
+          if (removedTracking && sTrk === removedTracking) return false;
+          return true;
+        });
+        if (nextAdminCal.length !== inMemoryAdminCalendarSchedules.length) {
+          inMemoryAdminCalendarSchedules = nextAdminCal;
+          writePersistentAppState('admin_calendar_schedules_payload', nextAdminCal);
+          if (isDatabaseConfigured()) {
+            mysqlQuery(
+              `INSERT INTO app_state (state_key, state_json, updated_at) VALUES ('admin_calendar_schedules_payload', ?, NOW())
+               ON DUPLICATE KEY UPDATE state_json = VALUES(state_json), updated_at = NOW()`,
+              [JSON.stringify(nextAdminCal)]
+            ).catch(() => {});
+          }
+        }
+      }
+
+      if (isDatabaseConfigured()) {
+        await Promise.all([
+          mysqlQuery(
+            `INSERT INTO app_state (state_key, state_json, updated_at) VALUES (?, ?, NOW())
+             ON DUPLICATE KEY UPDATE state_json = VALUES(state_json), updated_at = NOW()`,
+            ['schedules_payload', JSON.stringify(nextPayload)]
+          ).catch(() => {}),
+          mysqlQuery(
+            'DELETE FROM delivery_schedules WHERE schedule_id = ? OR po_code = ?',
+            [scheduleId, removedTracking || scheduleId]
+          ).catch(() => {}),
+          mysqlQuery(
+            'DELETE FROM schedules WHERE id = ? OR tracking_number = ?',
+            [scheduleId, removedTracking || scheduleId]
+          ).catch(() => {})
+        ]);
+      }
+
+      broadcastCrewSyncEvent('schedule_deleted', scheduleId);
+      return res.json({
+        success: true,
+        deletedId: scheduleId,
+        count: nextSchedules.length,
+        timestamp: nowIso
+      });
+    } catch (err: any) {
+      return res.status(503).json({ success: false, error: err?.message || 'Gagal menghapus jadwal pengiriman' });
     }
   });
 
@@ -9377,7 +9902,7 @@ Kembalikan HANYA JSON valid:
       const authUserId = String(authUser.id || '').trim();
       const authRole = String(authUser.role || '').toLowerCase().trim();
       const canViewAllInvoices = MARKETING_INVOICE_MANAGER_ROLES.has(authRole);
-      const reqDeliveryDate = formatIsoDateWithoutUtcShift(req.query.deliveryDate);
+      const reqDeliveryDate = formatIsoDateWithoutUtcShift(req.query.date || req.query.deliveryDate);
 
       if (await ensureMarketingRelationalTables()) {
         const mapRows = await mysqlQuery<any[]>(
@@ -9516,7 +10041,7 @@ Kembalikan HANYA JSON valid:
     } catch (err: any) {
       return res.status(500).json({
         success: false,
-        message: err?.message || 'Gagal memuat Validasi Faktur dari MySQL.'
+        message: err?.message || 'Gagal memuat data Validasi Faktur.'
       });
     }
   });
@@ -9674,7 +10199,7 @@ Kembalikan HANYA JSON valid:
     } catch (err: any) {
       return res.status(500).json({
         success: false,
-        message: err?.message || 'Gagal mengimpor data faktur ke database MySQL.'
+        message: err?.message || 'Gagal mengimpor data faktur ke sistem.'
       });
     }
   };

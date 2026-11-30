@@ -159,6 +159,8 @@ export interface Schedule {
   trackingNumber: string;
   originName: string;
   originCoords: [number, number];
+  branchId?: string;
+  originBranchId?: string;
   storeId: string;
   store?: RetailStore;
   fleetId: string;
@@ -254,6 +256,14 @@ export interface Schedule {
     signedBy?: string;
     gps?: { latitude: number; longitude: number; accuracy: number };
   };
+  shiftCheckedOut?: boolean;
+  crewFieldEvents?: Array<{
+    action?: string;
+    at?: string;
+    actorId?: string;
+    gps?: unknown;
+    [key: string]: unknown;
+  }>;
 }
 
 export interface CrewDeliveryHistory {

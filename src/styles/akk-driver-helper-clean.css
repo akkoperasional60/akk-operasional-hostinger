@@ -661,19 +661,19 @@ body.akk-clean-ui button[title="Pop-up Form Tambah Jadwal Baru (Manual)"] { disp
 }
 .akk-ship-create-trigger:hover { background: #1d4ed8; border-color: #1e40af; }
 .akk-ship-qa-trigger { bottom: 24px; top: auto; right: 24px; z-index: 1080; }
-.akk-ship-backdrop { position: fixed; inset: 0; z-index: 2147483000; background: rgba(15, 23, 42, .42); display: flex; align-items: center; justify-content: center; padding: 16px; }
-.akk-ship-dialog { width: 100%; max-width: 620px; max-height: min(820px, 95dvh); display: flex; flex-direction: column; border-radius: 14px; overflow: hidden; background: #ffffff; color: #0f172a; border: 1px solid #e2e8f0; box-shadow: 0 12px 32px rgba(15, 23, 42, .12); }
-html.dark .akk-ship-dialog { background: #0f172a; color: #f8fafc; border-color: #1e293b; box-shadow: 0 12px 32px rgba(0, 0, 0, .38); }
-.akk-ship-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 20px 24px 16px; border-bottom: 1px solid #e2e8f0; background: #ffffff; }
+.akk-ship-backdrop { position: fixed; inset: 0; z-index: 2147483000; background: rgba(15, 23, 42, .45); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.akk-ship-dialog { width: 100%; max-width: 640px; max-height: min(860px, 95dvh); display: flex; flex-direction: column; border-radius: 14px; overflow: hidden; background: #ffffff; color: #0f172a; border: 1px solid #e2e8f0; }
+html.dark .akk-ship-dialog { background: #0f172a; color: #f8fafc; border-color: #1e293b; }
+.akk-ship-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 24px 14px; border-bottom: 1px solid #e2e8f0; background: #ffffff; }
 html.dark .akk-ship-dialog-head { border-bottom-color: #1e293b; background: #0f172a; }
-.akk-ship-dialog-head h2 { color: #0f172a; font: 750 22px/1.25 'Plus Jakarta Sans', system-ui, sans-serif; letter-spacing: -.025em; margin: 3px 0 0; }
+.akk-ship-dialog-head h2 { color: #0f172a; font: 750 20px/1.25 'Plus Jakarta Sans', system-ui, sans-serif; letter-spacing: -.02em; margin: 3px 0 0; }
 html.dark .akk-ship-dialog-head h2 { color: #f8fafc; }
-.akk-ship-kicker { margin: 0; color: #64748b; letter-spacing: .1em; font-size: 11px; font-weight: 700; text-transform: uppercase; }
-html.dark .akk-ship-kicker { color: #94a3b8; }
-.akk-ship-close { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 10px; color: #475569; background: #f8fafc; border: 1px solid #e2e8f0; cursor: pointer; transition: background-color .15s ease, color .15s ease; }
+.akk-ship-kicker { margin: 0; color: #2563eb; letter-spacing: .08em; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+html.dark .akk-ship-kicker { color: #60a5fa; }
+.akk-ship-close { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 8px; color: #475569; background: #f8fafc; border: 1px solid #e2e8f0; cursor: pointer; transition: background-color .15s ease, color .15s ease; }
 html.dark .akk-ship-close { background: #1e293b; color: #e2e8f0; border-color: #334155; }
 .akk-ship-close:hover { background: #eff6ff; color: #2563eb; border-color: #bfdbfe; }
-.akk-ship-dialog-body { padding: 22px 24px; overflow-y: auto; overscroll-behavior: contain; min-height: 0; background: #ffffff; }
+.akk-ship-dialog-body { padding: 20px 24px 44px; overflow-y: auto; overscroll-behavior: contain; min-height: 0; background: #ffffff; }
 html.dark .akk-ship-dialog-body { background: #0f172a; }
 .akk-ship-dialog-body select, .akk-ship-dialog-body input { color-scheme: light; }
 html.dark .akk-ship-dialog-body select, html.dark .akk-ship-dialog-body input { color-scheme: dark; }
@@ -682,7 +682,7 @@ html.dark .akk-ship-dialog-body select, html.dark .akk-ship-dialog-body input { 
 html.dark .akk-ship-crew-picker { background: #1e293b; border-color: #334155; }
 .akk-ship-dialog-footer { border-top: 1px solid #e2e8f0; background: #f8fafc; padding: 14px 24px; display: flex; gap: 10px; align-items: center; justify-content: flex-end; }
 html.dark .akk-ship-dialog-footer { border-top-color: #1e293b; background: #0f172a; }
-.akk-ship-cancel { min-height: 44px; padding: 0 20px; color: #334155; border-radius: 10px; background: #ffffff; border: 1px solid #cbd5e1; font: 650 14px 'Plus Jakarta Sans', system-ui, sans-serif; cursor: pointer; transition: background-color .15s ease, border-color .15s ease; }
+.akk-ship-cancel { min-height: 44px; padding: 0 20px; color: #334155; border-radius: 8px; background: #ffffff; border: 1px solid #e2e8f0; font: 650 14px 'Plus Jakarta Sans', system-ui, sans-serif; cursor: pointer; transition: background-color .15s ease, border-color .15s ease; }
 html.dark .akk-ship-cancel { background: #1e293b; color: #e2e8f0; border-color: #334155; }
 .akk-ship-cancel:hover { background: #f1f5f9; border-color: #94a3b8; }
 .akk-ship-qa-warning { display: flex; align-items: flex-start; gap: 8px; padding: 12px 14px; border-radius: 10px; margin-bottom: 16px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; font-size: 13px; font-weight: 600; }

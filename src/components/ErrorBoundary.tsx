@@ -29,7 +29,14 @@ function isChunkLoadError(error?: Error): boolean {
     msg.includes('loading chunk') ||
     msg.includes('chunkloaderror') ||
     msg.includes('failed to load module script') ||
-    msg.includes('dynamically imported module')
+    msg.includes('dynamically imported module') ||
+    msg.includes('invalid hook call') ||
+    msg.includes("reading 'usestate'") ||
+    msg.includes("reading 'useeffect'") ||
+    msg.includes("reading 'usememo'") ||
+    msg.includes("reading 'usecallback'") ||
+    msg.includes("reading 'usecontext'") ||
+    msg.includes("reading 'useref'")
   );
 }
 
