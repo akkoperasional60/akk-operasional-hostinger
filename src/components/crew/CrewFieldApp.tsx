@@ -2,20 +2,21 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
-  ArrowUpRight, Camera, Check, CheckCircle2, ChevronDown, ChevronRight, ClipboardCheck,
-  CloudOff, FileClock, FileText, ImagePlus, LoaderCircle, LogOut, MapPin, RefreshCw, RotateCcw,
+  AlertTriangle, ArrowUpRight, BellRing, Camera, Check, CheckCircle2, ChevronDown, ChevronRight, ClipboardCheck,
+  Clock3, CloudOff, FileClock, FileText, ImagePlus, LoaderCircle, LogOut, MapPin, RefreshCw, RotateCcw,
   Search, ShieldCheck, Store, Truck, Users, X
 } from 'lucide-react';
 import type { UserProfile } from '../../types';
 import { logisticsStore } from '../../services/store';
+import { driverReportService, type DriverHelperReport } from '../../services/driverReportService';
 import { formKirimStore, type FormKirimInvoiceItem } from '../../services/formKirimStore';
 import {
   FUEL_STATION_CHOICES, VEHICLE_CHECKLIST_ITEMS, WORK_FOR_SLOT, WORK_LABELS, isQaAccount, isCompleted,
   isTodayOrTomorrowTrip, slotForUser, validateVehicleChecklist,
-  type CrewSlot, type DepartureValidationData, type FieldTrip, type FuelStationChoice,
+  type CrewSlot, type DepartureValidationData, type FieldReport, type FieldTrip, type FuelStationChoice,
   type InspectionChecklistEntry, type VehicleChecklistKey, type WorkAction
 } from './crewModel';
-import { canClaimLive, claimTrip, freshGps, getTripsForUser, listenCrewChanged, markTask,
+import { acknowledgeSolution, canClaimLive, claimTrip, freshGps, getTripsForUser, listenCrewChanged, markTask,
   moveTrip, recordEndKm, recordKm, submitWorkReport } from './crewApi';
 import { TABS, shortDate, initials, roleName, Button, IconTile, Heading,
   Panel, Empty, TripCard, ActiveTrip, TaskRow, Journey, Dialog, BackButton, ActionGrid, TAB_ART, type Screen } from './CrewFieldUI';
@@ -26,6 +27,59 @@ import { CrewArt } from './CrewIllustrations';
 import { validateCameraEvidence, type CameraEvidence } from './crewCaptureEvidence';
 import { compressImageForUpload, formatBytesKb } from '../../utils/imageCompressor';
 import './crewFieldV66.css';
+
+function formatSolutionWib(iso?: string): string {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '-';
+  const hhmm = d
+    .toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'Asia/Jakarta',
+      hour12: false
+    })
+    .replace('.', ':');
+  return `${hhmm} WIB`;
+}
+
+function mapDriverReportToFieldReport(r: DriverHelperReport): FieldReport {
+  const typeMap: Record<string, WorkAction> = {
+    isi_bbm: 'bbm',
+    kendala_jalan: 'kendala',
+    istirahat: 'toko',
+    retur: 'retur',
+    kurang_muat: 'retur',
+    lebih_muat: 'retur',
+    salah_muat: 'retur',
+    akhir_kiriman: 'form_kirim'
+  };
+  const readFlag = Boolean(r.isReadByCrew || r.is_read_by_crew || r.driverAcknowledged);
+  return {
+    id: r.id,
+    type: typeMap[r.category] || 'kendala',
+    category: r.category,
+    note: r.notes || '',
+    by: r.reportedByName || (String(r.userRole || '').toLowerCase().includes('helper') ? r.helperName || r.driverName : r.driverName) || '-',
+    byRole: r.userRole,
+    driverName: r.driverName,
+    helperName: r.helperName,
+    at: r.timestamp,
+    areaName: r.areaName,
+    customerOutletName: r.customerOutletName,
+    customerQueueStatus: r.customerQueueStatus,
+    status: r.status,
+    solution: r.solution,
+    solutionBy: r.solutionBy,
+    solutionAt: r.solutionAt,
+    driverAcknowledged: readFlag,
+    driverAcknowledgedAt: r.driverAcknowledgedAt,
+    isReadByCrew: readFlag,
+    is_read_by_crew: readFlag,
+    readByCrewName: r.readByCrewName,
+    readByCrewAt: r.readByCrewAt
+  };
+}
 
 async function buildEvidenceFromPhoto(photo: string): Promise<CameraEvidence> {
   const gps = await freshGps().catch(() => ({ latitude: -8.1906, longitude: 114.3708, accuracy: 25 }));
@@ -94,6 +148,7 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
   const [kmValue, setKmValue] = useState('');
   const [endKmByTrip, setEndKmByTrip] = useState<Record<string, string>>({});
   const [expandedHistory, setExpandedHistory] = useState<string | null>(null);
+  const [reportSyncTick, setReportSyncTick] = useState(0);
   const alive = useRef(true);
   const refreshInFlight = useRef<Promise<void> | null>(null);
   const pendingRefresh = useRef(false);
@@ -182,21 +237,33 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
   useEffect(() => {
     alive.current = true;
     void fetchShipments();
+    void driverReportService.syncWithServer(true).then(() => {
+      if (alive.current) setReportSyncTick(t => t + 1);
+    });
     const poll = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (mutationInFlight.current) {
         pendingRefresh.current = true;
         return;
       }
       void fetchShipments(true);
+      void driverReportService.syncWithServer(true).then(() => {
+        if (alive.current) setReportSyncTick(t => t + 1);
+      });
+    };
+    const onReportUpdated = () => {
+      if (alive.current) setReportSyncTick(t => t + 1);
     };
     const detach = listenCrewChanged(poll);
     const onVisibility = () => { if (document.visibilityState === 'visible') poll(); };
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('driver-report-updated', onReportUpdated);
     const timer = window.setInterval(poll, qa ? 5000 : 15000);
     return () => {
       alive.current = false;
       detach();
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('driver-report-updated', onReportUpdated);
       clearInterval(timer);
     };
   }, [fetchShipments, qa]);
@@ -231,6 +298,80 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
   const activeTrip = ongoing.find(t => t.id === selectedId) || ongoing[0] || null;
   const activeSlot = activeTrip ? slotForUser(activeTrip, user) : null;
   const reportTrip = reportTripId ? ongoing.find(t => t.id === reportTripId) || null : null;
+
+  const { ongoingSolutionAlerts, activeTripSolutionAlerts, unreadSolutionCount, activeUnreadSolutionCount } = useMemo(() => {
+    const serviceReports = driverReportService.getReports();
+    const mergeForTrip = (trip: FieldTrip): FieldReport[] => {
+      const byId = new Map<string, FieldReport>();
+      for (const rep of trip.reports || []) {
+        if (rep?.id) byId.set(rep.id, rep);
+      }
+      for (const sr of serviceReports) {
+        if (!sr?.id) continue;
+        if (sr.scheduleId !== trip.id && sr.deliveryId !== trip.id) continue;
+        const mapped = mapDriverReportToFieldReport(sr);
+        const existing = byId.get(mapped.id);
+        if (!existing) {
+          byId.set(mapped.id, mapped);
+        } else {
+          const srTime = mapped.solutionAt ? new Date(mapped.solutionAt).getTime() : 0;
+          const exTime = existing.solutionAt ? new Date(existing.solutionAt).getTime() : 0;
+          const useMappedSolution = Boolean(mapped.solution?.trim()) && (!existing.solution?.trim() || srTime >= exTime);
+          const mergedRead =
+            srTime > exTime
+              ? Boolean(mapped.isReadByCrew || mapped.is_read_by_crew || mapped.driverAcknowledged)
+              : exTime > srTime
+                ? Boolean(existing.isReadByCrew || existing.is_read_by_crew || existing.driverAcknowledged)
+                : Boolean(
+                    mapped.isReadByCrew || mapped.is_read_by_crew || mapped.driverAcknowledged ||
+                    existing.isReadByCrew || existing.is_read_by_crew || existing.driverAcknowledged
+                  );
+          byId.set(mapped.id, {
+            ...existing,
+            ...mapped,
+            solution: useMappedSolution ? mapped.solution : existing.solution,
+            solutionBy: useMappedSolution ? mapped.solutionBy : existing.solutionBy,
+            solutionAt: useMappedSolution ? mapped.solutionAt : existing.solutionAt,
+            driverAcknowledged: mergedRead,
+            isReadByCrew: mergedRead,
+            is_read_by_crew: mergedRead,
+            readByCrewName: mergedRead ? (mapped.readByCrewName || existing.readByCrewName) : undefined,
+            readByCrewAt: mergedRead ? (mapped.readByCrewAt || mapped.driverAcknowledgedAt || existing.readByCrewAt || existing.driverAcknowledgedAt) : undefined,
+            driverAcknowledgedAt: mergedRead ? (mapped.driverAcknowledgedAt || existing.driverAcknowledgedAt) : undefined
+          });
+        }
+      }
+      return Array.from(byId.values())
+        .filter(r => Boolean(r.solution && r.solution.trim()))
+        .sort((a, b) => {
+          const aRead = Boolean(a.isReadByCrew || a.is_read_by_crew || a.driverAcknowledged) ? 1 : 0;
+          const bRead = Boolean(b.isReadByCrew || b.is_read_by_crew || b.driverAcknowledged) ? 1 : 0;
+          if (aRead !== bRead) return aRead - bRead;
+          return String(b.solutionAt || b.at || '').localeCompare(String(a.solutionAt || a.at || ''));
+        });
+    };
+
+    const allOngoingAlerts: Array<{ trip: FieldTrip; report: FieldReport }> = [];
+    for (const t of ongoing) {
+      for (const rep of mergeForTrip(t)) {
+        allOngoingAlerts.push({ trip: t, report: rep });
+      }
+    }
+    const activeAlerts = activeTrip ? mergeForTrip(activeTrip) : [];
+    const totalUnread = allOngoingAlerts.filter(
+      ({ report }) => !(report.isReadByCrew || report.is_read_by_crew || report.driverAcknowledged)
+    ).length;
+    const activeUnread = activeAlerts.filter(
+      report => !(report.isReadByCrew || report.is_read_by_crew || report.driverAcknowledged)
+    ).length;
+
+    return {
+      ongoingSolutionAlerts: allOngoingAlerts,
+      activeTripSolutionAlerts: activeAlerts,
+      unreadSolutionCount: totalUnread,
+      activeUnreadSolutionCount: activeUnread
+    };
+  }, [ongoing, activeTrip, reportSyncTick]);
   const claimTarget = trips.find(t => t.id === claimId);
   const claimEnabled = qa || canClaimLive();
   const claimAllowed = claimEnabled && !hasActiveAssignment;
@@ -314,6 +455,11 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
     if (next === 'riwayat' && !historyRequestedRef.current) {
       historyRequestedRef.current = true;
       void fetchShipments(true);
+    } else if (next === 'kiriman' || next === 'tugas' || next === 'laporan') {
+      void fetchShipments(true);
+      void driverReportService.syncWithServer(true).then(() => {
+        if (alive.current) setReportSyncTick(t => t + 1);
+      });
     }
   };
   const choose = (id: string, next: Screen = 'tugas') => { setSelectedId(id); setScreen(next); resetReport(); clearNotice(); };
@@ -744,6 +890,147 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
   ) : message ? <div className="cv66-notice cv66-notice--success" role="status"><CheckCircle2 size={18}/><span>{message}</span><button type="button" aria-label="Tutup pesan" onClick={()=>setMessage('')}><X size={17}/></button></div> : null;
   const tripPicker = ongoing.length > 1 && activeTrip ? <label className="cv66-picker"><span>Kiriman</span><select aria-label="Pilih kiriman" value={activeTrip.id} disabled={busy} onChange={e=>{setSelectedId(e.target.value);setKmValue('');resetReport();clearNotice();}}>{ongoing.map(t=><option key={t.id} value={t.id}>{t.area} - {shortDate(t.date)}</option>)}</select><ChevronDown size={17}/></label> : null;
 
+  const handleAcknowledgeSolution = (reportId: string) => {
+    const nowIso = new Date().toISOString();
+    const actorName = user.fullName || user.email || 'Kru AKK';
+    void invoke(
+      () => acknowledgeSolution(user, reportId),
+      'Solusi kendala ditandai sudah dibaca & dipahami.',
+      () => setReportSyncTick(t => t + 1),
+      () => {
+        const snapshot = trips;
+        setTrips(prev =>
+          prev.map(t => ({
+            ...t,
+            reports: (t.reports || []).map(r =>
+              r.id === reportId
+                ? {
+                    ...r,
+                    driverAcknowledged: true,
+                    driverAcknowledgedAt: nowIso,
+                    isReadByCrew: true,
+                    is_read_by_crew: true,
+                    readByCrewName: actorName,
+                    readByCrewAt: nowIso
+                  }
+                : r
+            )
+          }))
+        );
+        return () => setTrips(snapshot);
+      },
+      12000
+    );
+  };
+
+  const renderSolutionAlertsPanel = (
+    items: Array<{ trip: FieldTrip; report: FieldReport }>,
+    title = 'Solusi Kendala dari SPV'
+  ) => {
+    if (items.length === 0) return null;
+    const unreadHere = items.filter(
+      ({ report }) => !(report.isReadByCrew || report.is_read_by_crew || report.driverAcknowledged)
+    ).length;
+    return (
+      <section className="cv76-sol-panel" aria-label={title}>
+        <div className="cv76-sol-header">
+          <div className="cv76-sol-title-row">
+            <span className={`cv76-sol-icon ${unreadHere > 0 ? 'cv76-sol-icon--unread' : ''}`}>
+              <BellRing size={17}/>
+            </span>
+            <div>
+              <h2 className="cv66-section-title">{title}</h2>
+              <span className="cv76-sol-meta">
+                {unreadHere > 0 ? `${unreadHere} arahan baru perlu dibaca kru` : 'Semua arahan SPV sudah dipahami'}
+              </span>
+            </div>
+          </div>
+          <span className={`cv75-badge ${unreadHere > 0 ? 'cv75-badge--rose' : 'cv75-badge--green'}`}>
+            {unreadHere > 0 ? `${unreadHere} Baru` : 'Sudah Dibaca'}
+          </span>
+        </div>
+
+        <div className="cv76-sol-list">
+          {items.map(({ trip, report }) => {
+            const isRead = Boolean(report.isReadByCrew || report.is_read_by_crew || report.driverAcknowledged);
+            const isQueue = Boolean(report.customerQueueStatus) || /antri/i.test(report.note || '');
+            const kindLabel = isQueue ? 'Antri Customer' : WORK_LABELS[report.type] || 'Kendala Jalan';
+            const areaLabel = report.areaName || trip.area;
+            const outletSuffix = report.customerOutletName ? ` - ${report.customerOutletName}` : '';
+            const statusLabel =
+              report.status === 'verified' || report.status === 'resolved'
+                ? 'Selesai'
+                : report.status === 'follow_up'
+                  ? 'Diproses'
+                  : 'Pending';
+            const statusClass =
+              report.status === 'verified' || report.status === 'resolved'
+                ? 'cv75-badge--green'
+                : report.status === 'follow_up'
+                  ? 'cv75-badge--amber'
+                  : 'cv75-badge--slate';
+            const readAt = report.readByCrewAt || report.driverAcknowledgedAt;
+
+            return (
+              <article
+                key={`${trip.id}:${report.id}`}
+                className={`cv76-sol-card ${!isRead ? 'cv76-sol-card--unread' : ''}`}
+              >
+                <div className="cv76-sol-card-top">
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div className="cv76-sol-cat">
+                      {kindLabel} • {areaLabel}{outletSuffix}
+                    </div>
+                    <div className="cv76-sol-meta">
+                      Pelapor: {report.by || '-'}{report.byRole ? ` (${report.byRole})` : ''} · {formatSolutionWib(report.at)}
+                    </div>
+                  </div>
+                  <span className={`cv75-badge ${statusClass}`}>{statusLabel}</span>
+                </div>
+
+                <div className="cv76-sol-box">
+                  <span className="cv76-sol-box-label">Keterangan Kendala</span>
+                  <p className="cv76-sol-text">{report.note || '-'}</p>
+                </div>
+
+                <div className={`cv76-sol-box ${isRead ? 'cv76-sol-box--done' : 'cv76-sol-box--spv'}`}>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="cv76-sol-box-label">Solusi dari SPV</span>
+                    <span className="cv76-sol-meta">
+                      {report.solutionBy || 'SPV Logistik'} · Masuk {formatSolutionWib(report.solutionAt || report.at)}
+                    </span>
+                  </div>
+                  <p className="cv76-sol-text cv76-sol-text--spv">"{report.solution}"</p>
+                </div>
+
+                {!isRead ? (
+                  <button
+                    type="button"
+                    className="cv76-sol-ack-btn"
+                    disabled={busy}
+                    onClick={() => handleAcknowledgeSolution(report.id)}
+                  >
+                    <CheckCircle2 size={15}/>
+                    <span>Tandai Sudah Dibaca / Dipahami</span>
+                  </button>
+                ) : (
+                  <div className="cv76-sol-read-pill">
+                    <CheckCircle2 size={14}/>
+                    <span>
+                      Sudah Dibaca / Dipahami
+                      {report.readByCrewName ? ` · ${report.readByCrewName}` : ''}
+                      {readAt ? ` (${formatSolutionWib(readAt)})` : ''}
+                    </span>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      </section>
+    );
+  };
+
   if (typeof document === 'undefined') return null;
   return createPortal(
     <div id="akk-crew-v66" className="cv66-root" data-testid="akk-crew-field-v65" data-version="71">
@@ -787,6 +1074,7 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
               {screen === 'kiriman' && <>
                 <Heading title={hasActiveAssignment ? "Kiriman Aktif" : "Kiriman"}/>
                 {hasActiveAssignment && <p className="cv66-meta">Selesaikan kiriman ini untuk mengambil kiriman berikutnya.</p>}
+                {renderSolutionAlertsPanel(ongoingSolutionAlerts, 'Notifikasi Solusi Kendala dari SPV')}
                 {!hasActiveAssignment && (openTrips.length > 0 || search) && <label className="cv66-search"><Search size={20}/><input aria-label="Cari kiriman" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Cari area atau armada"/>{search && <button type="button" aria-label="Hapus pencarian" onClick={()=>setSearch('')}><X size={18}/></button>}</label>}
                 {!claimEnabled && visibleTrips.some(t=>t.phase==='waiting' && (!t.driver || !t.helper) && !slotForUser(t,user)) && <div className="cv66-required">Pengambilan kiriman belum aktif di server.</div>}
                 {visibleTrips.length ? visibleTrips.map(t => {
@@ -893,7 +1181,18 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
                     )}
                   </Panel>
                   <Journey trip={activeTrip} busy={busy} onMove={handleMove}/>
-                  <Panel title="Aktivitas" className="cv69-action-panel"><ActionGrid actions={WORK_FOR_SLOT[activeSlot]} busy={busy} onAction={openReport}/></Panel>
+                  {renderSolutionAlertsPanel(
+                    activeTripSolutionAlerts.map(report => ({ trip: activeTrip, report })),
+                    'Notifikasi Solusi Kendala dari SPV'
+                  )}
+                  <Panel title="Aktivitas" className="cv69-action-panel">
+                    <ActionGrid
+                      actions={WORK_FOR_SLOT[activeSlot]}
+                      busy={busy}
+                      badges={activeUnreadSolutionCount > 0 ? { kendala: activeUnreadSolutionCount } : undefined}
+                      onAction={openReport}
+                    />
+                  </Panel>
                 </>}
               </>}
               {screen === 'laporan' && <>
@@ -1410,7 +1709,7 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
                           <span>Simpan Retur Barang</span>
                         </Button>
                       </form>
-                    )}</Panel> : <>{tripPicker}<Panel title={activeTrip.area} className="cv66-report-list cv69-action-panel"><ActionGrid actions={WORK_FOR_SLOT[activeSlot]} busy={busy} onAction={openReport}/></Panel></>}
+                    )}</Panel> : <>{tripPicker}{renderSolutionAlertsPanel(activeTripSolutionAlerts.map(report => ({ trip: activeTrip, report })), 'Notifikasi & Riwayat Solusi Kendala SPV')}<Panel title={activeTrip.area} className="cv66-report-list cv69-action-panel"><ActionGrid actions={WORK_FOR_SLOT[activeSlot]} busy={busy} badges={activeUnreadSolutionCount > 0 ? { kendala: activeUnreadSolutionCount } : undefined} onAction={openReport}/></Panel></>}
               </>}
               {screen === 'riwayat' && <>
                 <Heading title="Riwayat"/>
@@ -1519,7 +1818,7 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
             </motion.div>
           </AnimatePresence>}
         </main>
-        <nav className="cv66-tabs" aria-label="Navigasi pekerjaan">{TABS.map(({id,label})=><motion.button type="button" key={id} aria-current={screen===id?'page':undefined} className={`cv66-tab ${screen===id?'cv66-tab--active':''}`} onClick={()=>nav(id)} whileTap={reduced ? undefined : {scale:.94}}>{screen===id && <motion.span className="cv69-tab-indicator" layoutId="cv69-tab-indicator" transition={reduced?{duration:0}:{type:'spring',stiffness:440,damping:36}}/>}<CrewArt name={TAB_ART[id]} size={30} active={screen===id}/><span className="cv69-tab-label">{label}</span></motion.button>)}</nav>
+        <nav className="cv66-tabs" aria-label="Navigasi pekerjaan">{TABS.map(({id,label})=><motion.button type="button" key={id} aria-current={screen===id?'page':undefined} className={`cv66-tab ${screen===id?'cv66-tab--active':''}`} onClick={()=>nav(id)} whileTap={reduced ? undefined : {scale:.94}}>{screen===id && <motion.span className="cv69-tab-indicator" layoutId="cv69-tab-indicator" transition={reduced?{duration:0}:{type:'spring',stiffness:440,damping:36}}/>}{id==='laporan' && unreadSolutionCount>0 && <span className="cv76-tab-badge" aria-label={`${unreadSolutionCount} solusi kendala belum dibaca`}>{unreadSolutionCount}</span>}<CrewArt name={TAB_ART[id]} size={30} active={screen===id}/><span className="cv69-tab-label">{label}</span></motion.button>)}</nav>
       </div>
       <AnimatePresence>
         {claimId && <Dialog key="claim" title={claimPosition ? "Konfirmasi Kiriman" : "Pilih Posisi"} busy={busy} onClose={closeClaim}>

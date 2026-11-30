@@ -2889,9 +2889,6 @@ export const DriverReportsManagement: React.FC = () => {
                     onClick={() => {
                       setScheduleChangeNotifs([]);
                       setIsScheduleNotifExpanded(false);
-                      try {
-                        localStorage.removeItem('akk_schedule_change_notifs_v1');
-                      } catch {}
                     }}
                     className="px-2.5 py-1 rounded-lg bg-slate-900/90 hover:bg-rose-950/60 text-slate-300 hover:text-rose-300 text-xs font-semibold border border-slate-700 hover:border-rose-500/40 cursor-pointer transition"
                     title="Bersihkan Semua Notifikasi"
@@ -3192,10 +3189,10 @@ export const DriverReportsManagement: React.FC = () => {
             </div>
           </div>
 
-          {/* 6. Area Empty State & Tabel Laporan */}
-          <div className="bg-white dark:bg-[#162234] border border-slate-200 dark:border-[#24344D] rounded-xl overflow-hidden">
+          {/* 6. Area Empty State & Kartu Kendala Terstruktur (Zero Horizontal Scroll) */}
+          <div className="space-y-3">
             {filteredReports.length === 0 ? (
-              <div className="py-12 px-6 text-center space-y-2">
+              <div className="bg-white dark:bg-[#162234] border border-slate-200 dark:border-[#24344D] rounded-xl py-12 px-6 text-center space-y-2">
                 <div className="w-11 h-11 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-[#24344D] flex items-center justify-center text-slate-400 mx-auto">
                   <Calendar className="w-5 h-5" />
                 </div>
@@ -3207,401 +3204,363 @@ export const DriverReportsManagement: React.FC = () => {
                 </p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead className="bg-slate-50 dark:bg-slate-900/80 text-slate-600 dark:text-slate-300 uppercase tracking-wider text-xs font-semibold border-b border-slate-200 dark:border-[#24344D]">
-                    <tr>
-                      <th className="py-3.5 px-4 whitespace-nowrap">Waktu</th>
-                      <th className="py-3.5 px-4 whitespace-nowrap">Kru</th>
-                      <th className="py-3.5 px-4 whitespace-nowrap">Armada</th>
-                      <th className="py-3.5 px-4 whitespace-nowrap">Jenis Laporan</th>
-                      <th className="py-3.5 px-4 whitespace-nowrap">Nama Area Kirim</th>
-                      <th className="py-3.5 px-4 text-center whitespace-nowrap">Foto</th>
-                      <th className="py-3.5 px-4 whitespace-nowrap">Keterangan Kendala</th>
-                      <th className="py-3.5 px-4 min-w-[210px] whitespace-nowrap">Solusi SPV</th>
-                      <th className="py-3.5 px-4 text-center whitespace-nowrap">Status</th>
-                      <th className="py-3.5 px-4 text-center whitespace-nowrap">Tindakan</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-slate-700 dark:text-slate-200">
-                    {filteredReports.map((item) => {
-                      const isVerifiedOrResolved =
-                        Boolean(item.solution && item.solution.trim()) ||
-                        item.status === 'verified' ||
-                        item.status === 'resolved' ||
-                        item.offlineStatus === 'sudah_online';
+              filteredReports.map((item) => {
+                const isVerifiedOrResolved =
+                  Boolean(item.solution && item.solution.trim()) ||
+                  item.status === 'verified' ||
+                  item.status === 'resolved' ||
+                  item.offlineStatus === 'sudah_online';
+                const isReadByCrew = Boolean(
+                  item.isReadByCrew || item.is_read_by_crew || item.driverAcknowledged
+                );
+                const hasSolution = Boolean(item.solution && item.solution.trim());
+                const hasPhoto = Boolean(
+                  item.photoUrl || item.hasPhoto || item.has_photo || (item.photoCount || 0) > 0
+                );
+                const fleetAudit = resolveScheduleFleetAudit(item);
+                const timeWib = new Date(item.timestamp)
+                  .toLocaleTimeString('id-ID', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    timeZone: 'Asia/Jakarta',
+                    hour12: false
+                  })
+                  .replace('.', ':');
+                const dateLabel =
+                  item.date ||
+                  new Date(item.timestamp).toLocaleDateString('id-ID', {
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric'
+                  });
+                const solutionTimeWib = item.solutionAt
+                  ? new Date(item.solutionAt)
+                      .toLocaleTimeString('id-ID', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        timeZone: 'Asia/Jakarta',
+                        hour12: false
+                      })
+                      .replace('.', ':') + ' WIB'
+                  : '';
 
-                      return (
-                        <tr key={item.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition">
-                          {/* 1. Waktu */}
-                          <td className="py-3.5 px-4 align-middle whitespace-nowrap">
-                            <div className="text-sm text-slate-900 dark:text-white font-bold font-mono tabular-nums">
-                              {new Date(item.timestamp).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB
-                            </div>
-                            <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-0.5">
-                              {item.date || new Date(item.timestamp).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}
-                            </div>
-                          </td>
+                // Clean crew display without duplicating driver/helper names
+                const isHelperSub = String(item.userRole || '').toLowerCase().includes('helper');
+                const helperVal = item.helperName && item.helperName !== '-' ? item.helperName.trim() : '';
+                const driverVal = item.driverName && item.driverName !== '-' ? item.driverName.trim() : '';
+                const reporterVal = item.reportedByName && item.reportedByName !== '-' ? item.reportedByName.trim() : '';
+                const normName = (v?: string) => String(v || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+                const sameDriverHelper = Boolean(driverVal && helperVal && normName(driverVal) === normName(helperVal));
 
-                          {/* 2. Kru */}
-                          {(() => {
-                            const isHelperSub = String(item.userRole || '').toLowerCase().includes('helper');
-                            const helperVal = item.helperName && item.helperName !== '-' ? item.helperName.trim() : '';
-                            const driverVal = item.driverName && item.driverName !== '-' ? item.driverName.trim() : '';
-                            const primaryName =
-                              (item.reportedByName && item.reportedByName.trim()) ||
-                              (isHelperSub ? (helperVal || driverVal) : (driverVal || helperVal));
-                            const primaryNorm = primaryName.toLowerCase().replace(/[^a-z0-9]/g, '');
-                            const companionLine = isHelperSub
-                              ? (driverVal && driverVal.toLowerCase().replace(/[^a-z0-9]/g, '') !== primaryNorm
-                                  ? `Driver: ${driverVal}`
-                                  : '')
-                              : (helperVal && helperVal.toLowerCase().replace(/[^a-z0-9]/g, '') !== primaryNorm
-                                  ? `Helper: ${helperVal}`
-                                  : '');
+                let crewSummary = '';
+                if (driverVal && helperVal && !sameDriverHelper) {
+                  crewSummary = `${driverVal} (Driver) • Helper: ${helperVal}`;
+                } else if (isHelperSub) {
+                  const helperOnly = reporterVal || helperVal || driverVal || '-';
+                  crewSummary = `${helperOnly} (Helper)`;
+                } else {
+                  const driverOnly = driverVal || reporterVal || helperVal || '-';
+                  crewSummary = `${driverOnly} (${item.userRole || 'Driver'})`;
+                }
 
-                            return (
-                              <td className="py-3.5 px-4 align-middle whitespace-nowrap">
-                                <div className="flex items-center gap-2">
-                                  <span className="text-[15px] font-bold text-slate-900 dark:text-white">
-                                    {primaryName || '-'}
-                                  </span>
-                                  <span className={`text-xs px-2 py-0.5 rounded-md font-semibold ${
-                                    isHelperSub
-                                      ? 'bg-sky-50 dark:bg-cyan-500/15 text-sky-700 dark:text-cyan-300'
-                                      : 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                  }`}>
-                                    {item.userRole || 'Driver'}
-                                  </span>
-                                </div>
-                                {companionLine && (
-                                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-medium">
-                                    {companionLine}
-                                  </div>
-                                )}
-                              </td>
-                            );
-                          })()}
+                return (
+                  <article
+                    key={item.id}
+                    className="bg-white dark:bg-[#162234] border border-slate-200 dark:border-[#24344D] rounded-xl p-4 space-y-3"
+                  >
+                    {/* Baris 1: Header Kartu (Waktu, Jenis, Status & Aksi) */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2.5 border-b border-slate-100 dark:border-slate-800">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white font-mono tabular-nums bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700">
+                          <Clock className="w-3.5 h-3.5 text-slate-500" />
+                          <span>{timeWib} WIB • {dateLabel}</span>
+                        </span>
 
-                          {/* 3. Armada (Single Source of Truth dari Jadwal Kiriman Admin) */}
-                          <td className="py-3.5 px-4 align-middle whitespace-nowrap">
-                            {(() => {
-                              const fleetAudit = resolveScheduleFleetAudit(item);
-                              return (
-                                <div className="flex flex-col items-start gap-1">
-                                  <span className="inline-flex items-center gap-1.5 font-mono tabular-nums font-bold text-slate-900 dark:text-amber-300 text-sm bg-slate-100 dark:bg-slate-900 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700">
-                                    {formatPlateWithInitial(item.plateNumber)}
-                                  </span>
-                                  {fleetAudit.schedule && fleetAudit.status === 'synced' && (
-                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
-                                      <CheckCircle2 className="w-3 h-3" />
-                                      Sesuai Jadwal
-                                    </span>
-                                  )}
-                                  {fleetAudit.schedule && fleetAudit.status === 'mismatch' && (
-                                    <div className="flex flex-wrap items-center gap-1">
-                                      <span
-                                        title={`Armada pada jadwal admin: ${fleetAudit.expectedLabel}`}
-                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-semibold"
-                                      >
-                                        <AlertTriangle className="w-3 h-3 text-amber-600" />
-                                        Jadwal: {fleetAudit.expectedLabel}
-                                      </span>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          const sch = fleetAudit.schedule!;
-                                          const schFleet = sch.fleet || fleets.find(f => f.id === sch.fleetId);
-                                          driverReportService.syncReportsFleetFromSchedule({
-                                            scheduleId: sch.id,
-                                            trackingNumber: sch.trackingNumber,
-                                            fleetId: sch.fleetId,
-                                            plateNumber: schFleet?.plateNumber || sch.armada,
-                                            fleetInitialCode: schFleet?.initialCode || sch.armada,
-                                            driverName: sch.crew?.name,
-                                            areaName: sch.areaName || sch.store?.storeName,
-                                            date: getLocalDateStr(sch.departureDate)
-                                          });
-                                          loadReports();
-                                          addNotification(
-                                            'schedule',
-                                            'Armada Laporan Disinkronkan',
-                                            `Armada laporan diperbarui mengikuti jadwal kiriman admin (${fleetAudit.expectedLabel}).`
-                                          );
-                                        }}
-                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-semibold transition-colors cursor-pointer"
-                                      >
-                                        <RefreshCw className="w-2.5 h-2.5" />
-                                        Sinkronkan Armada
-                                      </button>
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })()}
-                          </td>
+                        {item.category === 'kendala_jalan' && item.customerQueueStatus ? (
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border ${
+                              item.customerQueueStatus === 'sedang_mengantri'
+                                ? 'bg-amber-50 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/40'
+                                : 'bg-sky-50 dark:bg-cyan-500/15 text-sky-700 dark:text-cyan-300 border-sky-200 dark:border-cyan-500/30'
+                            }`}
+                          >
+                            <Clock className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              {item.customerQueueStatus === 'sedang_mengantri'
+                                ? 'Antri Customer'
+                                : `Selesai Antri (${item.customerQueueDurationMinutes || 15}m)`}
+                            </span>
+                          </span>
+                        ) : item.category === 'kendala_jalan' ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30">
+                            <AlertTriangle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                            <span>Kendala Jalan</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700">
+                            <span>{item.category}</span>
+                          </span>
+                        )}
 
-                          {/* 4. Jenis Laporan */}
-                          <td className="py-3.5 px-4 align-middle space-y-1.5 whitespace-nowrap">
-                            {item.category === 'mode_offline' && (
-                              <div className="space-y-1">
-                                <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border ${
-                                  item.offlineStatus === 'masih_offline'
-                                    ? 'bg-rose-50 dark:bg-rose-500/20 text-rose-700 dark:text-rose-200 border-rose-200 dark:border-rose-500/50'
-                                    : 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30'
-                                }`}>
-                                  {item.offlineStatus === 'masih_offline' ? (
-                                    <WifiOff className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                                  ) : (
-                                    <Wifi className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                  )}
-                                  <span>Mode Offline</span>
-                                </span>
-                                <div className="text-xs font-mono text-slate-600 dark:text-slate-300 space-y-0.5">
-                                  <div className="text-rose-600 dark:text-rose-400 font-semibold">
-                                    Off: {item.offlineActivatedAt || new Date(item.timestamp).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB'}
-                                  </div>
-                                  <div className={item.onlineRestoredAt ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-amber-600 dark:text-amber-400 font-semibold'}>
-                                    On: {item.onlineRestoredAt || 'Masih Offline'}
-                                  </div>
-                                </div>
-                              </div>
-                            )}
-                            {item.category === 'kendala_jalan' && (
-                              <div>
-                                {item.customerQueueStatus ? (
-                                  <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border ${
-                                    item.customerQueueStatus === 'sedang_mengantri'
-                                      ? 'bg-amber-50 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/40'
-                                      : 'bg-sky-50 dark:bg-cyan-500/15 text-sky-700 dark:text-cyan-300 border-sky-200 dark:border-cyan-500/30'
-                                  }`}>
-                                    <Clock className="w-3.5 h-3.5 shrink-0" />
-                                    <span>
-                                      {item.customerQueueStatus === 'sedang_mengantri'
-                                        ? 'Antri Customer'
-                                        : `Selesai Antri (${item.customerQueueDurationMinutes || 15}m)`}
-                                    </span>
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30">
-                                    <AlertTriangle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                                    <span>Kendala Jalan</span>
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                            {item.category === 'akhir_kiriman' && (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30">
-                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                <span>Tiba di Gudang</span>
-                              </span>
-                            )}
-                            {item.category === 'presensi_shift' && (
-                              <div className="space-y-1">
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-sky-50 dark:bg-cyan-500/15 text-sky-700 dark:text-cyan-300 border border-sky-200 dark:border-cyan-500/30">
-                                  <Clock className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-                                  <span>Check-In &amp; Out</span>
-                                </span>
-                                <div className="text-xs font-mono text-slate-600 dark:text-slate-300">
-                                  <span className="text-emerald-600 dark:text-emerald-400 font-semibold">In: {item.checkinTimeFormatted || '-'}</span>
-                                  {' · '}
-                                  <span className={item.checkoutTimeFormatted ? 'text-amber-600 dark:text-amber-400 font-semibold' : 'text-slate-500'}>
-                                    Out: {item.checkoutTimeFormatted || 'Dinas'}
-                                  </span>
-                                </div>
-                              </div>
-                            )}
-                            {item.category === 'pin_keamanan' && (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30">
-                                <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                                <span>PIN Keamanan (2x)</span>
-                              </span>
-                            )}
-                            {item.category === 'istirahat' && (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30">
-                                <CheckCircle2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                                <span>Absen Pelanggan</span>
-                              </span>
-                            )}
-                            {item.category === 'update_lokasi' && (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30">
-                                <Navigation className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                                <span>Update Lokasi</span>
-                              </span>
-                            )}
-                            {item.securityPin && (
-                              <div className="flex items-center gap-2 pt-0.5">
-                                <span className="text-xs font-mono bg-amber-50 dark:bg-slate-950 px-2 py-0.5 rounded border border-amber-200 dark:border-amber-500/30 text-amber-700 dark:text-amber-300 font-semibold">
-                                  PIN: {revealedPinIds[item.id] ? item.securityPin : '••••'}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => setRevealedPinIds(prev => ({ ...prev, [item.id]: !prev[item.id] }))}
-                                  className="text-xs text-blue-600 dark:text-cyan-400 hover:underline font-semibold cursor-pointer"
-                                >
-                                  {revealedPinIds[item.id] ? 'Tutup' : 'Lihat'}
-                                </button>
-                              </div>
-                            )}
-                          </td>
+                        {isVerifiedOrResolved ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/40">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span>{item.status === 'verified' ? 'Selesai / Terverifikasi' : 'Selesai'}</span>
+                          </span>
+                        ) : item.status === 'follow_up' ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-500/40">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                            <span>Diproses</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/40">
+                            <Clock className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                            <span>Pending</span>
+                          </span>
+                        )}
+                      </div>
 
-                          {/* 5. Nama Area Kirim & Pelanggan */}
-                          <td className="py-3.5 px-4 align-middle">
-                            <div className="font-bold text-slate-900 dark:text-white text-sm max-w-[180px] truncate" title={item.areaName}>
-                              {item.areaName}
-                            </div>
-                            {item.customerOutletName && (
-                              <div className="text-xs text-blue-600 dark:text-blue-400 font-semibold mt-0.5 truncate max-w-[180px]" title={item.customerOutletName}>
-                                {item.customerOutletName}
-                              </div>
-                            )}
-                          </td>
+                      <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                        {isAuthorizedSpvOrAdmin ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenSolutionModal(item)}
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                                hasSolution
+                                  ? 'bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                                  : 'bg-blue-600 hover:bg-blue-700 text-white border-blue-600'
+                              }`}
+                              title={hasSolution ? 'Edit Solusi & Arahan SPV' : 'Input Solusi SPV'}
+                            >
+                              <Edit className="w-3.5 h-3.5" />
+                              <span>{hasSolution ? 'Edit Solusi' : 'Input Solusi'}</span>
+                            </button>
 
-                          {/* 6. Foto Bukti */}
-                          <td className="py-3.5 px-4 align-middle text-center">
-                            {item.photoUrl ? (
-                              <div className="relative group w-12 h-12 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-950 mx-auto">
-                                <img
-                                  src={item.photoUrl}
-                                  alt="Bukti Kiriman"
-                                  className="w-full h-full object-cover cursor-pointer group-hover:scale-105 transition"
-                                  onClick={() => void openReportPhotoModal(item)}
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => void openReportPhotoModal(item)}
-                                  className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white"
-                                  title="Perbesar foto"
-                                >
-                                  <Eye className="w-4 h-4" />
-                                </button>
-                              </div>
-                            ) : item.hasPhoto || item.has_photo || (item.photoCount || 0) > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => handleVerify(item.id)}
+                              disabled={item.status === 'verified'}
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                                item.status === 'verified'
+                                  ? 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/40 cursor-default'
+                                  : 'bg-white dark:bg-slate-800 hover:bg-emerald-600 text-slate-700 dark:text-slate-200 hover:text-white border-slate-200 dark:border-slate-700 hover:border-emerald-600 cursor-pointer'
+                              }`}
+                              title={item.status === 'verified' ? 'Sudah Ditandai Selesai' : 'Tandai Selesai / Terverifikasi'}
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>{item.status === 'verified' ? 'Selesai' : 'Tandai Selesai'}</span>
+                            </button>
+
+                            {isSuperAdmin && (
                               <button
                                 type="button"
-                                onClick={() => void openReportPhotoModal(item)}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 text-xs font-semibold cursor-pointer transition whitespace-nowrap"
+                                onClick={() =>
+                                  setDeleteConfirmTarget({
+                                    id: item.id,
+                                    driverName: item.driverName,
+                                    plateNumber: formatPlateWithInitial(item.plateNumber),
+                                    areaName: item.areaName,
+                                    date: item.date,
+                                    label: 'Kendala Lapangan'
+                                  })
+                                }
+                                className="inline-flex items-center justify-center p-1.5 rounded-lg bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-600 text-rose-600 dark:text-rose-400 hover:text-white border border-rose-200 dark:border-rose-500/35 hover:border-rose-600 transition cursor-pointer"
+                                title="Hapus Laporan (Khusus Super Admin)"
+                                aria-label="Hapus Laporan"
                               >
-                                <Camera className="w-3.5 h-3.5" />
-                                <span>Lihat Foto</span>
+                                <Trash2 className="w-4 h-4" />
                               </button>
-                            ) : (
-                              <span className="text-xs text-slate-400">—</span>
                             )}
-                          </td>
+                          </>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-xs text-slate-400 px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                            <Lock className="w-3.5 h-3.5" />
+                            <span>SPV</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
 
-                          {/* 7. Keterangan Kendala */}
-                          <td className="py-3.5 px-4 align-middle max-w-[230px]">
-                            <p className="text-slate-700 dark:text-slate-200 text-sm leading-snug line-clamp-3 font-medium" title={item.notes}>
-                              {item.notes || '-'}
-                            </p>
-                          </td>
+                    {/* Baris 2: Informasi Kru & Armada (1 Baris Ringkas) */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm">
+                      <div className="flex items-center gap-2 flex-wrap min-w-0">
+                        <User className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                        <span className="font-bold text-slate-900 dark:text-white break-words">
+                          {crewSummary}
+                        </span>
+                        {isHelperSub && reporterVal && driverVal && !sameDriverHelper && (
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-500/30">
+                            Pelapor: {reporterVal} (Helper)
+                          </span>
+                        )}
+                      </div>
 
-                          {/* 8. Solusi */}
-                          <td className="py-3.5 px-4 align-middle max-w-[250px]">
-                            {item.solution && item.solution.trim() ? (
-                              <div className="bg-emerald-50/70 dark:bg-slate-950 px-3 py-2 rounded-lg border border-emerald-200 dark:border-emerald-500/40 space-y-0.5">
-                                <div className="flex items-center justify-between text-xs">
-                                  <span className="font-bold text-emerald-700 dark:text-emerald-400">
-                                    Arahan SPV
-                                  </span>
-                                  <span className="text-emerald-700 dark:text-emerald-300 font-semibold">
-                                    {item.driverAcknowledged ? 'Dijalankan' : 'Terkirim'}
-                                  </span>
-                                </div>
-                                <p className="text-slate-900 dark:text-white text-xs sm:text-sm leading-snug font-semibold">
-                                  "{item.solution}"
-                                </p>
-                              </div>
-                            ) : item.category === 'kendala_jalan' ? (
-                              <span className="inline-flex items-center gap-1.5 text-xs text-rose-700 dark:text-rose-300 font-bold bg-rose-50 dark:bg-rose-950/40 px-2.5 py-1 rounded-lg border border-rose-200 dark:border-rose-500/30">
-                                <AlertTriangle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                                <span>Menunggu Solusi SPV</span>
-                              </span>
-                            ) : (
-                              <span className="text-xs text-slate-400">—</span>
-                            )}
-                          </td>
+                      <div className="flex items-center gap-2 flex-wrap shrink-0">
+                        <span className="inline-flex items-center gap-1.5 font-mono tabular-nums font-bold text-slate-900 dark:text-amber-300 text-xs bg-slate-50 dark:bg-slate-900 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700">
+                          <Truck className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                          <span>{formatPlateWithInitial(item.plateNumber)}</span>
+                        </span>
 
-                          {/* 9. Status */}
-                          <td className="py-3.5 px-4 align-middle text-center whitespace-nowrap">
-                            {isVerifiedOrResolved ? (
-                              <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/40">
-                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                <span>Terverifikasi</span>
-                              </span>
-                            ) : item.status === 'follow_up' ? (
-                              <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-500/40">
-                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                                <span>Tindak Lanjut</span>
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/40">
-                                <Clock className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                                <span>Pending</span>
-                              </span>
-                            )}
-                          </td>
+                        {fleetAudit.schedule && fleetAudit.status === 'synced' && (
+                          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 text-[11px] font-semibold">
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>Sesuai Jadwal</span>
+                          </span>
+                        )}
 
-                          {/* 10. Tindakan (Edit, Centang, dan Hapus Khusus Super Admin) */}
-                          <td className="py-3.5 px-4 align-middle text-center whitespace-nowrap">
-                            {isAuthorizedSpvOrAdmin ? (
-                              <div className="inline-flex items-center justify-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenSolutionModal(item)}
-                                  className="p-2 rounded-lg bg-amber-50 dark:bg-amber-500/20 hover:bg-amber-500 text-amber-700 dark:text-amber-300 hover:text-white border border-amber-200 dark:border-amber-500/40 transition cursor-pointer"
-                                  title="Edit Solusi & Arahan SPV"
-                                >
-                                  <Edit className="w-4 h-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleVerify(item.id)}
-                                  disabled={item.status === 'verified'}
-                                  className={`p-2 rounded-lg border transition ${
-                                    item.status === 'verified'
-                                      ? 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/40 cursor-default'
-                                      : 'bg-white dark:bg-slate-800 hover:bg-emerald-600 text-slate-600 dark:text-slate-300 hover:text-white border-slate-200 dark:border-slate-700 hover:border-emerald-600 cursor-pointer'
-                                  }`}
-                                  title={item.status === 'verified' ? 'Sudah Terverifikasi' : 'Centang Verifikasi Sah'}
-                                >
-                                  <Check className="w-4 h-4" />
-                                </button>
-                                {isSuperAdmin && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setDeleteConfirmTarget({
-                                        id: item.id,
-                                        driverName: item.driverName,
-                                        plateNumber: formatPlateWithInitial(item.plateNumber),
-                                        areaName: item.areaName,
-                                        date: item.date,
-                                        label: 'Kendala Lapangan'
-                                      })
-                                    }
-                                    className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-600 text-rose-600 dark:text-rose-400 hover:text-white border border-rose-200 dark:border-rose-500/35 hover:border-rose-600 text-xs font-semibold transition cursor-pointer"
-                                    title="Hapus Laporan (Khusus Super Admin)"
-                                  >
-                                    <Trash2 className="w-4 h-4" />
-                                    <span>Hapus</span>
-                                  </button>
+                        {fleetAudit.schedule && fleetAudit.status === 'mismatch' && (
+                          <>
+                            <span
+                              title={`Armada pada jadwal admin: ${fleetAudit.expectedLabel}`}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-semibold"
+                            >
+                              <AlertTriangle className="w-3 h-3 text-amber-600" />
+                              <span>Jadwal: {fleetAudit.expectedLabel}</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const sch = fleetAudit.schedule!;
+                                const schFleet = sch.fleet || fleets.find(f => f.id === sch.fleetId);
+                                driverReportService.syncReportsFleetFromSchedule({
+                                  scheduleId: sch.id,
+                                  trackingNumber: sch.trackingNumber,
+                                  fleetId: sch.fleetId,
+                                  plateNumber: schFleet?.plateNumber || sch.armada,
+                                  fleetInitialCode: schFleet?.initialCode || sch.armada,
+                                  driverName: sch.crew?.name,
+                                  areaName: sch.areaName || sch.store?.storeName,
+                                  date: getLocalDateStr(sch.departureDate)
+                                });
+                                loadReports();
+                                addNotification(
+                                  'schedule',
+                                  'Armada Laporan Disinkronkan',
+                                  `Armada laporan diperbarui mengikuti jadwal kiriman admin (${fleetAudit.expectedLabel}).`
+                                );
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                              <span>Sinkronkan Armada</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Baris 3: Area Kirim, Nama Toko & Foto Bukti */}
+                    <div className="flex items-center justify-between gap-2 flex-wrap bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <MapPin className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                        <span className="text-sm font-bold text-slate-900 dark:text-white break-words">
+                          {item.areaName}
+                          {item.customerOutletName ? ` — ${item.customerOutletName}` : ''}
+                        </span>
+                      </div>
+
+                      {hasPhoto ? (
+                        <button
+                          type="button"
+                          onClick={() => void openReportPhotoModal(item)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-slate-200 dark:border-slate-700 hover:border-blue-300 text-xs font-semibold cursor-pointer transition whitespace-nowrap shrink-0"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>Lihat Foto</span>
+                        </button>
+                      ) : (
+                        <span className="text-xs text-slate-400 shrink-0">Tanpa foto</span>
+                      )}
+                    </div>
+
+                    {/* Baris 4: Kotak Keterangan Kendala & Solusi SPV (2 Kolom Responsif) */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div className="bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700/80 rounded-lg p-3 space-y-1">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                          Keterangan Kendala
+                        </span>
+                        <p className="text-sm text-slate-800 dark:text-slate-100 leading-relaxed font-medium whitespace-pre-wrap break-words">
+                          {item.notes || '-'}
+                        </p>
+                      </div>
+
+                      {hasSolution ? (
+                        <div className="bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-500/35 rounded-lg p-3 space-y-2 flex flex-col justify-between">
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                                Solusi SPV
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md border ${
+                                  isReadByCrew
+                                    ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-500/40'
+                                    : 'bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-500/40'
+                                }`}
+                              >
+                                {isReadByCrew ? (
+                                  <>
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    <span>Sudah Dibaca Kru</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Clock className="w-3 h-3" />
+                                    <span>Belum Dibaca Kru</span>
+                                  </>
                                 )}
-                              </div>
-                            ) : (
-                              <div className="inline-flex items-center justify-center gap-1 text-xs text-slate-400">
-                                <Lock className="w-3.5 h-3.5" />
-                                <span>SPV</span>
-                              </div>
+                              </span>
+                            </div>
+                            <p className="text-sm text-slate-900 dark:text-white leading-relaxed font-semibold whitespace-pre-wrap break-words">
+                              "{item.solution}"
+                            </p>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-emerald-200/70 dark:border-emerald-500/20 text-[11px] text-emerald-800 dark:text-emerald-300">
+                            <span className="font-medium truncate">
+                              {item.solutionBy || 'SPV Logistik'}
+                              {solutionTimeWib ? ` • ${solutionTimeWib}` : ''}
+                            </span>
+                            {isAuthorizedSpvOrAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenSolutionModal(item)}
+                                className="text-blue-600 dark:text-blue-400 hover:underline font-bold cursor-pointer shrink-0"
+                              >
+                                Edit Solusi
+                              </button>
                             )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-500/35 rounded-lg p-3 flex flex-col justify-between gap-2.5">
+                          <div className="space-y-1">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300 block">
+                              Solusi SPV
+                            </span>
+                            <div className="flex items-center gap-1.5 text-sm font-semibold text-amber-900 dark:text-amber-200">
+                              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                              <span>Menunggu Solusi SPV</span>
+                            </div>
+                          </div>
+
+                          {isAuthorizedSpvOrAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenSolutionModal(item)}
+                              className="inline-flex items-center justify-center gap-1.5 self-start px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition cursor-pointer"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                              <span>+ Kirim Solusi</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </article>
+                );
+              })
             )}
           </div>
           </div>
@@ -3609,114 +3568,109 @@ export const DriverReportsManagement: React.FC = () => {
         </>
       )}
 
-      {/* 🛠️ MODAL SOLUSI & ARAHAN SPV LOGISTIK / SUPER ADMIN */}
+      {/* MODAL SOLUSI & ARAHAN SPV LOGISTIK / SUPER ADMIN */}
       {solutionModalReport && (
-        <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-xl w-full overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
-            
-            <div className="p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-xl w-full overflow-hidden flex flex-col max-h-[92vh]">
+            <div className="p-4 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-400">
+                <div className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-500/15 border border-blue-200 dark:border-blue-500/30 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
                   <Send className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-white">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                     Solusi &amp; Arahan Tindakan SPV Logistik
                   </h3>
-                  <p className="text-[10px] text-slate-400">
-                    Arahan ini langsung tersambung secara real-time ke aplikasi ponsel driver penginput kendala
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Arahan langsung tampil di Portal Driver &amp; Helper pada jadwal pengiriman ini
                   </p>
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setSolutionModalReport(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-800 transition cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="p-4 flex-1 overflow-y-auto space-y-4 text-xs">
-              
-              {/* Target Driver Info */}
-              <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-white flex items-center gap-1.5">
-                    <User className="w-3.5 h-3.5 text-blue-400" />
-                    <span>{solutionModalReport.driverName} ({solutionModalReport.plateNumber})</span>
+              <div className="bg-slate-50 dark:bg-slate-950 p-3 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5 text-sm">
+                    <User className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                    <span>{solutionModalReport.driverName} ({formatPlateWithInitial(solutionModalReport.plateNumber)})</span>
                   </span>
-                  <span className="text-[10px] font-mono text-amber-400">
+                  <span className="text-xs font-semibold text-blue-700 dark:text-blue-400">
                     Area: {solutionModalReport.areaName}
+                    {solutionModalReport.customerOutletName ? ` — ${solutionModalReport.customerOutletName}` : ''}
                   </span>
                 </div>
-                <div className="text-[11px] text-rose-300 bg-rose-500/10 p-2.5 rounded-lg border border-rose-500/20">
+                <div className="text-xs text-rose-800 dark:text-rose-200 bg-rose-50 dark:bg-rose-500/10 p-2.5 rounded-lg border border-rose-200 dark:border-rose-500/20">
                   <strong>Kendala yang Dilaporkan:</strong> {solutionModalReport.notes}
                 </div>
               </div>
 
-              {/* Solution Textarea */}
               <div className="space-y-1.5">
-                <label className="text-[11px] font-bold text-white block">
-                  Keterangan Solusi &amp; Arahan SPV untuk Supir (Wajib Diisi):
+                <label className="text-xs font-bold text-slate-800 dark:text-slate-100 block">
+                  Keterangan Solusi &amp; Arahan SPV untuk Kru (Wajib Diisi):
                 </label>
                 <textarea
                   rows={4}
                   value={solutionText}
                   onChange={(e) => setSolutionText(e.target.value)}
                   placeholder="Ketik instruksi langkah kerja yang harus dilakukan supir/helper di lapangan saat ini..."
-                  className="w-full p-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500 leading-relaxed"
+                  className="w-full p-3 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-blue-600 leading-relaxed"
                 />
               </div>
 
-              {/* Status Update Options */}
               <div className="space-y-1.5">
-                <label className="text-[11px] font-bold text-slate-300 block">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
                   Pembaruan Status Laporan:
                 </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="flex items-center gap-2 p-2 rounded-lg bg-slate-950 border border-slate-800 cursor-pointer text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <label className="flex items-center gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer text-xs">
                     <input
                       type="radio"
                       name="solStatus"
                       checked={solutionStatus === 'follow_up'}
                       onChange={() => setSolutionStatus('follow_up')}
-                      className="text-amber-500"
+                      className="accent-blue-600"
                     />
-                    <span className="text-amber-300 font-bold">Diproses / Diberi Arahan</span>
+                    <span className="text-amber-700 dark:text-amber-300 font-bold">Diproses / Diberi Arahan</span>
                   </label>
-                  <label className="flex items-center gap-2 p-2 rounded-lg bg-slate-950 border border-slate-800 cursor-pointer text-xs">
+                  <label className="flex items-center gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer text-xs">
                     <input
                       type="radio"
                       name="solStatus"
-                      checked={solutionStatus === 'verified'}
+                      checked={solutionStatus === 'verified' || solutionStatus === 'resolved'}
                       onChange={() => setSolutionStatus('verified')}
-                      className="text-emerald-500"
+                      className="accent-blue-600"
                     />
-                    <span className="text-emerald-300 font-bold">Terverifikasi / Selesai</span>
+                    <span className="text-emerald-700 dark:text-emerald-300 font-bold">Terverifikasi / Selesai</span>
                   </label>
                 </div>
               </div>
-
             </div>
 
-            <div className="p-3.5 bg-slate-950 border-t border-slate-800 flex items-center justify-between">
+            <div className="p-3.5 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setSolutionModalReport(null)}
-                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs transition cursor-pointer"
+                className="px-4 py-2 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 font-semibold text-xs transition cursor-pointer"
               >
                 Batal
               </button>
               <button
                 type="button"
                 onClick={handleSaveSolution}
-                className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-md shadow-amber-500/20 transition cursor-pointer active:scale-95"
+                className="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>Kirim Solusi ke Portal Driver</span>
               </button>
             </div>
-
           </div>
         </div>
       )}

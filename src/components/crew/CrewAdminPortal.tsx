@@ -270,7 +270,41 @@ export default function CrewAdminPortal({currentUser: user}: {currentUser: UserP
             {screen==='laporan' && <>
               <Heading title="Laporan"/>
               {filtered.length>0 && tripPicker(true)}
-              {visibleReports.length?visibleReports.map(({trip,report})=><article key={`${trip.id}:${report.id}`} className="cv66-panel cv70-report"><div className="cv70-report-top"><IconTile icon={FileText}/><div className="cv66-row-text"><h2 className="cv66-section-title">{WORK_LABELS[report.type]||report.type}</h2><span className="cv66-meta">{trip.area} · {report.by||'-'}</span></div><span className="cv66-meta">{stamp(report.at)}</span></div><p className="cv70-report-note">{report.note}</p>{report.gps && <span className="cv66-meta cv66-inline"><MapPin size={14}/>GPS tercatat · ±{Math.round(report.gps.accuracy)} m</span>}</article>):<Empty icon={FileText} title="Belum ada laporan"/>}
+              {visibleReports.length ? visibleReports.map(({trip, report}) => {
+                const hasSol = Boolean(report.solution && report.solution.trim());
+                const isRead = Boolean(report.isReadByCrew || report.is_read_by_crew || report.driverAcknowledged);
+                return (
+                  <article key={`${trip.id}:${report.id}`} className="cv66-panel cv70-report">
+                    <div className="cv70-report-top">
+                      <IconTile icon={FileText}/>
+                      <div className="cv66-row-text">
+                        <h2 className="cv66-section-title">{WORK_LABELS[report.type] || report.type}</h2>
+                        <span className="cv66-meta">
+                          {trip.area}{report.customerOutletName ? ` — ${report.customerOutletName}` : ''} · {report.by || '-'}
+                        </span>
+                      </div>
+                      <span className="cv66-meta">{stamp(report.at)}</span>
+                    </div>
+                    <p className="cv70-report-note">{report.note}</p>
+                    {hasSol && (
+                      <div className={`cv76-sol-box ${isRead ? 'cv76-sol-box--done' : 'cv76-sol-box--spv'}`}>
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="cv76-sol-box-label">Solusi SPV</span>
+                          <span className={`cv75-badge ${isRead ? 'cv75-badge--green' : 'cv75-badge--amber'}`}>
+                            {isRead ? 'Sudah Dibaca Kru' : 'Belum Dibaca Kru'}
+                          </span>
+                        </div>
+                        <p className="cv76-sol-text cv76-sol-text--spv">&ldquo;{report.solution}&rdquo;</p>
+                      </div>
+                    )}
+                    {report.gps && (
+                      <span className="cv66-meta cv66-inline">
+                        <MapPin size={14}/>GPS tercatat · ±{Math.round(report.gps.accuracy)} m
+                      </span>
+                    )}
+                  </article>
+                );
+              }) : <Empty icon={FileText} title="Belum ada laporan"/>}
             </>}
             {screen==='riwayat' && <>
               <Heading title="Riwayat"/>

@@ -34,9 +34,9 @@ export function IconTile({ icon: Icon, tone = 'blue', art, size = 43 }: {icon: t
   const name = art || (tone === 'green' ? 'success' : ICON_ART.get(Icon));
   return <span className={`cv66-icon cv66-icon--${tone}${name ? ' cv69-icon-tile cv69-icon-tile--'+name : ''}`} aria-hidden="true">{name ? <CrewArt name={name} size={size}/> : <Icon size={20} strokeWidth={1.9}/>}</span>;
 }
-export function ActionGrid({ actions, busy, onAction }: {actions: WorkAction[]; busy: boolean; onAction: (kind:WorkAction)=>void}) {
+export function ActionGrid({ actions, busy, badges, onAction }: {actions: WorkAction[]; busy: boolean; badges?: Partial<Record<WorkAction, number>>; onAction: (kind:WorkAction)=>void}) {
   const reduced = useReducedMotion();
-  return <div className={`cv69-actions ${actions.length > 2 ? 'cv69-actions--four' : ''}`}>{actions.map((kind,i)=><motion.button key={kind} type="button" className="cv69-action" disabled={busy} onClick={()=>onAction(kind)} initial={reduced ? false : {opacity:0,y:7}} animate={{opacity:1,y:0}} transition={{duration:reduced ? 0 : .2,delay:reduced ? 0 : i*.035}} whileTap={busy || reduced ? undefined : {scale:.95}}><span className={`cv69-action-tile cv69-icon-tile--${ACTION_ART[kind]}`}><CrewArt name={ACTION_ART[kind]} size={55}/></span><span className="cv69-action-label">{WORK_LABELS[kind]}</span></motion.button>)}</div>;
+  return <div className={`cv69-actions ${actions.length > 2 ? 'cv69-actions--four' : ''}`}>{actions.map((kind,i)=>{const badgeCount=Number(badges?.[kind]||0);return <motion.button key={kind} type="button" className="cv69-action" disabled={busy} onClick={()=>onAction(kind)} initial={reduced ? false : {opacity:0,y:7}} animate={{opacity:1,y:0}} transition={{duration:reduced ? 0 : .2,delay:reduced ? 0 : i*.035}} whileTap={busy || reduced ? undefined : {scale:.95}}>{badgeCount>0 && <span className="cv76-action-badge" aria-label={`${badgeCount} solusi kendala baru dari SPV`}>{badgeCount}</span>}<span className={`cv69-action-tile cv69-icon-tile--${ACTION_ART[kind]}`}><CrewArt name={ACTION_ART[kind]} size={55}/></span><span className="cv69-action-label">{WORK_LABELS[kind]}</span></motion.button>;})}</div>;
 }
 export function Button({ children, onClick, disabled, loading, variant = 'primary', type = 'button' }: {
   children: React.ReactNode; onClick?: () => void; disabled?: boolean; loading?: boolean;

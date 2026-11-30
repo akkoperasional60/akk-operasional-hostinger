@@ -536,7 +536,7 @@ export async function moveTrip(user: UserProfile, tripId: string, next: 'going' 
     return;
   }
   const gps = await freshGps();
-  // Centralized MySQL transaction updates shipment status & shift check-in/out for both Driver & Helper.
+  // Centralized server transaction updates shipment status & shift check-in/out for both Driver & Helper.
   await jsonRequest(
     `/api/driver-portal/shipments/${encodeURIComponent(tripId)}/status`,
     'PATCH',
@@ -736,5 +736,24 @@ export async function submitWorkReport(
     12000
   );
   void driverReportService.syncWithServer(true);
+  notifyCrewChanged();
+}
+
+export async function acknowledgeSolution(user: UserProfile, reportId: string): Promise<void> {
+  const cleanId = String(reportId || '').trim();
+  if (!cleanId) throw new Error('ID laporan tidak valid.');
+  const crewName = user.fullName || user.email || 'Kru AKK';
+  if (isQaAccount(user)) {
+    await driverReportService.acknowledgeReportSolutionAsync(cleanId, crewName).catch(() => null);
+    notifyCrewChanged();
+    return;
+  }
+  await jsonRequest(
+    `/api/driver-reports/${encodeURIComponent(cleanId)}/acknowledge`,
+    'PATCH',
+    { crewName },
+    12000
+  );
+  await driverReportService.syncWithServer(true).catch(() => {});
   notifyCrewChanged();
 }

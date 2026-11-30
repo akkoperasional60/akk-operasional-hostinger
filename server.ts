@@ -3626,9 +3626,13 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
     const dNameLower = String(r.driverName || '').trim().toLowerCase();
     const hNameLower = String(r.helperName || '').trim().toLowerCase();
     const clearSelfHelper = isHelperRole && hNameLower && dNameLower && hNameLower === dNameLower;
+    const isRead = Boolean(r.isReadByCrew || r.is_read_by_crew || r.driverAcknowledged);
     return {
       ...r,
       plateNumber: cleanPlate,
+      isReadByCrew: isRead,
+      is_read_by_crew: isRead,
+      driverAcknowledged: isRead,
       ...(clearSelfHelper ? { helperName: undefined } : {})
     };
   };
@@ -5457,8 +5461,14 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
     const dateFilter = String(req.query?.date || '').trim().slice(0, 10);
     const branchFilter = String(req.query?.branchId || req.query?.cabangId || '').trim().toLowerCase();
     const categoryFilter = String(req.query?.category || '').trim().toLowerCase();
+    const scheduleFilter = String(req.query?.scheduleId || req.query?.schedule_id || '').trim();
     const filtered = list.filter((r: any) => {
       if (!r) return false;
+      if (scheduleFilter) {
+        const rs = String(r.scheduleId || r.deliveryId || '').trim();
+        const rt = String(r.trackingNumber || '').trim();
+        if (rs !== scheduleFilter && rt !== scheduleFilter) return false;
+      }
       if (dateFilter) {
         const repDate = String(r.date || (r.timestamp ? String(r.timestamp).slice(0, 10) : '')).slice(0, 10);
         if (repDate !== dateFilter) return false;
@@ -5517,18 +5527,30 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
         if (matchedSched) {
           const schedPlate = sanitizeOperationalPlate(matchedSched.fleet?.plateNumber || matchedSched.armada);
           const schedCode = String(matchedSched.fleet?.initialCode || matchedSched.armada || '').trim();
-          if (schedPlate !== '-' || schedCode) {
-            authoritativeFleetPatch = {
-              scheduleId: incomingSchedId,
-              deliveryId: incomingSchedId,
-              fleetId: matchedSched.fleetId || report.fleetId,
-              fleetInitialCode: schedCode || report.fleetInitialCode,
-              scheduledPlateNumber: schedPlate !== '-' ? schedPlate : undefined,
-              scheduledFleetInitialCode: schedCode || undefined,
-              plateNumber: schedPlate !== '-' ? schedPlate : report.plateNumber,
-              fleetSyncStatus: 'synced'
-            };
-          }
+          const schedBranch = String(
+            matchedSched.originBranchId ||
+            matchedSched.branchId ||
+            matchedSched.cabang_id ||
+            matchedSched.fleet?.branchId ||
+            report.branchId ||
+            report.cabangId ||
+            ''
+          ).trim();
+          authoritativeFleetPatch = {
+            scheduleId: incomingSchedId,
+            deliveryId: incomingSchedId,
+            ...(schedBranch ? { branchId: schedBranch, cabangId: schedBranch } : {}),
+            fleetId: matchedSched.fleetId || report.fleetId,
+            fleetInitialCode: schedCode || report.fleetInitialCode,
+            ...(schedPlate !== '-' || schedCode
+              ? {
+                  scheduledPlateNumber: schedPlate !== '-' ? schedPlate : undefined,
+                  scheduledFleetInitialCode: schedCode || undefined,
+                  plateNumber: schedPlate !== '-' ? schedPlate : report.plateNumber,
+                  fleetSyncStatus: 'synced'
+                }
+              : {})
+          };
         }
       }
       const safeReport = sanitizeReportRecord({ ...report, ...authoritativeFleetPatch, id: String(report.id).slice(0, 160) });
@@ -5537,7 +5559,7 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       }
       const idx = inMemoryDriverReports.findIndex((r: any) => r.id === safeReport.id);
       if (idx >= 0) {
-        // Preserve supervisor solution fields when a driver's older local copy is synced.
+        // Preserve supervisor solution & crew acknowledgment fields when an older local copy is synced.
         const existing = inMemoryDriverReports[idx];
         const preservedSolution = existing?.solution && !safeReport?.solution
           ? {
@@ -5546,6 +5568,10 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
               solutionAt: existing.solutionAt,
               driverAcknowledged: existing.driverAcknowledged,
               driverAcknowledgedAt: existing.driverAcknowledgedAt,
+              isReadByCrew: existing.isReadByCrew,
+              is_read_by_crew: existing.is_read_by_crew,
+              readByCrewName: existing.readByCrewName,
+              readByCrewAt: existing.readByCrewAt,
               status: existing.status
             }
           : {};
@@ -5559,6 +5585,7 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       await persistDriverReportsToDb(inMemoryDriverReports);
       const saved = inMemoryDriverReports.find((r: any) => r.id === safeReport.id) || safeReport;
       broadcastDriverReportEvent("report_upserted", saved);
+      broadcastCrewSyncEvent("report_upserted", saved?.scheduleId || saved?.deliveryId);
       return res.json({ success: true, report: saved, count: inMemoryDriverReports.length });
     }
 
@@ -5607,6 +5634,20 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
   });
 
   app.patch("/api/driver-reports/:id/solution", express.json(), async (req: any, res) => {
+    const authUser = await getSessionUser(req).catch(() => null);
+    const authRoleNorm = String(authUser?.role || '').toLowerCase().trim().replace(/[\s_-]+/g, '');
+    const allowedSpvRoles = new Set([
+      'superadmin', 'spvlogistik', 'admin', 'manager', 'operasional', 'pengiriman', 'dispatcher', 'koordinatordriver'
+    ]);
+    const hasSpvPerm = authUser && resolveServerSubMenuAccess(authUser, 'logistics', ['driver_reports', 'crew_reports']) === 'full_access';
+    if (isDatabaseConfigured()) {
+      if (!authUser || (!allowedSpvRoles.has(authRoleNorm) && !hasSpvPerm)) {
+        return res.status(403).json({ success: false, error: 'Akses solusi SPV Logistik / Super Admin diperlukan.' });
+      }
+    } else if (authUser && !allowedSpvRoles.has(authRoleNorm) && !hasSpvPerm) {
+      return res.status(403).json({ success: false, error: 'Akses solusi SPV Logistik / Super Admin diperlukan.' });
+    }
+
     await loadDriverReportsFromDbIfNeeded();
     const reportId = String(req.params.id || '');
     const { solution, solutionBy, status, reportSnapshot } = req.body || {};
@@ -5617,44 +5658,67 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
 
     let idx = inMemoryDriverReports.findIndex((r: any) => r.id === reportId);
     if (idx < 0 && reportSnapshot && reportSnapshot.id === reportId) {
-      inMemoryDriverReports.unshift(reportSnapshot);
+      inMemoryDriverReports.unshift(sanitizeReportRecord(reportSnapshot));
       idx = 0;
     }
 
     if (idx >= 0) {
-      const authUser = await getSessionUser(req).catch(() => null);
       const allowedStatuses = new Set(['verified', 'follow_up', 'resolved']);
+      const nowIso = new Date().toISOString();
       inMemoryDriverReports[idx] = {
         ...inMemoryDriverReports[idx],
         solution: cleanSolution,
         solutionBy: String(solutionBy || authUser?.full_name || authUser?.email || 'SPV Logistik DC'),
-        solutionAt: new Date().toISOString(),
+        solutionAt: nowIso,
         status: allowedStatuses.has(String(status)) ? String(status) : 'resolved',
         driverAcknowledged: false,
-        driverAcknowledgedAt: undefined
+        driverAcknowledgedAt: undefined,
+        isReadByCrew: false,
+        is_read_by_crew: false,
+        readByCrewName: undefined,
+        readByCrewAt: undefined
       };
       const updated = inMemoryDriverReports[idx];
       await persistDriverReportsToDb(inMemoryDriverReports);
       broadcastDriverReportEvent("solution_updated", updated);
+      broadcastCrewSyncEvent("solution_updated", updated?.scheduleId || updated?.deliveryId);
       return res.json({ success: true, report: updated });
     }
 
     return res.status(404).json({ success: false, error: "Laporan tidak ditemukan" });
   });
 
-  app.patch("/api/driver-reports/:id/acknowledge", express.json(), async (req, res) => {
+  app.patch("/api/driver-reports/:id/acknowledge", express.json(), async (req: any, res) => {
+    const authUser = await getSessionUser(req).catch(() => null);
+    if (isDatabaseConfigured() && !authUser) {
+      return res.status(401).json({ success: false, error: 'Sesi login diperlukan untuk menandai solusi sudah dibaca.' });
+    }
+
     await loadDriverReportsFromDbIfNeeded();
     const reportId = String(req.params.id || '');
     const idx = inMemoryDriverReports.findIndex((r: any) => r.id === reportId);
     if (idx >= 0) {
+      const target = inMemoryDriverReports[idx];
+      const nowIso = new Date().toISOString();
+      const readerName = String(
+        authUser?.full_name ||
+        req.body?.crewName ||
+        target?.driverName ||
+        'Kru Pengiriman'
+      ).trim();
       inMemoryDriverReports[idx] = {
-        ...inMemoryDriverReports[idx],
+        ...target,
         driverAcknowledged: true,
-        driverAcknowledgedAt: new Date().toISOString()
+        driverAcknowledgedAt: nowIso,
+        isReadByCrew: true,
+        is_read_by_crew: true,
+        readByCrewName: readerName,
+        readByCrewAt: nowIso
       };
       const updated = inMemoryDriverReports[idx];
       await persistDriverReportsToDb(inMemoryDriverReports);
       broadcastDriverReportEvent("solution_acknowledged", updated);
+      broadcastCrewSyncEvent("solution_acknowledged", updated?.scheduleId || updated?.deliveryId);
       return res.json({ success: true, report: updated });
     }
     return res.status(404).json({ success: false, error: "Laporan tidak ditemukan" });

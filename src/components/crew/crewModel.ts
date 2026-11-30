@@ -11,9 +11,26 @@ export type Member = { id: string; name: string };
 export interface FieldReport {
   id: string;
   type: WorkAction;
+  category?: string;
   note: string;
   by: string;
+  byRole?: string;
+  driverName?: string;
+  helperName?: string;
   at: string;
+  areaName?: string;
+  customerOutletName?: string;
+  customerQueueStatus?: string;
+  status?: string;
+  solution?: string;
+  solutionBy?: string;
+  solutionAt?: string;
+  driverAcknowledged?: boolean;
+  driverAcknowledgedAt?: string;
+  isReadByCrew?: boolean;
+  is_read_by_crew?: boolean;
+  readByCrewName?: string;
+  readByCrewAt?: string;
   photo?: string;
   gps?: { latitude: number; longitude: number; accuracy: number };
 }
@@ -379,9 +396,32 @@ export async function fetchLiveTrips(options?: { date?: string; includeHistory?:
   for (const item of Array.isArray(result.reports) ? result.reports : []) {
     if (!item || typeof item.scheduleId !== 'string' || !WORK_LABELS[item.type as WorkAction]) continue;
     const reports = reportBySchedule.get(item.scheduleId) || [];
-    reports.push({ id: String(item.id), type: item.type as WorkAction,
-      note: String(item.note || ''), by: String(item.by || ''), at: String(item.at || ''),
-      gps: item.gps || undefined });
+    const readFlag = Boolean(item.isReadByCrew || item.is_read_by_crew || item.driverAcknowledged);
+    reports.push({
+      id: String(item.id),
+      type: item.type as WorkAction,
+      category: item.category ? String(item.category) : undefined,
+      note: String(item.note || ''),
+      by: String(item.by || ''),
+      byRole: item.userRole ? String(item.userRole) : undefined,
+      driverName: item.driverName ? String(item.driverName) : undefined,
+      helperName: item.helperName ? String(item.helperName) : undefined,
+      at: String(item.at || ''),
+      areaName: item.areaName ? String(item.areaName) : undefined,
+      customerOutletName: item.customerOutletName ? String(item.customerOutletName) : undefined,
+      customerQueueStatus: item.customerQueueStatus ? String(item.customerQueueStatus) : undefined,
+      status: item.status ? String(item.status) : undefined,
+      solution: item.solution ? String(item.solution) : undefined,
+      solutionBy: item.solutionBy ? String(item.solutionBy) : undefined,
+      solutionAt: item.solutionAt ? String(item.solutionAt) : undefined,
+      driverAcknowledged: readFlag,
+      driverAcknowledgedAt: item.driverAcknowledgedAt ? String(item.driverAcknowledgedAt) : undefined,
+      isReadByCrew: readFlag,
+      is_read_by_crew: readFlag,
+      readByCrewName: item.readByCrewName ? String(item.readByCrewName) : undefined,
+      readByCrewAt: item.readByCrewAt ? String(item.readByCrewAt) : undefined,
+      gps: item.gps || undefined
+    });
     reportBySchedule.set(item.scheduleId, reports);
   }
   return (rawSchedules as Schedule[]).map(normalizeLiveSchedule)

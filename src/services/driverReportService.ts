@@ -88,12 +88,18 @@ export interface DriverHelperReport {
   customerQueueExitFormatted?: string;
   customerQueueDurationMinutes?: number;
   customerOutletName?: string;
+  branchId?: string;
+  cabangId?: string;
   // Solusi & Arahan dari SPV Logistik / Super Admin
   solution?: string;
   solutionBy?: string;
   solutionAt?: string;
   driverAcknowledged?: boolean;
   driverAcknowledgedAt?: string;
+  isReadByCrew?: boolean;
+  is_read_by_crew?: boolean;
+  readByCrewName?: string;
+  readByCrewAt?: string;
 }
 
 const STORAGE_KEY = 'akk_driver_helper_reports_v2';
@@ -402,7 +408,7 @@ class DriverReportService {
       });
       if (!res.ok) {
         const json = await res.json().catch(() => ({}));
-        throw new Error(json?.error || `Gagal menyimpan laporan ke MySQL (${res.status})`);
+        throw new Error(json?.error || `Gagal menyimpan laporan ke server (${res.status})`);
       }
     } catch (err) {
       if (report?.id) {
@@ -547,7 +553,19 @@ class DriverReportService {
         const nextCheckout = inc.checkoutTimeFormatted || existing.checkoutTimeFormatted;
         const nextQueueStatus = inc.customerQueueStatus || existing.customerQueueStatus;
         const nextOfflineStatus = inc.offlineStatus || existing.offlineStatus;
-        const nextAck = inc.driverAcknowledged ?? existing.driverAcknowledged;
+        const incHasReadField =
+          inc.isReadByCrew !== undefined ||
+          inc.is_read_by_crew !== undefined ||
+          inc.driverAcknowledged !== undefined;
+        const nextAck = incHasReadField
+          ? Boolean(inc.isReadByCrew ?? inc.is_read_by_crew ?? inc.driverAcknowledged)
+          : Boolean(existing.isReadByCrew ?? existing.is_read_by_crew ?? existing.driverAcknowledged);
+        const nextReadAt = nextAck
+          ? (inc.readByCrewAt || inc.driverAcknowledgedAt || existing.readByCrewAt || existing.driverAcknowledgedAt)
+          : undefined;
+        const nextReadByName = nextAck
+          ? (inc.readByCrewName || existing.readByCrewName)
+          : undefined;
         const nextNotes = inc.notes || existing.notes;
         const nextValidationDecision = inc.validationDecision || existing.validationDecision;
         const nextValidationNote = inc.validationNote || existing.validationNote;
@@ -569,11 +587,14 @@ class DriverReportService {
 
         const isDiff =
           nextSolution !== existing.solution ||
+          inc.solutionAt !== existing.solutionAt ||
           nextStatus !== existing.status ||
           nextCheckout !== existing.checkoutTimeFormatted ||
           nextQueueStatus !== existing.customerQueueStatus ||
           nextOfflineStatus !== existing.offlineStatus ||
-          nextAck !== existing.driverAcknowledged ||
+          nextAck !== Boolean(existing.driverAcknowledged) ||
+          nextAck !== Boolean(existing.isReadByCrew ?? existing.is_read_by_crew) ||
+          nextReadByName !== existing.readByCrewName ||
           nextNotes !== existing.notes ||
           nextValidationDecision !== existing.validationDecision ||
           nextValidationNote !== existing.validationNote ||
@@ -592,6 +613,12 @@ class DriverReportService {
             solution: nextSolution,
             solutionBy: incHasSol ? inc.solutionBy : existing.solutionBy,
             solutionAt: incHasSol ? inc.solutionAt : existing.solutionAt,
+            driverAcknowledged: nextAck,
+            isReadByCrew: nextAck,
+            is_read_by_crew: nextAck,
+            driverAcknowledgedAt: nextReadAt,
+            readByCrewAt: nextReadAt,
+            readByCrewName: nextReadByName,
             validationDecision: nextValidationDecision,
             validationNote: nextValidationNote,
             validatedBy: inc.validatedBy || existing.validatedBy,
@@ -943,7 +970,12 @@ class DriverReportService {
         solutionBy,
         solutionAt: new Date().toISOString(),
         status: newStatus === 'pending' ? 'resolved' : newStatus,
-        driverAcknowledged: false
+        driverAcknowledged: false,
+        driverAcknowledgedAt: undefined,
+        isReadByCrew: false,
+        is_read_by_crew: false,
+        readByCrewName: undefined,
+        readByCrewAt: undefined
       };
       this.saveReports(list);
 
@@ -958,25 +990,79 @@ class DriverReportService {
             status: list[idx].status,
             reportSnapshot: list[idx]
           })
-        }).catch(() => {});
+        })
+          .then(res => res.json().catch(() => null))
+          .then(json => {
+            if (json?.report) {
+              this.mergeIncomingReports([json.report], true);
+            }
+          })
+          .catch(() => {});
       }
 
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('driver-report-updated', { detail: list[idx] }));
+        window.dispatchEvent(new Event('akk-portal-schedule-updated'));
       }
       return true;
     }
     return false;
   }
 
-  public acknowledgeReportSolution(id: string): boolean {
+  public async acknowledgeReportSolutionAsync(id: string, crewName?: string): Promise<DriverHelperReport | null> {
     const list = [...this.getReports()];
     const idx = list.findIndex(r => r.id === id);
+    const nowIso = new Date().toISOString();
     if (idx >= 0) {
       list[idx] = {
         ...list[idx],
         driverAcknowledged: true,
-        driverAcknowledgedAt: new Date().toISOString()
+        driverAcknowledgedAt: nowIso,
+        isReadByCrew: true,
+        is_read_by_crew: true,
+        readByCrewAt: nowIso,
+        readByCrewName: crewName || list[idx].readByCrewName
+      };
+      this.saveReports(list);
+    }
+
+    if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
+      const res = await fetchWithTimeout(`/api/driver-reports/${encodeURIComponent(id)}/acknowledge`, {
+        method: 'PATCH',
+        headers: this.getAuthHeaders(),
+        credentials: 'include',
+        timeoutMs: 10000,
+        body: JSON.stringify({ crewName })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json?.success === false) {
+        throw new Error(json?.error || `Gagal menyimpan status dibaca (${res.status}).`);
+      }
+      if (json?.report) {
+        this.mergeIncomingReports([json.report], true);
+      }
+    }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('driver-report-updated', { detail: idx >= 0 ? list[idx] : undefined }));
+      window.dispatchEvent(new Event('akk-portal-schedule-updated'));
+    }
+    return this.getReports().find(r => r.id === id) || (idx >= 0 ? list[idx] : null);
+  }
+
+  public acknowledgeReportSolution(id: string, crewName?: string): boolean {
+    const list = [...this.getReports()];
+    const idx = list.findIndex(r => r.id === id);
+    if (idx >= 0) {
+      const nowIso = new Date().toISOString();
+      list[idx] = {
+        ...list[idx],
+        driverAcknowledged: true,
+        driverAcknowledgedAt: nowIso,
+        isReadByCrew: true,
+        is_read_by_crew: true,
+        readByCrewAt: nowIso,
+        readByCrewName: crewName || list[idx].readByCrewName
       };
       this.saveReports(list);
 
@@ -984,12 +1070,21 @@ class DriverReportService {
         fetch(`/api/driver-reports/${encodeURIComponent(id)}/acknowledge`, {
           method: 'PATCH',
           headers: this.getAuthHeaders(),
-          credentials: 'include'
-        }).catch(() => {});
+          credentials: 'include',
+          body: JSON.stringify({ crewName })
+        })
+          .then(res => res.json().catch(() => null))
+          .then(json => {
+            if (json?.report) {
+              this.mergeIncomingReports([json.report], true);
+            }
+          })
+          .catch(() => {});
       }
 
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('driver-report-updated', { detail: list[idx] }));
+        window.dispatchEvent(new Event('akk-portal-schedule-updated'));
       }
       return true;
     }
