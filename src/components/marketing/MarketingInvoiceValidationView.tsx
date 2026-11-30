@@ -22,8 +22,6 @@ import {
   AlertCircle,
   AlertTriangle,
   Loader2,
-  LayoutList,
-  Monitor,
   User,
   DollarSign
 } from 'lucide-react';
@@ -37,22 +35,37 @@ async function fetchJsonWithTimeout<T = any>(
   options: RequestInit = {},
   timeoutMs = 8000
 ): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      ...options,
-      signal: controller.signal,
-      cache: 'no-store'
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data?.success === false) {
-      throw new Error(data?.message || data?.error || `HTTP ${res.status}`);
+  const executeFetch = async (): Promise<Response> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const mergedHeaders = logisticsStore.buildSessionAuthHeaders(
+        (options.headers as Record<string, string>) || {}
+      );
+      return await fetch(url, {
+        ...options,
+        headers: mergedHeaders,
+        credentials: 'same-origin',
+        signal: controller.signal,
+        cache: 'no-store'
+      });
+    } finally {
+      clearTimeout(timer);
     }
-    return data as T;
-  } finally {
-    clearTimeout(timer);
+  };
+
+  let res = await executeFetch();
+  if (res.status === 401 && logisticsStore.isPreviewEnvironment()) {
+    const recovered = await logisticsStore.ensurePreviewServerSession(true);
+    if (recovered) {
+      res = await executeFetch();
+    }
   }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data?.success === false) {
+    throw new Error(data?.message || data?.error || `HTTP ${res.status}`);
+  }
+  return data as T;
 }
 
 function getEligibleMarketingSalesUsers(
@@ -1450,7 +1463,6 @@ export const MarketingInvoiceValidationView: React.FC<{
 
   // View Mode: 'table' (Tabel Utama) atau 'upload_excel' (Halaman Upload Excel & Panduan Kolom Terbaca)
   const [viewMode, setViewMode] = useState<'table' | 'upload_excel'>('table');
-  const [layoutViewMode, setLayoutViewMode] = useState<'portrait' | 'landscape'>('portrait');
 
   // State khusus Halaman Upload Excel
   const [uploadTargetDate, setUploadTargetDate] = useState<string>(todayIso);
@@ -1510,11 +1522,26 @@ export const MarketingInvoiceValidationView: React.FC<{
   const [dbErrorMessage, setDbErrorMessage] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  const isSuperAdmin = useMemo(
+    () => String(currentUser?.role || '').toLowerCase().trim() === 'super_admin',
+    [currentUser?.role]
+  );
+
   // Filters
   const [selectedDeliveryDate, setSelectedDeliveryDate] = useState<string>(''); // '' = Semua Tanggal
   const [selectedSalesUserFilter, setSelectedSalesUserFilter] = useState<string>('ALL');
   const [selectedStatusFilter, setSelectedStatusFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
+
+  // Multi-select & Action Confirmation States (Validasi Semua & Super Admin Delete)
+  const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<string[]>([]);
+  const [confirmValidateAllOpen, setConfirmValidateAllOpen] = useState<boolean>(false);
+  const [deleteConfirmState, setDeleteConfirmState] = useState<{
+    mode: 'single' | 'bulk' | 'all';
+    invoice?: MarketingInvoiceValidationItem;
+    ids?: string[];
+    deleteAllScope?: 'filtered_date' | 'entire_table';
+  } | null>(null);
 
   useEffect(() => {
     if (isPersonalSalesMode && currentUser?.id) {
@@ -2239,7 +2266,6 @@ export const MarketingInvoiceValidationView: React.FC<{
   const stats = useMemo(() => {
     const totalInvoices = filteredRecords.length;
     const totalItems = flattenedExcelRows.length;
-    const totalNominal = filteredRecords.reduce((acc, r) => acc + (Number(r.nominalTagihan) || 0), 0);
     const validated = filteredRecords.filter(
       r => normalizeValidationStatus(r.validationStatus) === 'Tervalidasi Siap Kirim'
     ).length;
@@ -2249,8 +2275,45 @@ export const MarketingInvoiceValidationView: React.FC<{
     const revision = filteredRecords.filter(
       r => normalizeValidationStatus(r.validationStatus) === 'Revisi'
     ).length;
-    return { totalInvoices, totalItems, totalNominal, validated, pending, revision };
+    return { totalInvoices, totalItems, validated, pending, revision };
   }, [filteredRecords, flattenedExcelRows]);
+
+  const pendingFilteredInvoices = useMemo(
+    () =>
+      filteredRecords.filter(
+        r => normalizeValidationStatus(r.validationStatus) === 'Menunggu Validasi'
+      ),
+    [filteredRecords]
+  );
+
+  // Keep selectedInvoiceIds clean & scoped to currently visible filteredRecords
+  useEffect(() => {
+    const visibleSet = new Set(filteredRecords.map(r => r.id));
+    setSelectedInvoiceIds(prev => {
+      const next = prev.filter(id => visibleSet.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [filteredRecords]);
+
+  const selectedIdSet = useMemo(() => new Set(selectedInvoiceIds), [selectedInvoiceIds]);
+  const allFilteredSelected =
+    filteredRecords.length > 0 && filteredRecords.every(r => selectedIdSet.has(r.id));
+
+  const toggleSelectInvoice = (id: string) => {
+    if (!isSuperAdmin) return;
+    setSelectedInvoiceIds(prev =>
+      prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
+    );
+  };
+
+  const toggleSelectAllFiltered = () => {
+    if (!isSuperAdmin || filteredRecords.length === 0) return;
+    if (allFilteredSelected) {
+      setSelectedInvoiceIds([]);
+    } else {
+      setSelectedInvoiceIds(filteredRecords.map(r => r.id));
+    }
+  };
 
   const handleQuickStatusUpdate = async (id: string, nextStatus: MarketingValidationStatus) => {
     const prevSnapshot = [...records];
@@ -2288,6 +2351,129 @@ export const MarketingInvoiceValidationView: React.FC<{
     } catch (err: any) {
       setRecords(prevSnapshot);
       setDbErrorMessage(err?.message || 'Gagal memperbarui status faktur di MySQL.');
+    } finally {
+      setIsSyncingMysql(false);
+    }
+  };
+
+  const handleExecuteValidateAll = async () => {
+    const targetIds = pendingFilteredInvoices.map(inv => inv.id);
+    if (targetIds.length === 0) {
+      setConfirmValidateAllOpen(false);
+      return;
+    }
+
+    const prevSnapshot = [...records];
+    const validatorName = currentUser?.fullName || 'Tim Marketing Offline';
+    const nowIso = new Date().toISOString();
+    const targetSet = new Set(targetIds);
+
+    setRecords(prev =>
+      prev.map(inv =>
+        targetSet.has(inv.id)
+          ? {
+              ...inv,
+              validationStatus: 'Tervalidasi Siap Kirim',
+              validatedBy: validatorName,
+              validatedAt: nowIso
+            }
+          : inv
+      )
+    );
+    setIsSyncingMysql(true);
+    setDbErrorMessage(null);
+    try {
+      const res = await fetchJsonWithTimeout<{ success: boolean; updatedCount: number }>(
+        '/api/invoice-validations/validate-all',
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            targetIds,
+            deliveryDate: selectedDeliveryDate || undefined,
+            validatedBy: validatorName
+          })
+        },
+        12000
+      );
+      setConfirmValidateAllOpen(false);
+      const count = Number(res?.updatedCount ?? targetIds.length);
+      showToast(`${count} faktur berhasil divalidasi menjadi "Tervalidasi Siap Kirim" di MySQL.`);
+      await loadInvoiceValidationsFromMysql();
+    } catch (err: any) {
+      setRecords(prevSnapshot);
+      setDbErrorMessage(err?.message || 'Gagal menjalankan Validasi Semua di MySQL.');
+    } finally {
+      setIsSyncingMysql(false);
+    }
+  };
+
+  const handleExecuteDeleteConfirmed = async () => {
+    if (!deleteConfirmState || !isSuperAdmin) return;
+    const prevSnapshot = [...records];
+    setIsSyncingMysql(true);
+    setDbErrorMessage(null);
+
+    try {
+      if (deleteConfirmState.mode === 'single' && deleteConfirmState.invoice) {
+        const targetInv = deleteConfirmState.invoice;
+        setRecords(prev => prev.filter(r => r.id !== targetInv.id));
+        setSelectedInvoiceIds(prev => prev.filter(id => id !== targetInv.id));
+        await fetchJsonWithTimeout(
+          `/api/invoice-validations/${encodeURIComponent(targetInv.id)}`,
+          { method: 'DELETE' },
+          10000
+        );
+        showToast(`Faktur ${targetInv.noInvoice} berhasil dihapus permanen dari MySQL.`);
+      } else if (deleteConfirmState.mode === 'bulk') {
+        const idsToDelete = deleteConfirmState.ids || selectedInvoiceIds;
+        if (idsToDelete.length > 0) {
+          const idSet = new Set(idsToDelete);
+          setRecords(prev => prev.filter(r => !idSet.has(r.id)));
+          setSelectedInvoiceIds([]);
+          const res = await fetchJsonWithTimeout<{ success: boolean; deletedCount: number }>(
+            '/api/invoice-validations/bulk-delete',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ids: idsToDelete })
+            },
+            12000
+          );
+          const count = Number(res?.deletedCount ?? idsToDelete.length);
+          showToast(`${count} faktur terpilih berhasil dihapus permanen dari MySQL.`);
+        }
+      } else if (deleteConfirmState.mode === 'all') {
+        const scopeDate =
+          deleteConfirmState.deleteAllScope === 'filtered_date' && selectedDeliveryDate
+            ? selectedDeliveryDate
+            : '';
+        if (scopeDate) {
+          setRecords(prev =>
+            prev.filter(r => normalizeIsoDate(r.deliveryTomorrowDate) !== scopeDate)
+          );
+        } else {
+          setRecords([]);
+        }
+        setSelectedInvoiceIds([]);
+        const query = scopeDate ? `?deliveryDate=${encodeURIComponent(scopeDate)}` : '';
+        const res = await fetchJsonWithTimeout<{ success: boolean; deletedCount: number }>(
+          `/api/invoice-validations/all${query}`,
+          { method: 'DELETE' },
+          12000
+        );
+        const count = Number(res?.deletedCount ?? 0);
+        showToast(
+          scopeDate
+            ? `${count} faktur pada tanggal ${formatReadableDate(scopeDate)} berhasil dihapus dari MySQL.`
+            : `${count} seluruh data faktur berhasil dihapus permanen dari MySQL.`
+        );
+      }
+      setDeleteConfirmState(null);
+      await loadInvoiceValidationsFromMysql();
+    } catch (err: any) {
+      setRecords(prevSnapshot);
+      setDbErrorMessage(err?.message || 'Gagal menghapus data faktur dari MySQL.');
     } finally {
       setIsSyncingMysql(false);
     }
@@ -3166,33 +3352,23 @@ export const MarketingInvoiceValidationView: React.FC<{
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {/* Toggle Portrait vs Landscape (16:9) */}
-            <div className="inline-flex items-center p-1 bg-slate-100 border border-slate-200 rounded-lg">
-              <button
-                type="button"
-                onClick={() => setLayoutViewMode('portrait')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-                  layoutViewMode === 'portrait'
-                    ? 'bg-white text-slate-900 border border-slate-200'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <LayoutList className="w-3.5 h-3.5" />
-                <span>Portrait</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setLayoutViewMode('landscape')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-                  layoutViewMode === 'landscape'
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Monitor className="w-3.5 h-3.5" />
-                <span>Landscape (16:9)</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              disabled={isSyncingMysql || pendingFilteredInvoices.length === 0}
+              onClick={() => setConfirmValidateAllOpen(true)}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-100 disabled:text-slate-400 disabled:border disabled:border-slate-200 text-white text-xs font-semibold transition cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+              title={
+                pendingFilteredInvoices.length > 0
+                  ? `Validasi otomatis ${pendingFilteredInvoices.length} faktur berstatus Menunggu Validasi`
+                  : 'Tidak ada faktur Menunggu Validasi pada tampilan aktif'
+              }
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>
+                Validasi Semua
+                {pendingFilteredInvoices.length > 0 ? ` (${pendingFilteredInvoices.length})` : ''}
+              </span>
+            </button>
 
             <button
               type="button"
@@ -3226,8 +3402,8 @@ export const MarketingInvoiceValidationView: React.FC<{
           </div>
         </div>
 
-        {/* 4 Summary Metrics (Flat White Cards) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-4 pt-4 border-t border-slate-200">
+        {/* 3 Summary Metrics (Flat White Cards - Tanpa Total Nilai Faktur) */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4 pt-4 border-t border-slate-200">
           <div className="p-3.5 rounded-xl bg-white border border-slate-200">
             <span className="text-[11px] font-semibold text-slate-500 block">
               Total Faktur &amp; Baris Barang
@@ -3235,15 +3411,6 @@ export const MarketingInvoiceValidationView: React.FC<{
             <div className="text-lg font-bold text-slate-900 mt-0.5 font-mono tabular-nums">
               {stats.totalInvoices} Faktur{' '}
               <span className="text-xs font-normal text-slate-500">&middot; {stats.totalItems} Item</span>
-            </div>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-white border border-slate-200">
-            <span className="text-[11px] font-semibold text-slate-500 block">
-              Total Nilai Faktur
-            </span>
-            <div className="text-lg font-bold text-blue-600 mt-0.5 font-mono tabular-nums">
-              {stats.totalNominal > 0 ? `Rp ${formatRupiahNumber(stats.totalNominal)}` : 'Rp 0'}
             </div>
           </div>
 
@@ -3393,7 +3560,67 @@ export const MarketingInvoiceValidationView: React.FC<{
         </div>
       )}
 
-      {/* Konten Utama: Mode Portrait (Kartu Faktur) atau Mode Landscape 16:9 (Tabel Widescreen Lengkap) */}
+      {/* Bilah Kontrol Hapus Khusus Super Admin */}
+      {isSuperAdmin && !isLoadingMysql && records.length > 0 && (
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            {filteredRecords.length > 0 && (
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={allFilteredSelected}
+                  onChange={toggleSelectAllFiltered}
+                  className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600 cursor-pointer"
+                />
+                <span>
+                  Pilih Semua ({filteredRecords.length} Faktur)
+                </span>
+              </label>
+            )}
+            {selectedInvoiceIds.length > 0 && (
+              <span className="text-xs font-medium text-slate-500 tabular-nums">
+                &middot; {selectedInvoiceIds.length} faktur dipilih
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {selectedInvoiceIds.length > 0 && (
+              <button
+                type="button"
+                disabled={isSyncingMysql}
+                onClick={() =>
+                  setDeleteConfirmState({
+                    mode: 'bulk',
+                    ids: selectedInvoiceIds
+                  })
+                }
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition cursor-pointer disabled:opacity-60 whitespace-nowrap"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Hapus Terpilih ({selectedInvoiceIds.length} Faktur)</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={isSyncingMysql}
+              onClick={() =>
+                setDeleteConfirmState({
+                  mode: 'all',
+                  deleteAllScope: selectedDeliveryDate ? 'filtered_date' : 'entire_table'
+                })
+              }
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-600 hover:text-white text-xs font-semibold transition cursor-pointer disabled:opacity-60 whitespace-nowrap"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Hapus Semua Faktur</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Konten Utama: Kartu Faktur Responsif Standar */}
       <div className="w-full">
         {isLoadingMysql ? (
           <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-xs font-medium text-slate-500 flex items-center justify-center gap-2">
@@ -3433,127 +3660,12 @@ export const MarketingInvoiceValidationView: React.FC<{
               </div>
             </div>
           </div>
-        ) : layoutViewMode === 'landscape' ? (
-          /* MODE LANDSCAPE (16:9 WIDESCREEN) */
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col w-full aspect-video min-h-[540px]">
-            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 shrink-0">
-              <div className="text-xs font-bold text-slate-900">
-                Tampilan Landscape (16:9) &middot; {filteredRecords.length} Faktur ({flattenedExcelRows.length} Baris Barang)
-              </div>
-              <div className="text-[11px] text-slate-500 font-mono tabular-nums">
-                {selectedDeliveryDate ? `Tanggal Faktur: ${formatReadableDate(selectedDeliveryDate)}` : 'Semua Tanggal Faktur'}
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-auto">
-              <table className="w-full min-w-[1220px] text-xs text-left border-collapse">
-                <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600 sticky top-0 z-10">
-                  <tr className="h-10 whitespace-nowrap">
-                    <th className="px-3">Tanggal</th>
-                    <th className="px-3">Nama Penjual</th>
-                    <th className="px-3">Nama Pelanggan</th>
-                    <th className="px-3">No Faktur</th>
-                    <th className="px-3">Keterangan Barang</th>
-                    <th className="px-2.5 text-center">Kts. Faktur</th>
-                    <th className="px-2 text-center">sat</th>
-                    <th className="px-3 text-right">Harga</th>
-                    <th className="px-2 text-center">%</th>
-                    <th className="px-3 text-right">Total Harga</th>
-                    <th className="px-3">KET</th>
-                    <th className="px-3">Status Validasi</th>
-                    <th className="px-3 text-center">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 bg-white">
-                  {flattenedExcelRows.map(row => {
-                    const inv = row.invoice;
-                    const normStatus = normalizeValidationStatus(inv.validationStatus);
-                    const ketText =
-                      (inv.areaName && inv.areaName !== 'BANYUWANGI' ? inv.areaName : '') ||
-                      (inv.marketingNotes && !inv.marketingNotes.startsWith('Diimpor dari')
-                        ? inv.marketingNotes
-                        : inv.areaName || '-');
-                    return (
-                      <tr
-                        key={row.rowKey}
-                        className={`hover:bg-slate-50 transition-colors ${
-                          row.isFirstOfInvoice ? 'border-t border-slate-200' : ''
-                        }`}
-                      >
-                        <td className="px-3 py-2 font-mono text-[11px] text-slate-600 whitespace-nowrap tabular-nums">
-                          {row.isFirstOfInvoice ? formatReadableDate(inv.deliveryTomorrowDate || inv.invoiceDate) : ''}
-                        </td>
-                        <td className="px-3 py-2 font-semibold text-slate-900 whitespace-nowrap">
-                          {row.isFirstOfInvoice ? row.resolvedSales.masterSalesName : ''}
-                        </td>
-                        <td className="px-3 py-2 font-semibold text-slate-800 whitespace-nowrap">
-                          {row.isFirstOfInvoice ? inv.customerName : ''}
-                        </td>
-                        <td className="px-3 py-2 font-mono font-bold text-blue-600 whitespace-nowrap">
-                          {row.isFirstOfInvoice ? inv.noInvoice : ''}
-                        </td>
-                        <td className="px-3 py-2 text-slate-800 font-medium">
-                          {row.lineItem.keteranganBarang}
-                        </td>
-                        <td className="px-2.5 py-2 text-center font-mono tabular-nums font-semibold text-slate-900">
-                          {row.lineItem.ktsFaktur}
-                        </td>
-                        <td className="px-2 py-2 text-center font-semibold text-slate-500 uppercase">
-                          {row.lineItem.satuan}
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                          {formatRupiahNumber(row.lineItem.hargaSatuan)
-                            ? `Rp ${formatRupiahNumber(row.lineItem.hargaSatuan)}`
-                            : '-'}
-                        </td>
-                        <td className="px-2 py-2 text-center font-mono tabular-nums text-slate-500">
-                          {row.lineItem.persenDiskon !== '' && Number(row.lineItem.persenDiskon) > 0
-                            ? `${row.lineItem.persenDiskon}%`
-                            : '-'}
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono tabular-nums font-bold text-slate-900 whitespace-nowrap">
-                          {formatRupiahNumber(row.lineItem.totalHarga)
-                            ? `Rp ${formatRupiahNumber(row.lineItem.totalHarga)}`
-                            : '-'}
-                        </td>
-                        <td className="px-3 py-2 text-[11px] font-medium text-slate-600 whitespace-nowrap">
-                          {row.isFirstOfInvoice ? ketText : ''}
-                        </td>
-                        <td className="px-3 py-2 whitespace-nowrap">
-                          {row.isFirstOfInvoice ? (
-                            <div className="w-32">
-                              <RowStatusDropdown
-                                value={normStatus}
-                                onChange={nextStatus => void handleQuickStatusUpdate(inv.id, nextStatus)}
-                              />
-                            </div>
-                          ) : null}
-                        </td>
-                        <td className="px-3 py-2 text-center whitespace-nowrap">
-                          {row.isFirstOfInvoice ? (
-                            <button
-                              type="button"
-                              onClick={() => openWaModalForInvoice(inv)}
-                              className="h-7 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Send className="w-3 h-3" />
-                              <span>WA</span>
-                            </button>
-                          ) : null}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
         ) : (
-          /* MODE PORTRAIT (KARTU FAKTUR TERKELOMPOK) */
           <div className="space-y-3 w-full">
             {filteredRecords.map(invoice => {
               const resolvedSales = resolveSalesInfo(invoice);
               const normStatus = normalizeValidationStatus(invoice.validationStatus);
+              const isChecked = isSuperAdmin && selectedIdSet.has(invoice.id);
               const statusLabel =
                 normStatus === 'Tervalidasi Siap Kirim'
                   ? 'Tervalidasi Siap Kirim'
@@ -3593,10 +3705,21 @@ export const MarketingInvoiceValidationView: React.FC<{
               return (
                 <div
                   key={invoice.id}
-                  className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+                  className={`bg-white border rounded-xl overflow-hidden transition-colors ${
+                    isChecked ? 'border-blue-600' : 'border-slate-200'
+                  }`}
                 >
                   <div className="px-4 py-3.5 bg-white border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      {isSuperAdmin && (
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => toggleSelectInvoice(invoice.id)}
+                          aria-label={`Pilih faktur ${invoice.noInvoice}`}
+                          className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600 cursor-pointer shrink-0 mr-0.5"
+                        />
+                      )}
                       <span className="px-2.5 py-1 rounded-lg bg-blue-600 text-white font-mono text-xs font-bold tracking-tight">
                         {invoice.noInvoice}
                       </span>
@@ -3645,6 +3768,23 @@ export const MarketingInvoiceValidationView: React.FC<{
                         <Send className="w-3 h-3" />
                         <span>WA Sales</span>
                       </button>
+
+                      {isSuperAdmin && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeleteConfirmState({
+                              mode: 'single',
+                              invoice
+                            })
+                          }
+                          title={`Hapus faktur ${invoice.noInvoice}`}
+                          className="h-7 px-2.5 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 hover:border-rose-200 text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Hapus</span>
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -4061,6 +4201,195 @@ export const MarketingInvoiceValidationView: React.FC<{
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>Kirim ke WhatsApp Sales</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Konfirmasi Validasi Semua Otomatis */}
+      {confirmValidateAllOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                  <CheckCircle2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Konfirmasi Validasi Semua Faktur
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Perubahan status langsung disimpan ke database MySQL.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSyncingMysql}
+                onClick={() => setConfirmValidateAllOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1.5 leading-relaxed">
+              <p>
+                Apakah Anda yakin ingin memvalidasi seluruh{' '}
+                <strong className="text-slate-900 tabular-nums">
+                  {pendingFilteredInvoices.length} faktur
+                </strong>{' '}
+                yang berstatus <strong className="text-amber-700">Menunggu Validasi</strong> pada tampilan aktif menjadi{' '}
+                <strong className="text-emerald-700">Tervalidasi Siap Kirim</strong>?
+              </p>
+              {selectedDeliveryDate && (
+                <p className="text-[11px] text-slate-500">
+                  Filter tanggal aktif: <strong className="text-slate-800">{formatReadableDate(selectedDeliveryDate)}</strong>
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isSyncingMysql}
+                onClick={() => setConfirmValidateAllOpen(false)}
+                className="px-4 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={isSyncingMysql}
+                onClick={() => void handleExecuteValidateAll()}
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {isSyncingMysql && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Ya, Validasi Semua ({pendingFilteredInvoices.length})</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Konfirmasi Hapus Khusus Super Admin */}
+      {isSuperAdmin && deleteConfirmState && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-rose-600 text-white flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    {deleteConfirmState.mode === 'single'
+                      ? 'Hapus Faktur Permanen'
+                      : deleteConfirmState.mode === 'bulk'
+                      ? `Hapus ${deleteConfirmState.ids?.length || 0} Faktur Terpilih`
+                      : 'Hapus Semua Data Faktur'}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Otoritas Super Admin &middot; Tindakan ini tidak dapat dibatalkan.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSyncingMysql}
+                onClick={() => setDeleteConfirmState(null)}
+                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-2 leading-relaxed">
+              {deleteConfirmState.mode === 'single' && deleteConfirmState.invoice && (
+                <p>
+                  Hapus permanen faktur{' '}
+                  <strong className="font-mono">{deleteConfirmState.invoice.noInvoice}</strong> atas nama pelanggan{' '}
+                  <strong>{deleteConfirmState.invoice.customerName}</strong> beserta seluruh rincian barangnya dari database MySQL?
+                </p>
+              )}
+
+              {deleteConfirmState.mode === 'bulk' && (
+                <p>
+                  Hapus permanen{' '}
+                  <strong className="tabular-nums">{deleteConfirmState.ids?.length || 0} faktur terpilih</strong>{' '}
+                  beserta seluruh rincian barangnya dari database MySQL?
+                </p>
+              )}
+
+              {deleteConfirmState.mode === 'all' && (
+                <div className="space-y-2">
+                  <p>
+                    Pilih cakupan penghapusan data faktur dari tabel <span className="font-mono font-semibold">invoice_validations</span> dan rincian item di MySQL:
+                  </p>
+                  {selectedDeliveryDate && (
+                    <div className="space-y-1.5 pt-1">
+                      <label className="flex items-center gap-2 text-xs font-semibold text-rose-950 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="delete-all-scope"
+                          checked={deleteConfirmState.deleteAllScope === 'filtered_date'}
+                          onChange={() =>
+                            setDeleteConfirmState(prev =>
+                              prev ? { ...prev, deleteAllScope: 'filtered_date' } : prev
+                            )
+                          }
+                          className="text-rose-600 focus:ring-rose-600 cursor-pointer"
+                        />
+                        <span>
+                          Hanya tanggal {formatReadableDate(selectedDeliveryDate)} ({filteredRecords.length} faktur tampil)
+                        </span>
+                      </label>
+                      <label className="flex items-center gap-2 text-xs font-semibold text-rose-950 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="delete-all-scope"
+                          checked={deleteConfirmState.deleteAllScope === 'entire_table'}
+                          onChange={() =>
+                            setDeleteConfirmState(prev =>
+                              prev ? { ...prev, deleteAllScope: 'entire_table' } : prev
+                            )
+                          }
+                          className="text-rose-600 focus:ring-rose-600 cursor-pointer"
+                        />
+                        <span>
+                          Semua tanggal / seluruh faktur di database ({records.length} faktur)
+                        </span>
+                      </label>
+                    </div>
+                  )}
+                  {!selectedDeliveryDate && (
+                    <p className="font-semibold">
+                      Seluruh {records.length} data faktur di database MySQL akan dihapus permanen.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isSyncingMysql}
+                onClick={() => setDeleteConfirmState(null)}
+                className="px-4 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={isSyncingMysql}
+                onClick={() => void handleExecuteDeleteConfirmed()}
+                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {isSyncingMysql && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Ya, Hapus Permanen</span>
               </button>
             </div>
           </div>

@@ -9562,6 +9562,114 @@ Kembalikan HANYA JSON valid:
     }
   });
 
+  app.patch('/api/invoice-validations/validate-all', express.json(), requireAuth, async (req: any, res) => {
+    try {
+      const authUser = req.authUser || {};
+      const authRole = String(authUser.role || '').toLowerCase().trim();
+      const authUserId = String(authUser.id || '').trim();
+      const canValidateAllAccounts = authRole === 'super_admin' || authRole === 'spv_marketing';
+
+      const requestedDeliveryDate = formatIsoDateWithoutUtcShift(req.body?.deliveryDate);
+      const rawIds = Array.isArray(req.body?.targetIds) ? req.body.targetIds : [];
+      const targetIds: string[] = Array.from(
+        new Set<string>(
+          rawIds
+            .map((id: any) => String(id || '').trim())
+            .filter((id: string) => id.length > 0 && id.length <= 128)
+        )
+      ).slice(0, 2000);
+      const validatorName = String(
+        req.body?.validatedBy || authUser.full_name || authUser.fullName || 'Marketing'
+      ).trim().slice(0, 150);
+
+      if (await ensureMarketingRelationalTables()) {
+        const whereClauses: string[] = [`iv.validation_status = 'Menunggu Validasi'`];
+        const params: any[] = [validatorName];
+
+        if (requestedDeliveryDate) {
+          whereClauses.push(`iv.delivery_date = ?`);
+          params.push(requestedDeliveryDate);
+        }
+
+        if (targetIds.length > 0) {
+          const placeholders = targetIds.map(() => '?').join(', ');
+          whereClauses.push(`iv.id IN (${placeholders})`);
+          params.push(...targetIds);
+        }
+
+        if (!canValidateAllAccounts) {
+          if (!authUserId) {
+            return res.status(403).json({ success: false, error: 'Akses validasi tidak diizinkan.' });
+          }
+          whereClauses.push(
+            `(iv.sales_user_id = ? OR EXISTS (
+              SELECT 1 FROM sales_mappings sm
+              WHERE sm.user_id = ?
+                AND (
+                  UPPER(TRIM(iv.master_sales_name)) = UPPER(TRIM(sm.master_sales_name_1))
+                  OR (sm.master_sales_name_2 IS NOT NULL AND sm.master_sales_name_2 <> '' AND UPPER(TRIM(iv.master_sales_name)) = UPPER(TRIM(sm.master_sales_name_2)))
+                )
+            ))`
+          );
+          params.push(authUserId, authUserId);
+        }
+
+        const result: any = await mysqlQuery(
+          `UPDATE invoice_validations iv
+           SET iv.validation_status = 'Tervalidasi Siap Kirim',
+               iv.validated_by = ?,
+               iv.validated_at = NOW(),
+               iv.updated_at = NOW()
+           WHERE ${whereClauses.join(' AND ')}`,
+          params
+        );
+        const updatedCount = Number(result?.affectedRows || 0);
+        return res.json({
+          success: true,
+          updatedCount,
+          deliveryDate: requestedDeliveryDate || null
+        });
+      }
+
+      // Preview / in-memory fallback when MySQL is unavailable
+      const targetIdSet = new Set(targetIds);
+      const nowIso = new Date().toISOString();
+      let updatedCount = 0;
+      inMemoryMarketingValidations = inMemoryMarketingValidations.map((inv: any) => {
+        if (String(inv.validationStatus || 'Menunggu Validasi') !== 'Menunggu Validasi') {
+          return inv;
+        }
+        if (requestedDeliveryDate && formatIsoDateWithoutUtcShift(inv.deliveryTomorrowDate) !== requestedDeliveryDate) {
+          return inv;
+        }
+        if (targetIdSet.size > 0 && !targetIdSet.has(String(inv.id))) {
+          return inv;
+        }
+        if (!canValidateAllAccounts && authUserId && String(inv.salesUserId || '') !== authUserId) {
+          return inv;
+        }
+        updatedCount += 1;
+        return {
+          ...inv,
+          validationStatus: 'Tervalidasi Siap Kirim',
+          validatedBy: validatorName,
+          validatedAt: nowIso
+        };
+      });
+
+      return res.json({
+        success: true,
+        updatedCount,
+        deliveryDate: requestedDeliveryDate || null
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        message: err?.message || 'Gagal melakukan Validasi Semua faktur di MySQL.'
+      });
+    }
+  });
+
   app.patch('/api/invoice-validations/:id/status', express.json(), async (req, res) => {
     try {
       const id = String(req.params.id || '').trim();
@@ -9592,6 +9700,17 @@ Kembalikan HANYA JSON valid:
             ]
           );
         }
+      } else {
+        inMemoryMarketingValidations = inMemoryMarketingValidations.map((inv: any) =>
+          String(inv.id) === id
+            ? {
+                ...inv,
+                ...(validationStatus ? { validationStatus: String(validationStatus), validatedBy: String(validatedBy || 'Marketing'), validatedAt: new Date().toISOString() } : {}),
+                ...(salesWhatsapp ? { salesWhatsapp: String(salesWhatsapp) } : {}),
+                ...(waNotifiedAt ? { waNotifiedAt } : {})
+              }
+            : inv
+        );
       }
       return res.json({ success: true });
     } catch (err: any) {
@@ -9602,14 +9721,162 @@ Kembalikan HANYA JSON valid:
     }
   });
 
-  app.delete('/api/invoice-validations/:id', async (req, res) => {
+  app.delete('/api/invoice-validations/all', requireSuperAdmin, async (req: any, res) => {
+    try {
+      const requestedDeliveryDate = formatIsoDateWithoutUtcShift(
+        req.query?.deliveryDate || req.body?.deliveryDate
+      );
+
+      if (await ensureMarketingRelationalTables()) {
+        const conn = await getDbPool().getConnection();
+        let deletedCount = 0;
+        try {
+          await conn.beginTransaction();
+          if (requestedDeliveryDate) {
+            await conn.execute(
+              `DELETE ivi FROM invoice_validation_items ivi
+               INNER JOIN invoice_validations iv ON ivi.invoice_id = iv.id
+               WHERE iv.delivery_date = ?`,
+              [requestedDeliveryDate]
+            );
+            const [delRes]: any = await conn.execute(
+              `DELETE FROM invoice_validations WHERE delivery_date = ?`,
+              [requestedDeliveryDate]
+            );
+            deletedCount = Number(delRes?.affectedRows || 0);
+          } else {
+            await conn.execute(`DELETE FROM invoice_validation_items`);
+            const [delRes]: any = await conn.execute(`DELETE FROM invoice_validations`);
+            deletedCount = Number(delRes?.affectedRows || 0);
+          }
+          await conn.commit();
+        } catch (txErr) {
+          await conn.rollback().catch(() => {});
+          throw txErr;
+        } finally {
+          conn.release();
+        }
+        return res.json({
+          success: true,
+          deletedCount,
+          deliveryDate: requestedDeliveryDate || null
+        });
+      }
+
+      const prevCount = inMemoryMarketingValidations.length;
+      if (requestedDeliveryDate) {
+        inMemoryMarketingValidations = inMemoryMarketingValidations.filter(
+          (inv: any) => formatIsoDateWithoutUtcShift(inv.deliveryTomorrowDate) !== requestedDeliveryDate
+        );
+      } else {
+        inMemoryMarketingValidations = [];
+      }
+      return res.json({
+        success: true,
+        deletedCount: prevCount - inMemoryMarketingValidations.length,
+        deliveryDate: requestedDeliveryDate || null
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        message: err?.message || 'Gagal menghapus semua faktur dari MySQL.'
+      });
+    }
+  });
+
+  app.post('/api/invoice-validations/bulk-delete', express.json(), requireSuperAdmin, async (req: any, res) => {
+    try {
+      const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+      const ids: string[] = Array.from(
+        new Set<string>(
+          rawIds
+            .map((id: any) => String(id || '').trim())
+            .filter((id: string) => id.length > 0 && id.length <= 128)
+        )
+      ).slice(0, 2000);
+
+      if (ids.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Pilih minimal 1 faktur untuk dihapus.'
+        });
+      }
+
+      if (await ensureMarketingRelationalTables()) {
+        const placeholders = ids.map(() => '?').join(', ');
+        const conn = await getDbPool().getConnection();
+        let deletedCount = 0;
+        try {
+          await conn.beginTransaction();
+          await conn.execute(
+            `DELETE FROM invoice_validation_items WHERE invoice_id IN (${placeholders})`,
+            ids
+          );
+          const [delRes]: any = await conn.execute(
+            `DELETE FROM invoice_validations WHERE id IN (${placeholders})`,
+            ids
+          );
+          deletedCount = Number(delRes?.affectedRows || 0);
+          await conn.commit();
+        } catch (txErr) {
+          await conn.rollback().catch(() => {});
+          throw txErr;
+        } finally {
+          conn.release();
+        }
+        return res.json({ success: true, deletedCount });
+      }
+
+      const idSet = new Set(ids);
+      const prevCount = inMemoryMarketingValidations.length;
+      inMemoryMarketingValidations = inMemoryMarketingValidations.filter(
+        (inv: any) => !idSet.has(String(inv.id))
+      );
+      return res.json({
+        success: true,
+        deletedCount: prevCount - inMemoryMarketingValidations.length
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        message: err?.message || 'Gagal menghapus faktur terpilih dari MySQL.'
+      });
+    }
+  });
+
+  app.delete('/api/invoice-validations/:id', requireSuperAdmin, async (req: any, res) => {
     try {
       const id = String(req.params.id || '').trim();
-      if (await ensureMarketingRelationalTables()) {
-        await mysqlQuery(`DELETE FROM invoice_validation_items WHERE invoice_id = ?`, [id]);
-        await mysqlQuery(`DELETE FROM invoice_validations WHERE id = ?`, [id]);
+      if (!id) {
+        return res.status(400).json({ success: false, message: 'ID faktur wajib diisi.' });
       }
-      return res.json({ success: true });
+      if (await ensureMarketingRelationalTables()) {
+        const conn = await getDbPool().getConnection();
+        let deletedCount = 0;
+        try {
+          await conn.beginTransaction();
+          await conn.execute(`DELETE FROM invoice_validation_items WHERE invoice_id = ?`, [id]);
+          const [delRes]: any = await conn.execute(`DELETE FROM invoice_validations WHERE id = ?`, [id]);
+          deletedCount = Number(delRes?.affectedRows || 0);
+          await conn.commit();
+        } catch (txErr) {
+          await conn.rollback().catch(() => {});
+          throw txErr;
+        } finally {
+          conn.release();
+        }
+        return res.json({ success: true, deletedId: id, deletedCount });
+      }
+
+      const prevCount = inMemoryMarketingValidations.length;
+      inMemoryMarketingValidations = inMemoryMarketingValidations.filter(
+        (inv: any) => String(inv.id) !== id
+      );
+      return res.json({
+        success: true,
+        deletedId: id,
+        deletedCount: prevCount - inMemoryMarketingValidations.length
+      });
     } catch (err: any) {
       return res.status(500).json({
         success: false,
