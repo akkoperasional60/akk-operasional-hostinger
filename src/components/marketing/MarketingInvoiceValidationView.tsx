@@ -3717,6 +3717,15 @@ export const MarketingInvoiceValidationView: React.FC<{
                     ]
               ).filter(li => (Number(li.totalHarga) || 0) > 0 || (Number(li.hargaSatuan) || 0) > 0);
 
+              const dateDisplay = formatReadableDate(invoice.deliveryTomorrowDate || invoice.invoiceDate);
+              const ketClean = (ketTag || '').trim();
+              const sellerClean = (resolvedSales.masterSalesName || '').trim();
+              const metaParts = [
+                sellerClean ? { text: sellerClean, className: 'font-semibold text-slate-700' } : null,
+                ketClean ? { text: ketClean, className: 'uppercase text-slate-500' } : null,
+                dateDisplay ? { text: dateDisplay, className: 'font-mono tabular-nums text-slate-500' } : null
+              ].filter(Boolean) as Array<{ text: string; className: string }>;
+
               return (
                 <div
                   key={invoice.id}
@@ -3724,10 +3733,11 @@ export const MarketingInvoiceValidationView: React.FC<{
                     isChecked ? 'border-blue-600' : 'border-slate-200'
                   }`}
                 >
-                  {/* 1. Header Kartu + 2. Sub-info Ringkas */}
+                  {/* 1. Header Kartu 3 Baris (Badge + Status, Nama Pelanggan Utuh, Metadata Ringkas) */}
                   <div className="px-3.5 sm:px-4 py-3 bg-white border-b border-slate-200 space-y-1.5">
+                    {/* Baris 1: Checkbox + Badge No Faktur (kiri) & Status Interaktif (kanan) */}
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <div className="flex items-center gap-2 min-w-0">
                         {isSuperAdmin && (
                           <input
                             type="checkbox"
@@ -3737,11 +3747,8 @@ export const MarketingInvoiceValidationView: React.FC<{
                             className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600 cursor-pointer shrink-0"
                           />
                         )}
-                        <span className="px-2 py-0.5 rounded-md bg-blue-600 text-white font-mono text-[11px] font-bold tracking-tight shrink-0">
+                        <span className="px-2.5 py-0.5 rounded-md bg-blue-600 text-white font-mono text-[11px] font-bold tracking-tight shrink-0">
                           {invoice.noInvoice}
-                        </span>
-                        <span className="text-sm font-bold text-slate-900 uppercase truncate">
-                          {invoice.customerName}
                         </span>
                       </div>
 
@@ -3751,52 +3758,65 @@ export const MarketingInvoiceValidationView: React.FC<{
                       />
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500">
-                      <span className="font-semibold text-slate-700">{resolvedSales.masterSalesName}</span>
-                      {ketTag && (
-                        <>
-                          <span aria-hidden="true">&bull;</span>
-                          <span className="uppercase">{ketTag}</span>
-                        </>
-                      )}
-                      <span aria-hidden="true">&bull;</span>
-                      <span className="font-mono tabular-nums">
-                        {formatReadableDate(invoice.deliveryTomorrowDate || invoice.invoiceDate)}
-                      </span>
-                    </div>
+                    {/* Baris 2: Nama Pelanggan Tampil Utuh Tanpa Truncate */}
+                    <h3 className="text-base font-bold text-slate-900 leading-snug uppercase break-words">
+                      {invoice.customerName}
+                    </h3>
+
+                    {/* Baris 3: Metadata Ringkas tanpa tanda titik gantung */}
+                    {metaParts.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500">
+                        {metaParts.map((part, pIdx) => (
+                          <React.Fragment key={`${invoice.id}-meta-${pIdx}`}>
+                            {pIdx > 0 && <span aria-hidden="true">&bull;</span>}
+                            <span className={part.className}>{part.text}</span>
+                          </React.Fragment>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
-                  {/* 3A. Daftar Item Barang — Mobile Stacked 2-Tier (Zero Horizontal Scroll) */}
+                  {/* 2A. Daftar Item Barang — Mobile Ringkas Tanpa Nomor Urut (Zero Horizontal Scroll) */}
                   <div className="md:hidden divide-y divide-slate-100 px-3.5">
                     {validLines.map((li, idx) => {
-                      const hasDiscount = li.persenDiskon !== '' && Number(li.persenDiskon) > 0;
-                      const unitPriceText = formatRupiahNumber(li.hargaSatuan)
-                        ? `Rp ${formatRupiahNumber(li.hargaSatuan)}`
-                        : '-';
-                      const lineTotalText = formatRupiahNumber(li.totalHarga)
-                        ? `Rp ${formatRupiahNumber(li.totalHarga)}`
-                        : '-';
+                      const discountNum = li.persenDiskon !== '' ? Number(li.persenDiskon) : 0;
+                      const hasDiscount = Number.isFinite(discountNum) && discountNum > 0;
+                      const unitNum = Number(li.hargaSatuan) || 0;
+                      const totalNum = Number(li.totalHarga) || 0;
+                      const isFreeDiscount =
+                        discountNum >= 100 || (totalNum === 0 && unitNum > 0 && hasDiscount);
+
+                      const unitPriceText = unitNum > 0 ? `Rp ${formatRupiahNumber(unitNum)}` : 'Rp 0';
+                      const lineTotalText = isFreeDiscount
+                        ? 'Gratis / Rp 0'
+                        : `Rp ${formatRupiahNumber(totalNum) || '0'}`;
 
                       return (
                         <div key={li.id || idx} className="py-2.5 space-y-1">
-                          <div className="text-xs font-medium text-slate-800 leading-snug break-words">
-                            <span className="font-mono tabular-nums text-slate-400 mr-1.5">{idx + 1}.</span>
+                          <div className="text-xs font-semibold text-slate-800 leading-snug break-words">
                             {li.keteranganBarang}
                           </div>
                           <div className="flex items-center justify-between gap-2 text-[11px]">
                             <div className="flex flex-wrap items-center gap-1.5 text-slate-500 font-mono tabular-nums min-w-0">
                               <span>
                                 {li.ktsFaktur}{' '}
-                                <span className="uppercase font-sans font-semibold">{li.satuan}</span> &times;{' '}
-                                {unitPriceText}
+                                <span className="uppercase font-sans font-semibold text-slate-600">
+                                  {li.satuan}
+                                </span>
                               </span>
+                              <span aria-hidden="true">&bull;</span>
+                              <span>{unitPriceText}</span>
                               {hasDiscount && (
                                 <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 font-sans text-[10px] font-semibold">
                                   {li.persenDiskon}%
                                 </span>
                               )}
                             </div>
-                            <span className="font-mono tabular-nums font-semibold text-slate-900 text-right shrink-0">
+                            <span
+                              className={`font-mono tabular-nums font-bold text-right shrink-0 ${
+                                isFreeDiscount ? 'text-emerald-700' : 'text-slate-900'
+                              }`}
+                            >
                               {lineTotalText}
                             </span>
                           </div>
@@ -3805,50 +3825,64 @@ export const MarketingInvoiceValidationView: React.FC<{
                     })}
                   </div>
 
-                  {/* 3A. Daftar Item Barang — Desktop Borderless Aligned Columns */}
-                  <div className="hidden md:block px-3 py-2">
+                  {/* 2B. Daftar Item Barang — Desktop 1 Baris Horizontal Tanpa Nomor Urut & Tanpa Garis Tepi */}
+                  <div className="hidden md:block px-3.5 py-2">
                     <table className="w-full text-xs text-left border-collapse border-0">
                       <thead>
                         <tr className="h-8 bg-white border-0 text-[11px] font-semibold text-slate-500">
-                          <th className="w-10 px-3 text-center border-0">No</th>
-                          <th className="px-3 border-0">Keterangan Barang</th>
-                          <th className="w-24 px-3 text-center border-0">Kts. Faktur</th>
-                          <th className="w-20 px-3 text-center border-0">sat</th>
-                          <th className="w-32 px-3 text-right border-0">Harga</th>
-                          <th className="w-16 px-2 text-center border-0">%</th>
-                          <th className="w-36 px-3 text-right border-0">Total Harga</th>
+                          <th className="px-2.5 border-0">Keterangan Barang</th>
+                          <th className="w-28 px-2.5 text-center border-0">Kts. Faktur</th>
+                          <th className="w-32 px-2.5 text-right border-0">Harga</th>
+                          <th className="w-20 px-2 text-center border-0">%</th>
+                          <th className="w-36 px-2.5 text-right border-0">Total Harga</th>
                         </tr>
                       </thead>
                       <tbody className="border-0">
-                        {validLines.map((li, idx) => (
-                          <tr key={li.id || idx} className="h-9 border-0 hover:bg-slate-50 transition-colors">
-                            <td className="px-3 text-center font-mono tabular-nums text-slate-400 border-0">{idx + 1}</td>
-                            <td className="px-3 font-medium text-slate-800 border-0">
-                              {li.keteranganBarang}
-                            </td>
-                            <td className="px-3 text-center font-mono tabular-nums font-semibold text-slate-900 border-0">
-                              {li.ktsFaktur}
-                            </td>
-                            <td className="px-3 text-center font-semibold text-slate-500 uppercase border-0">
-                              {li.satuan}
-                            </td>
-                            <td className="px-3 text-right font-mono tabular-nums text-slate-700 border-0">
-                              {formatRupiahNumber(li.hargaSatuan)
-                                ? `Rp ${formatRupiahNumber(li.hargaSatuan)}`
-                                : '-'}
-                            </td>
-                            <td className="px-2 text-center font-mono tabular-nums text-slate-500 border-0">
-                              {li.persenDiskon !== '' && Number(li.persenDiskon) > 0
-                                ? `${li.persenDiskon}%`
-                                : '-'}
-                            </td>
-                            <td className="px-3 text-right font-mono tabular-nums font-semibold text-slate-900 border-0">
-                              {formatRupiahNumber(li.totalHarga)
-                                ? `Rp ${formatRupiahNumber(li.totalHarga)}`
-                                : '-'}
-                            </td>
-                          </tr>
-                        ))}
+                        {validLines.map((li, idx) => {
+                          const discountNum = li.persenDiskon !== '' ? Number(li.persenDiskon) : 0;
+                          const hasDiscount = Number.isFinite(discountNum) && discountNum > 0;
+                          const unitNum = Number(li.hargaSatuan) || 0;
+                          const totalNum = Number(li.totalHarga) || 0;
+                          const isFreeDiscount =
+                            discountNum >= 100 || (totalNum === 0 && unitNum > 0 && hasDiscount);
+                          const unitPriceText = unitNum > 0 ? `Rp ${formatRupiahNumber(unitNum)}` : 'Rp 0';
+                          const lineTotalText = isFreeDiscount
+                            ? 'Gratis / Rp 0'
+                            : `Rp ${formatRupiahNumber(totalNum) || '0'}`;
+
+                          return (
+                            <tr key={li.id || idx} className="h-9 border-0 hover:bg-slate-50 transition-colors">
+                              <td className="px-2.5 font-semibold text-slate-800 border-0">
+                                {li.keteranganBarang}
+                              </td>
+                              <td className="px-2.5 text-center font-mono tabular-nums font-semibold text-slate-900 border-0 whitespace-nowrap">
+                                {li.ktsFaktur}{' '}
+                                <span className="font-sans font-semibold text-slate-500 uppercase">
+                                  {li.satuan}
+                                </span>
+                              </td>
+                              <td className="px-2.5 text-right font-mono tabular-nums text-slate-700 border-0 whitespace-nowrap">
+                                {unitPriceText}
+                              </td>
+                              <td className="px-2 text-center font-mono tabular-nums border-0">
+                                {hasDiscount ? (
+                                  <span className="inline-block px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 font-sans text-[10px] font-semibold">
+                                    {li.persenDiskon}%
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-400">-</span>
+                                )}
+                              </td>
+                              <td
+                                className={`px-2.5 text-right font-mono tabular-nums font-bold border-0 whitespace-nowrap ${
+                                  isFreeDiscount ? 'text-emerald-700' : 'text-slate-900'
+                                }`}
+                              >
+                                {lineTotalText}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
