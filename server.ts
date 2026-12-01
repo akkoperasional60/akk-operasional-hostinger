@@ -1457,6 +1457,88 @@ async function startServer() {
         used_at DATETIME NULL,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         INDEX idx_prt_user_active (user_id, used_at, expires_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+      `CREATE TABLE IF NOT EXISTS item_discrepancies (
+        id VARCHAR(160) NOT NULL PRIMARY KEY,
+        report_date DATE NOT NULL,
+        cabang_id VARCHAR(64) NOT NULL DEFAULT 'cab-banyuwangi',
+        category VARCHAR(40) NOT NULL,
+        driver_id VARCHAR(64) NULL,
+        driver_name VARCHAR(150) NULL,
+        helper_name VARCHAR(150) NULL,
+        plate_number VARCHAR(40) NULL,
+        fleet_initial_code VARCHAR(40) NULL,
+        area_name VARCHAR(160) NULL,
+        customer_outlet_name VARCHAR(255) NULL,
+        invoice_number VARCHAR(100) NULL,
+        issue_item_code VARCHAR(100) NULL,
+        issue_item_name VARCHAR(255) NULL,
+        issue_qty VARCHAR(80) NULL,
+        issue_item_unit VARCHAR(40) NULL,
+        notes TEXT NULL,
+        status VARCHAR(40) NOT NULL DEFAULT 'pending',
+        validation_decision VARCHAR(40) NULL,
+        validation_note TEXT NULL,
+        validated_by VARCHAR(120) NULL,
+        validated_at DATETIME NULL,
+        purchasing_validation_status VARCHAR(50) NOT NULL DEFAULT 'pending',
+        purchasing_return_type VARCHAR(50) NULL,
+        return_invoice_number VARCHAR(100) NULL,
+        purchasing_validated_by VARCHAR(120) NULL,
+        purchasing_validated_at DATETIME NULL,
+        purchasing_notes TEXT NULL,
+        payload_json LONGTEXT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_item_disc_date_cat (report_date, category),
+        INDEX idx_item_disc_status (status),
+        INDEX idx_item_disc_purchasing (purchasing_validation_status, purchasing_return_type)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+      `CREATE TABLE IF NOT EXISTS unpaid_invoices (
+        id VARCHAR(128) NOT NULL PRIMARY KEY,
+        upload_date DATE NOT NULL,
+        nama_kota VARCHAR(120) NOT NULL DEFAULT '-',
+        nama_pelanggan VARCHAR(200) NOT NULL,
+        no_faktur VARCHAR(100) NOT NULL,
+        tgl_faktur DATE NULL,
+        jatuh_tempo DATE NULL,
+        nilai_faktur DECIMAL(16,2) NOT NULL DEFAULT 0,
+        jumlah_retur DECIMAL(16,2) NOT NULL DEFAULT 0,
+        terutang DECIMAL(16,2) NOT NULL DEFAULT 0,
+        limit_pelanggan DECIMAL(16,2) NOT NULL DEFAULT 0,
+        keterangan TEXT NULL,
+        nama_penjual VARCHAR(150) NOT NULL DEFAULT '-',
+        uploaded_by VARCHAR(150) NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_unpaid_upload_faktur (upload_date, no_faktur),
+        INDEX idx_unpaid_upload_date (upload_date),
+        INDEX idx_unpaid_jatuh_tempo (jatuh_tempo),
+        INDEX idx_unpaid_pelanggan (nama_pelanggan),
+        INDEX idx_unpaid_kota_penjual (nama_kota, nama_penjual)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+      `CREATE TABLE IF NOT EXISTS overdue_receivables (
+        id VARCHAR(128) NOT NULL PRIMARY KEY,
+        period_date DATE NOT NULL,
+        period_month VARCHAR(7) NOT NULL,
+        nama_pelanggan VARCHAR(200) NOT NULL,
+        no_faktur VARCHAR(100) NOT NULL,
+        tgl_faktur DATE NULL,
+        net_days INT NOT NULL DEFAULT 0,
+        net_category VARCHAR(32) NOT NULL DEFAULT 'C.O.D.',
+        jatuh_tempo DATE NULL,
+        total_faktur DECIMAL(16,2) NOT NULL DEFAULT 0,
+        jumlah_pembayaran DECIMAL(16,2) NOT NULL DEFAULT 0,
+        tgl_terima_payment DATE NULL,
+        umur_jt_hari INT NOT NULL DEFAULT 0,
+        status_faktur VARCHAR(32) NOT NULL DEFAULT 'SESUAI',
+        uploaded_by VARCHAR(150) NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_overdue_period_faktur (period_month, no_faktur),
+        INDEX idx_overdue_period (period_date, period_month),
+        INDEX idx_overdue_pelanggan (nama_pelanggan),
+        INDEX idx_overdue_status_net (status_faktur, net_category)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
     ];
     for (const sql of statements) {
@@ -1491,7 +1573,14 @@ async function startServer() {
       "ALTER TABLE attendance ADD COLUMN cabang_id VARCHAR(64) NULL",
       "CREATE INDEX idx_attendance_date_branch ON attendance (date, cabang_id)",
       "ALTER TABLE fleet_maintenance_costs ADD COLUMN cabang_id VARCHAR(64) NULL",
-      "CREATE INDEX idx_fmc_date_branch ON fleet_maintenance_costs (service_date, cabang_id)"
+      "CREATE INDEX idx_fmc_date_branch ON fleet_maintenance_costs (service_date, cabang_id)",
+      "ALTER TABLE item_discrepancies ADD COLUMN purchasing_validation_status VARCHAR(50) NOT NULL DEFAULT 'pending'",
+      "ALTER TABLE item_discrepancies ADD COLUMN purchasing_return_type VARCHAR(50) NULL",
+      "ALTER TABLE item_discrepancies ADD COLUMN return_invoice_number VARCHAR(100) NULL",
+      "ALTER TABLE item_discrepancies ADD COLUMN purchasing_validated_by VARCHAR(120) NULL",
+      "ALTER TABLE item_discrepancies ADD COLUMN purchasing_validated_at DATETIME NULL",
+      "ALTER TABLE item_discrepancies ADD COLUMN purchasing_notes TEXT NULL",
+      "CREATE INDEX idx_item_disc_purchasing ON item_discrepancies (purchasing_validation_status, purchasing_return_type)"
     ];
     for (const ddl of safeAlterOrIndex) {
       try {
@@ -4079,6 +4168,96 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
     }
   };
 
+  const toMysqlDatetimeOrNull = (isoVal?: unknown): string | null => {
+    const raw = String(isoVal || '').trim();
+    if (!raw) return null;
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return null;
+    return d.toISOString().slice(0, 19).replace('T', ' ');
+  };
+
+  const upsertItemDiscrepancyRow = async (rep: any) => {
+    if (!isDatabaseConfigured() || !rep?.id) return;
+    const discrepancyCats = new Set(['salah_muat', 'lebih_muat', 'kurang_muat', 'retur']);
+    const cat = String(rep.category || '').toLowerCase();
+    if (!discrepancyCats.has(cat)) return;
+    const reportDate =
+      toWibDateStrServer(rep.date || rep.timestamp) || getTodayAndTomorrowWibServer().todayWib;
+    const cabangId = String(rep.cabangId || rep.branchId || 'cab-banyuwangi').trim() || 'cab-banyuwangi';
+    const stripped = { ...rep };
+    if (typeof stripped.photoUrl === 'string' && stripped.photoUrl.startsWith('data:image/')) {
+      delete stripped.photoUrl;
+    }
+    if (Array.isArray(stripped.photoUrls)) {
+      stripped.photoUrls = stripped.photoUrls.filter((u: any) => typeof u === 'string' && !u.startsWith('data:image/'));
+    }
+    try {
+      await mysqlQuery(
+        `INSERT INTO item_discrepancies (
+          id, report_date, cabang_id, category, driver_id, driver_name, helper_name,
+          plate_number, fleet_initial_code, area_name, customer_outlet_name, invoice_number,
+          issue_item_code, issue_item_name, issue_qty, issue_item_unit, notes,
+          status, validation_decision, validation_note, validated_by, validated_at,
+          purchasing_validation_status, purchasing_return_type, return_invoice_number,
+          purchasing_validated_by, purchasing_validated_at, purchasing_notes,
+          payload_json, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
+        ON DUPLICATE KEY UPDATE
+          report_date = VALUES(report_date),
+          cabang_id = VALUES(cabang_id),
+          category = VALUES(category),
+          status = VALUES(status),
+          validation_decision = VALUES(validation_decision),
+          validation_note = VALUES(validation_note),
+          validated_by = VALUES(validated_by),
+          validated_at = VALUES(validated_at),
+          purchasing_validation_status = VALUES(purchasing_validation_status),
+          purchasing_return_type = VALUES(purchasing_return_type),
+          return_invoice_number = VALUES(return_invoice_number),
+          purchasing_validated_by = VALUES(purchasing_validated_by),
+          purchasing_validated_at = VALUES(purchasing_validated_at),
+          purchasing_notes = VALUES(purchasing_notes),
+          payload_json = VALUES(payload_json),
+          updated_at = NOW()`,
+        [
+          String(rep.id).slice(0, 160),
+          reportDate,
+          cabangId.slice(0, 64),
+          cat,
+          rep.driverId ? String(rep.driverId).slice(0, 64) : null,
+          rep.driverName ? String(rep.driverName).slice(0, 150) : null,
+          rep.helperName ? String(rep.helperName).slice(0, 150) : null,
+          rep.plateNumber ? String(rep.plateNumber).slice(0, 40) : null,
+          (rep.scheduledFleetInitialCode || rep.fleetInitialCode)
+            ? String(rep.scheduledFleetInitialCode || rep.fleetInitialCode).slice(0, 40)
+            : null,
+          rep.areaName ? String(rep.areaName).slice(0, 160) : null,
+          rep.customerOutletName ? String(rep.customerOutletName).slice(0, 255) : null,
+          rep.invoiceNumber ? String(rep.invoiceNumber).slice(0, 100) : null,
+          rep.issueItemCode ? String(rep.issueItemCode).slice(0, 100) : null,
+          rep.issueItemName ? String(rep.issueItemName).slice(0, 255) : null,
+          rep.issueQty ? String(rep.issueQty).slice(0, 80) : null,
+          rep.issueItemUnit ? String(rep.issueItemUnit).slice(0, 40) : null,
+          rep.notes ? String(rep.notes) : null,
+          String(rep.status || 'pending').slice(0, 40),
+          rep.validationDecision ? String(rep.validationDecision).slice(0, 40) : null,
+          rep.validationNote ? String(rep.validationNote) : null,
+          rep.validatedBy ? String(rep.validatedBy).slice(0, 120) : null,
+          toMysqlDatetimeOrNull(rep.validatedAt),
+          String(rep.purchasingValidationStatus || 'pending').slice(0, 50),
+          rep.purchasingReturnType ? String(rep.purchasingReturnType).slice(0, 50) : null,
+          rep.returnInvoiceNumber ? String(rep.returnInvoiceNumber).slice(0, 100) : null,
+          rep.purchasingValidatedBy ? String(rep.purchasingValidatedBy).slice(0, 120) : null,
+          toMysqlDatetimeOrNull(rep.purchasingValidatedAt),
+          rep.purchasingNotes ? String(rep.purchasingNotes) : null,
+          JSON.stringify(stripped)
+        ]
+      );
+    } catch (err: any) {
+      console.warn('[Item Discrepancy Upsert Warning]', err?.message || err);
+    }
+  };
+
   const broadcastDriverReportEvent = (eventType: string, payload: any) => {
     const dataStr = `data: ${JSON.stringify({
       type: eventType,
@@ -5862,8 +6041,82 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       const branchFilter = String(req.query?.branchId || req.query?.cabangId || '').trim().toLowerCase();
       const categoryFilter = String(req.query?.category || '').trim().toLowerCase();
       const statusFilter = String(req.query?.status || '').trim().toLowerCase();
+      const purchasingStatusFilter = String(req.query?.purchasingStatus || '').trim().toLowerCase();
+      const returnTypeFilter = String(req.query?.returnType || '').trim();
 
-      const filtered = (Array.isArray(list) ? list : []).filter((r: any) => {
+      const dbById = new Map<string, any>();
+      if (isDatabaseConfigured()) {
+        try {
+          const dbRows = await mysqlQuery<any[]>(
+            `SELECT id, status, validation_decision, validation_note, validated_by, validated_at,
+                    purchasing_validation_status, purchasing_return_type, return_invoice_number,
+                    purchasing_validated_by, purchasing_validated_at, purchasing_notes, payload_json
+             FROM item_discrepancies`
+          );
+          for (const row of Array.isArray(dbRows) ? dbRows : []) {
+            if (row?.id) dbById.set(String(row.id), row);
+          }
+        } catch {}
+      }
+
+      const mergedById = new Map<string, any>();
+      for (const r of Array.isArray(list) ? list : []) {
+        if (!r || !discrepancyCategories.has(String(r.category || '').toLowerCase())) continue;
+        const dbRow = dbById.get(String(r.id));
+        const merged = dbRow
+          ? {
+              ...r,
+              status: dbRow.status || r.status || 'pending',
+              validationDecision: dbRow.validation_decision || r.validationDecision,
+              validationNote: dbRow.validation_note ?? r.validationNote,
+              validatedBy: dbRow.validated_by || r.validatedBy,
+              validatedAt: dbRow.validated_at ? new Date(dbRow.validated_at).toISOString() : r.validatedAt,
+              purchasingValidationStatus:
+                dbRow.purchasing_validation_status || r.purchasingValidationStatus || 'pending',
+              purchasingReturnType: dbRow.purchasing_return_type || r.purchasingReturnType,
+              returnInvoiceNumber: dbRow.return_invoice_number || r.returnInvoiceNumber,
+              purchasingValidatedBy: dbRow.purchasing_validated_by || r.purchasingValidatedBy,
+              purchasingValidatedAt: dbRow.purchasing_validated_at
+                ? new Date(dbRow.purchasing_validated_at).toISOString()
+                : r.purchasingValidatedAt,
+              purchasingNotes: dbRow.purchasing_notes ?? r.purchasingNotes
+            }
+          : {
+              ...r,
+              purchasingValidationStatus: r.purchasingValidationStatus || 'pending'
+            };
+        mergedById.set(String(r.id), merged);
+      }
+
+      for (const [id, dbRow] of dbById.entries()) {
+        if (mergedById.has(id) || deletedDriverReportIds.has(id)) continue;
+        if (dbRow?.payload_json) {
+          try {
+            const parsed = typeof dbRow.payload_json === 'string' ? JSON.parse(dbRow.payload_json) : dbRow.payload_json;
+            if (parsed && discrepancyCategories.has(String(parsed.category || '').toLowerCase())) {
+              mergedById.set(id, {
+                ...parsed,
+                status: dbRow.status || parsed.status || 'pending',
+                validationDecision: dbRow.validation_decision || parsed.validationDecision,
+                validationNote: dbRow.validation_note ?? parsed.validationNote,
+                validatedBy: dbRow.validated_by || parsed.validatedBy,
+                validatedAt: dbRow.validated_at ? new Date(dbRow.validated_at).toISOString() : parsed.validatedAt,
+                purchasingValidationStatus:
+                  dbRow.purchasing_validation_status || parsed.purchasingValidationStatus || 'pending',
+                purchasingReturnType: dbRow.purchasing_return_type || parsed.purchasingReturnType,
+                returnInvoiceNumber: dbRow.return_invoice_number || parsed.returnInvoiceNumber,
+                purchasingValidatedBy: dbRow.purchasing_validated_by || parsed.purchasingValidatedBy,
+                purchasingValidatedAt: dbRow.purchasing_validated_at
+                  ? new Date(dbRow.purchasing_validated_at).toISOString()
+                  : parsed.purchasingValidatedAt,
+                purchasingNotes: dbRow.purchasing_notes ?? parsed.purchasingNotes
+              });
+            }
+          } catch {}
+        }
+      }
+
+      const filtered = Array.from(mergedById.values()).filter((r: any) => {
         if (!r || !discrepancyCategories.has(String(r.category || '').toLowerCase())) return false;
         if (dateFilter) {
           const repDate = formatIsoDateWithoutUtcShift(
@@ -5881,8 +6134,15 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
         if (statusFilter && statusFilter !== 'all' && String(r.status || '').toLowerCase() !== statusFilter) {
           return false;
         }
+        if (purchasingStatusFilter && purchasingStatusFilter !== 'all') {
+          const pSt = String(r.purchasingValidationStatus || 'pending').toLowerCase();
+          if (pSt !== purchasingStatusFilter) return false;
+        }
+        if (returnTypeFilter && returnTypeFilter !== 'all' && String(r.purchasingReturnType || '') !== returnTypeFilter) {
+          return false;
+        }
         return true;
-      });
+      }).sort((a: any, b: any) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
 
       const lightweight = filtered.map(stripDriverReportPhotos);
       return res.json({
@@ -5897,6 +6157,194 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       return res.status(500).json({
         success: false,
         error: err?.message || 'Gagal memuat data Validasi Barang Salah Muat.'
+      });
+    }
+  });
+
+  app.patch("/api/item-discrepancies/:id/sales-validate", requireAuth, express.json(), async (req: any, res) => {
+    try {
+      const authUser = req.authUser;
+      const roleNorm = String(authUser?.role || '').toLowerCase().trim().replace(/[\s_-]+/g, '');
+      const allowedSalesRoles = new Set([
+        'superadmin', 'salesadmin', 'spvsalesadmin', 'spvlogistik', 'dispatcher', 'operasional', 'spvoperasional'
+      ]);
+      const hasSalesPerm =
+        authUser &&
+        (resolveServerSubMenuAccess(authUser, 'sales_admin', ['sales_muat_validation', 'sales_form_kirim']) === 'full_access' ||
+          resolveServerSubMenuAccess(authUser, 'logistics', ['driver_reports', 'crew_reports']) === 'full_access');
+      if (!authUser || (!allowedSalesRoles.has(roleNorm) && !hasSalesPerm)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Akses ditolak: Hanya Admin Penjualan, SPV Penjualan, SPV Logistik, atau Super Admin yang dapat melakukan validasi penjualan.'
+        });
+      }
+
+      const reportId = String(req.params.id || '').trim();
+      if (!reportId) {
+        return res.status(400).json({ success: false, error: 'ID laporan wajib diisi.' });
+      }
+
+      const decision = String(req.body?.decision || '').trim().toLowerCase();
+      if (!['approved', 'follow_up', 'rejected'].includes(decision)) {
+        return res.status(400).json({ success: false, error: 'Keputusan validasi tidak valid.' });
+      }
+      const cleanNote = String(req.body?.note || '').trim().slice(0, 1000);
+      const gpsValidationStatus = req.body?.gpsValidationStatus === 'valid' || req.body?.gpsValidationStatus === 'mismatch'
+        ? req.body.gpsValidationStatus
+        : undefined;
+
+      await loadDriverReportsFromDbIfNeeded();
+      let idx = inMemoryDriverReports.findIndex((r: any) => String(r?.id) === reportId);
+      const snapshot = req.body?.reportSnapshot;
+      if (idx < 0 && snapshot && String(snapshot.id) === reportId) {
+        inMemoryDriverReports.unshift(sanitizeReportRecord(snapshot));
+        idx = 0;
+      }
+      if (idx < 0) {
+        return res.status(404).json({ success: false, error: 'Laporan barang tidak ditemukan.' });
+      }
+
+      const existing = inMemoryDriverReports[idx];
+      const nowIso = new Date().toISOString();
+      const validatorName = String(authUser?.full_name || authUser?.email || 'Admin Penjualan').trim();
+      const mappedStatus =
+        decision === 'approved' ? 'verified' : decision === 'follow_up' ? 'follow_up' : 'resolved';
+      const decisionLabel =
+        decision === 'approved'
+          ? 'Disetujui / Valid'
+          : decision === 'follow_up'
+          ? 'Perlu Tindak Lanjut'
+          : 'Ditolak / Tidak Sesuai';
+      const feedbackText = cleanNote
+        ? `[${decisionLabel}] ${cleanNote}`
+        : `Laporan telah divalidasi dengan status: ${decisionLabel}.`;
+
+      const updated = {
+        ...existing,
+        status: mappedStatus,
+        validationDecision: decision,
+        validationNote: cleanNote || decisionLabel,
+        validatedBy: validatorName,
+        validatedAt: nowIso,
+        verifiedBy: validatorName,
+        verifiedAt: nowIso,
+        ...(gpsValidationStatus
+          ? {
+              gpsValidationStatus,
+              gpsValidatedBy: validatorName,
+              gpsValidatedAt: nowIso
+            }
+          : {}),
+        solution: feedbackText,
+        solutionBy: validatorName,
+        solutionAt: nowIso,
+        purchasingValidationStatus: existing.purchasingValidationStatus || 'pending',
+        driverAcknowledged: false
+      };
+
+      inMemoryDriverReports[idx] = updated;
+      await persistDriverReportsToDb(inMemoryDriverReports);
+      await upsertItemDiscrepancyRow(updated);
+      broadcastDriverReportEvent("sales_validated", stripDriverReportPhotos(updated));
+      broadcastCrewSyncEvent("sales_validated", updated?.scheduleId || updated?.deliveryId);
+
+      return res.json({ success: true, report: stripDriverReportPhotos(updated) });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: err?.message || 'Gagal menyimpan validasi Admin Penjualan.'
+      });
+    }
+  });
+
+  app.patch("/api/item-discrepancies/:id/purchasing-validate", requireAuth, express.json(), async (req: any, res) => {
+    try {
+      const authUser = req.authUser;
+      const roleNorm = String(authUser?.role || '').toLowerCase().trim().replace(/[\s_-]+/g, '');
+      const allowedPurchasingRoles = new Set([
+        'superadmin', 'purchasingadmin', 'spvpurchasingadmin'
+      ]);
+      const hasPurchasingPerm =
+        authUser &&
+        resolveServerSubMenuAccess(authUser, 'purchasing', ['purchasing_muat_validation', 'purchasing_dashboard']) === 'full_access';
+      if (!authUser || (!allowedPurchasingRoles.has(roleNorm) && !hasPurchasingPerm)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Akses ditolak: Hanya Adm Pembelian, SPV Pembelian, atau Super Admin yang diizinkan melakukan validasi pembelian.'
+        });
+      }
+
+      const reportId = String(req.params.id || '').trim();
+      if (!reportId) {
+        return res.status(400).json({ success: false, error: 'ID laporan wajib diisi.' });
+      }
+
+      const allowedReturnTypes = new Set(['Barang Toko', 'Barang Rusak', 'Minta Ganti']);
+      const purchasingReturnType = String(req.body?.purchasingReturnType || req.body?.purchasing_return_type || '').trim();
+      if (!allowedReturnTypes.has(purchasingReturnType)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Pilih tindak lanjut retur: Barang Toko, Barang Rusak, atau Minta Ganti.'
+        });
+      }
+
+      const returnInvoiceNumber = String(req.body?.returnInvoiceNumber || req.body?.return_invoice_number || '').trim();
+      if (!returnInvoiceNumber) {
+        return res.status(400).json({
+          success: false,
+          error: 'No. Faktur Retur wajib diisi secara manual sebelum menyimpan.'
+        });
+      }
+      if (returnInvoiceNumber.length > 100) {
+        return res.status(400).json({
+          success: false,
+          error: 'No. Faktur Retur maksimal 100 karakter.'
+        });
+      }
+
+      const purchasingNotes = String(req.body?.purchasingNotes || req.body?.purchasing_notes || '').trim().slice(0, 1000);
+
+      await loadDriverReportsFromDbIfNeeded();
+      let idx = inMemoryDriverReports.findIndex((r: any) => String(r?.id) === reportId);
+      const snapshot = req.body?.reportSnapshot;
+      if (idx < 0 && snapshot && String(snapshot.id) === reportId) {
+        inMemoryDriverReports.unshift(sanitizeReportRecord(snapshot));
+        idx = 0;
+      }
+      if (idx < 0) {
+        return res.status(404).json({ success: false, error: 'Laporan barang tidak ditemukan.' });
+      }
+
+      const existing = inMemoryDriverReports[idx];
+      const nowIso = new Date().toISOString();
+      const purchasingValidatorName = String(
+        authUser?.full_name || authUser?.email || (roleNorm === 'spvpurchasingadmin' ? 'SPV Pembelian' : 'Adm Pembelian')
+      ).trim();
+
+      const updated = {
+        ...existing,
+        purchasingValidationStatus: 'validated',
+        purchasingReturnType,
+        returnInvoiceNumber,
+        purchasingValidatedBy: purchasingValidatorName,
+        purchasingValidatedAt: nowIso,
+        purchasingNotes
+      };
+
+      inMemoryDriverReports[idx] = updated;
+      await persistDriverReportsToDb(inMemoryDriverReports);
+      await upsertItemDiscrepancyRow(updated);
+      broadcastDriverReportEvent("purchasing_validated", stripDriverReportPhotos(updated));
+      broadcastCrewSyncEvent("purchasing_validated", updated?.scheduleId || updated?.deliveryId);
+
+      return res.json({
+        success: true,
+        report: stripDriverReportPhotos(updated)
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: err?.message || 'Gagal menyimpan validasi Pembelian.'
       });
     }
   });
@@ -5969,7 +6417,7 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       }
       const idx = inMemoryDriverReports.findIndex((r: any) => r.id === safeReport.id);
       if (idx >= 0) {
-        // Preserve supervisor solution & crew acknowledgment fields when an older local copy is synced.
+        // Preserve supervisor solution, Sales validation, and Purchasing validation fields when an older local copy is synced.
         const existing = inMemoryDriverReports[idx];
         const preservedSolution = existing?.solution && !safeReport?.solution
           ? {
@@ -5985,7 +6433,36 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
               status: existing.status
             }
           : {};
-        inMemoryDriverReports[idx] = { ...existing, ...safeReport, ...preservedSolution };
+        const preservedSalesValidation = existing?.validatedBy && !safeReport?.validatedBy
+          ? {
+              validationDecision: existing.validationDecision,
+              validationNote: existing.validationNote,
+              validatedBy: existing.validatedBy,
+              validatedAt: existing.validatedAt,
+              verifiedBy: existing.verifiedBy,
+              verifiedAt: existing.verifiedAt,
+              status: existing.status
+            }
+          : {};
+        const preservedPurchasingValidation =
+          (existing?.purchasingValidationStatus === 'validated' || existing?.returnInvoiceNumber) &&
+          !(safeReport?.purchasingValidationStatus === 'validated' && safeReport?.returnInvoiceNumber)
+            ? {
+                purchasingValidationStatus: existing.purchasingValidationStatus,
+                purchasingReturnType: existing.purchasingReturnType,
+                returnInvoiceNumber: existing.returnInvoiceNumber,
+                purchasingValidatedBy: existing.purchasingValidatedBy,
+                purchasingValidatedAt: existing.purchasingValidatedAt,
+                purchasingNotes: existing.purchasingNotes
+              }
+            : {};
+        inMemoryDriverReports[idx] = {
+          ...existing,
+          ...safeReport,
+          ...preservedSolution,
+          ...preservedSalesValidation,
+          ...preservedPurchasingValidation
+        };
       } else {
         inMemoryDriverReports.unshift(safeReport);
       }
@@ -5994,6 +6471,9 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       );
       await persistDriverReportsToDb(inMemoryDriverReports);
       const saved = inMemoryDriverReports.find((r: any) => r.id === safeReport.id) || safeReport;
+      if (['salah_muat', 'lebih_muat', 'kurang_muat', 'retur'].includes(String(saved?.category || '').toLowerCase())) {
+        await upsertItemDiscrepancyRow(saved).catch(() => {});
+      }
       if (saved?.category === 'presensi_shift' && saved?.checkoutTimeFormatted) {
         await syncShiftRecordsToSchedules([saved]).catch(() => {});
       }
@@ -6016,18 +6496,49 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
           continue;
         }
 
-        // Never let an older client snapshot erase a supervisor solution.
+        // Never let an older client snapshot erase supervisor solutions, Sales validations, or Purchasing validations.
         const rHasSol = Boolean(normalized.solution && String(normalized.solution).trim());
         const exHasSol = Boolean(existing.solution && String(existing.solution).trim());
+        const rHasPurch = normalized.purchasingValidationStatus === 'validated' || Boolean(normalized.returnInvoiceNumber);
+        const exHasPurch = existing.purchasingValidationStatus === 'validated' || Boolean(existing.returnInvoiceNumber);
+
+        let baseMerged: any;
         if (rHasSol && !exHasSol) {
-          map.set(id, { ...existing, ...normalized });
+          baseMerged = { ...existing, ...normalized };
         } else if (!rHasSol && exHasSol) {
-          map.set(id, { ...normalized, ...existing });
+          baseMerged = { ...normalized, ...existing };
         } else {
-          const rTime = new Date(normalized.solutionAt || normalized.verifiedAt || normalized.timestamp || 0).getTime();
-          const exTime = new Date(existing.solutionAt || existing.verifiedAt || existing.timestamp || 0).getTime();
-          map.set(id, rTime >= exTime ? { ...existing, ...normalized } : { ...normalized, ...existing });
+          const rTime = new Date(
+            normalized.purchasingValidatedAt || normalized.validatedAt || normalized.solutionAt || normalized.verifiedAt || normalized.timestamp || 0
+          ).getTime();
+          const exTime = new Date(
+            existing.purchasingValidatedAt || existing.validatedAt || existing.solutionAt || existing.verifiedAt || existing.timestamp || 0
+          ).getTime();
+          baseMerged = rTime >= exTime ? { ...existing, ...normalized } : { ...normalized, ...existing };
         }
+
+        if (exHasPurch && !rHasPurch) {
+          baseMerged = {
+            ...baseMerged,
+            purchasingValidationStatus: existing.purchasingValidationStatus,
+            purchasingReturnType: existing.purchasingReturnType,
+            returnInvoiceNumber: existing.returnInvoiceNumber,
+            purchasingValidatedBy: existing.purchasingValidatedBy,
+            purchasingValidatedAt: existing.purchasingValidatedAt,
+            purchasingNotes: existing.purchasingNotes
+          };
+        }
+        if (existing.validatedBy && !normalized.validatedBy) {
+          baseMerged = {
+            ...baseMerged,
+            validationDecision: existing.validationDecision,
+            validationNote: existing.validationNote,
+            validatedBy: existing.validatedBy,
+            validatedAt: existing.validatedAt,
+            status: existing.status
+          };
+        }
+        map.set(id, baseMerged);
       }
 
       inMemoryDriverReports = Array.from(map.values()).sort(
@@ -6051,9 +6562,12 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
     const authUser = await getSessionUser(req).catch(() => null);
     const authRoleNorm = String(authUser?.role || '').toLowerCase().trim().replace(/[\s_-]+/g, '');
     const allowedSpvRoles = new Set([
-      'superadmin', 'spvlogistik', 'admin', 'manager', 'operasional', 'pengiriman', 'dispatcher', 'koordinatordriver'
+      'superadmin', 'spvlogistik', 'admin', 'manager', 'operasional', 'pengiriman', 'dispatcher', 'koordinatordriver', 'salesadmin', 'spvsalesadmin'
     ]);
-    const hasSpvPerm = authUser && resolveServerSubMenuAccess(authUser, 'logistics', ['driver_reports', 'crew_reports']) === 'full_access';
+    const hasSpvPerm =
+      authUser &&
+      (resolveServerSubMenuAccess(authUser, 'logistics', ['driver_reports', 'crew_reports']) === 'full_access' ||
+        resolveServerSubMenuAccess(authUser, 'sales_admin', ['sales_muat_validation', 'sales_form_kirim']) === 'full_access');
     if (isDatabaseConfigured()) {
       if (!authUser || (!allowedSpvRoles.has(authRoleNorm) && !hasSpvPerm)) {
         return res.status(403).json({ success: false, error: 'Akses solusi SPV Logistik / Super Admin diperlukan.' });
@@ -6094,6 +6608,9 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       };
       const updated = inMemoryDriverReports[idx];
       await persistDriverReportsToDb(inMemoryDriverReports);
+      if (['salah_muat', 'lebih_muat', 'kurang_muat', 'retur'].includes(String(updated?.category || '').toLowerCase())) {
+        await upsertItemDiscrepancyRow(updated).catch(() => {});
+      }
       broadcastDriverReportEvent("solution_updated", updated);
       broadcastCrewSyncEvent("solution_updated", updated?.scheduleId || updated?.deliveryId);
       return res.json({ success: true, report: updated });
@@ -14386,6 +14903,660 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
       return res.json({ success: true });
     } catch (err: any) {
       return res.status(500).json({ success: false, message: err?.message || 'Gagal menghapus riwayat pemakaian sparepart.' });
+    }
+  });
+
+  // =========================================================================
+  // KEUANGAN: FAKTUR BELUM LUNAS & PIUTANG MACET (100% Database Server)
+  // =========================================================================
+  let inMemoryUnpaidInvoices: any[] = (() => {
+    const d = readPersistentAppState('finance_unpaid_invoices_v1');
+    return Array.isArray(d) ? d : [];
+  })();
+  let inMemoryOverdueReceivables: any[] = (() => {
+    const d = readPersistentAppState('finance_overdue_receivables_v1');
+    return Array.isArray(d) ? d : [];
+  })();
+  let financeReceivablesSchemaReady = false;
+
+  const ensureFinanceReceivablesTables = async (): Promise<boolean> => {
+    if (!isDatabaseConfigured()) return false;
+    if (financeReceivablesSchemaReady) return true;
+    try {
+      await mysqlQuery(`
+        CREATE TABLE IF NOT EXISTS unpaid_invoices (
+          id VARCHAR(128) NOT NULL PRIMARY KEY,
+          upload_date DATE NOT NULL,
+          nama_kota VARCHAR(120) NOT NULL DEFAULT '-',
+          nama_pelanggan VARCHAR(200) NOT NULL,
+          no_faktur VARCHAR(100) NOT NULL,
+          tgl_faktur DATE NULL,
+          jatuh_tempo DATE NULL,
+          nilai_faktur DECIMAL(16,2) NOT NULL DEFAULT 0,
+          jumlah_retur DECIMAL(16,2) NOT NULL DEFAULT 0,
+          terutang DECIMAL(16,2) NOT NULL DEFAULT 0,
+          limit_pelanggan DECIMAL(16,2) NOT NULL DEFAULT 0,
+          keterangan TEXT NULL,
+          nama_penjual VARCHAR(150) NOT NULL DEFAULT '-',
+          uploaded_by VARCHAR(150) NULL,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          UNIQUE KEY uq_unpaid_upload_faktur (upload_date, no_faktur),
+          INDEX idx_unpaid_upload_date (upload_date),
+          INDEX idx_unpaid_jatuh_tempo (jatuh_tempo),
+          INDEX idx_unpaid_pelanggan (nama_pelanggan),
+          INDEX idx_unpaid_kota_penjual (nama_kota, nama_penjual)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      await mysqlQuery(`
+        CREATE TABLE IF NOT EXISTS overdue_receivables (
+          id VARCHAR(128) NOT NULL PRIMARY KEY,
+          period_date DATE NOT NULL,
+          period_month VARCHAR(7) NOT NULL,
+          nama_pelanggan VARCHAR(200) NOT NULL,
+          no_faktur VARCHAR(100) NOT NULL,
+          tgl_faktur DATE NULL,
+          net_days INT NOT NULL DEFAULT 0,
+          net_category VARCHAR(32) NOT NULL DEFAULT 'C.O.D.',
+          jatuh_tempo DATE NULL,
+          total_faktur DECIMAL(16,2) NOT NULL DEFAULT 0,
+          jumlah_pembayaran DECIMAL(16,2) NOT NULL DEFAULT 0,
+          tgl_terima_payment DATE NULL,
+          umur_jt_hari INT NOT NULL DEFAULT 0,
+          status_faktur VARCHAR(32) NOT NULL DEFAULT 'SESUAI',
+          uploaded_by VARCHAR(150) NULL,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          UNIQUE KEY uq_overdue_period_faktur (period_month, no_faktur),
+          INDEX idx_overdue_period (period_date, period_month),
+          INDEX idx_overdue_pelanggan (nama_pelanggan),
+          INDEX idx_overdue_status_net (status_faktur, net_category)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      financeReceivablesSchemaReady = true;
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const getTodayWibDateServer = (): string => {
+    try {
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Jakarta',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      }).format(new Date());
+    } catch {
+      return new Date().toISOString().slice(0, 10);
+    }
+  };
+
+  const toCleanIsoDateOrNull = (val: any): string | null => {
+    if (!val) return null;
+    if (val instanceof Date) {
+      if (isNaN(val.getTime())) return null;
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Jakarta',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      }).format(val);
+    }
+    const str = String(val).trim();
+    if (!str) return null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+    const prefix = str.match(/^(\d{4}-\d{2}-\d{2})[T\s]/);
+    if (prefix) return prefix[1];
+    return null;
+  };
+
+  const diffDaysBetweenIso = (laterIso: string | null, earlierIso: string | null): number => {
+    if (!laterIso || !earlierIso) return 0;
+    const [ly, lm, ld] = laterIso.split('-').map(Number);
+    const [ey, em, ed] = earlierIso.split('-').map(Number);
+    if (!ly || !lm || !ld || !ey || !em || !ed) return 0;
+    const t1 = Date.UTC(ly, lm - 1, ld);
+    const t2 = Date.UTC(ey, em - 1, ed);
+    return Math.round((t1 - t2) / 86400000);
+  };
+
+  const mapNetDaysCategory = (netDaysRaw: any): { netDays: number; netCategory: string } => {
+    const str = String(netDaysRaw ?? '').trim().toUpperCase();
+    let netDays = 0;
+    if (str.includes('COD') || str.includes('C.O.D')) {
+      netDays = 0;
+    } else {
+      const m = str.match(/-?\d+/);
+      netDays = m ? Math.max(0, Math.round(Number(m[0]))) : 0;
+    }
+    if (netDays === 0) return { netDays: 0, netCategory: 'C.O.D.' };
+    if ([3, 7, 14, 21, 28, 30].includes(netDays)) return { netDays, netCategory: `${netDays} HARI` };
+    return { netDays, netCategory: `${netDays} HARI` };
+  };
+
+  const requireFinanceReadAccess = async (req: any, res: any, next: any) => {
+    await requireAuth(req, res, () => {
+      const authUser = req.authUser;
+      const role = String(authUser?.role || '').trim();
+      if (role === 'super_admin' || role === 'finance_tax_admin') return next();
+      const access = resolveServerSubMenuAccess(authUser, 'finance_tax', [
+        'finance_unpaid_invoices',
+        'finance_overdue_receivables',
+        'finance_dashboard',
+        'finance_overview'
+      ]);
+      if (access === 'full_access' || access === 'read_only') return next();
+      return res.status(403).json({
+        success: false,
+        error: 'Akses ditolak: Menu ini khusus untuk tim Keuangan / Super Admin.'
+      });
+    });
+  };
+
+  const requireFinanceWriteAccess = requireModuleWrite(
+    'finance_tax',
+    ['finance_unpaid_invoices', 'finance_overdue_receivables', 'finance_dashboard'],
+    ['finance_tax_admin']
+  );
+
+  // --- SUB-MENU 1: FAKTUR BELUM LUNAS ---
+  app.get('/api/finance/unpaid-invoices', requireFinanceReadAccess, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const uploadDate = toCleanIsoDateOrNull(req.query?.uploadDate);
+      const dateMode = String(req.query?.dateMode || 'upload_date').trim();
+      const targetDate = toCleanIsoDateOrNull(req.query?.date);
+      const kota = String(req.query?.kota || '').trim().toLowerCase();
+      const penjual = String(req.query?.penjual || '').trim().toLowerCase();
+      const search = String(req.query?.search || '').trim().toLowerCase();
+
+      let rows: any[] = [];
+      let availableUploadDates: string[] = [];
+
+      if (await ensureFinanceReceivablesTables()) {
+        const dbRows = await mysqlQuery<any[]>(
+          `SELECT id, upload_date, nama_kota, nama_pelanggan, no_faktur, tgl_faktur, jatuh_tempo,
+                  nilai_faktur, jumlah_retur, terutang, limit_pelanggan, keterangan, nama_penjual,
+                  uploaded_by, created_at, updated_at
+           FROM unpaid_invoices
+           ORDER BY upload_date DESC, nama_kota ASC, nama_pelanggan ASC, jatuh_tempo ASC`
+        );
+        rows = (Array.isArray(dbRows) ? dbRows : []).map(r => ({
+          id: String(r.id),
+          uploadDate: toCleanIsoDateOrNull(r.upload_date) || getTodayWibDateServer(),
+          namaKota: String(r.nama_kota || '-'),
+          namaPelanggan: String(r.nama_pelanggan || '-'),
+          noFaktur: String(r.no_faktur || '-'),
+          tglFaktur: toCleanIsoDateOrNull(r.tgl_faktur),
+          jatuhTempo: toCleanIsoDateOrNull(r.jatuh_tempo),
+          nilaiFaktur: Number(r.nilai_faktur || 0),
+          jumlahRetur: Number(r.jumlah_retur || 0),
+          terutang: Number(r.terutang || 0),
+          limitPelanggan: Number(r.limit_pelanggan || 0),
+          keterangan: String(r.keterangan || ''),
+          namaPenjual: String(r.nama_penjual || '-'),
+          uploadedBy: r.uploaded_by ? String(r.uploaded_by) : null
+        }));
+      } else {
+        rows = [...inMemoryUnpaidInvoices];
+      }
+
+      availableUploadDates = Array.from(new Set(rows.map(r => r.uploadDate).filter(Boolean))).sort((a, b) =>
+        b.localeCompare(a)
+      );
+
+      const filtered = rows.filter(r => {
+        if (uploadDate && r.uploadDate !== uploadDate) return false;
+        if (targetDate) {
+          if (dateMode === 'jatuh_tempo' && r.jatuhTempo !== targetDate) return false;
+          if (dateMode === 'upload_date' && r.uploadDate !== targetDate) return false;
+        }
+        if (kota && kota !== 'all' && String(r.namaKota || '').toLowerCase() !== kota) return false;
+        if (penjual && penjual !== 'all' && String(r.namaPenjual || '').toLowerCase() !== penjual) return false;
+        if (search) {
+          const hay = `${r.namaKota} ${r.namaPelanggan} ${r.noFaktur} ${r.namaPenjual} ${r.keterangan}`.toLowerCase();
+          if (!hay.includes(search)) return false;
+        }
+        return true;
+      });
+
+      return res.json({
+        success: true,
+        invoices: filtered,
+        availableUploadDates,
+        totalCount: filtered.length
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: err?.message || 'Gagal memuat data Faktur Belum Lunas.'
+      });
+    }
+  });
+
+  app.post('/api/finance/unpaid-invoices/import', requireFinanceWriteAccess, express.json({ limit: '20mb' }), async (req: any, res) => {
+    try {
+      const uploadDate = toCleanIsoDateOrNull(req.body?.uploadDate);
+      if (!uploadDate) {
+        return res.status(400).json({ success: false, error: 'Tanggal rekap/upload (YYYY-MM-DD) wajib diisi.' });
+      }
+      const mode = String(req.body?.mode || 'append').trim().toLowerCase();
+      if (mode !== 'append' && mode !== 'replace') {
+        return res.status(400).json({ success: false, error: 'Mode upload harus Tambah Data atau Timpa Data.' });
+      }
+      const rawRows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+      if (rawRows.length === 0) {
+        return res.status(400).json({ success: false, error: 'Data faktur yang diunggah tidak boleh kosong.' });
+      }
+      if (rawRows.length > 5000) {
+        return res.status(400).json({ success: false, error: 'Maksimal 5.000 baris faktur per unggahan.' });
+      }
+
+      const uploadedBy = String(req.authUser?.full_name || req.authUser?.email || 'Tim Keuangan').trim().slice(0, 150);
+      const dedupByInvoice = new Map<string, any>();
+
+      for (let i = 0; i < rawRows.length; i++) {
+        const item = rawRows[i];
+        if (!item || typeof item !== 'object') continue;
+        const noFaktur = String(item.noFaktur || item.no_faktur || '').trim().slice(0, 100);
+        const namaPelanggan = String(item.namaPelanggan || item.nama_pelanggan || '').trim().slice(0, 200);
+        if (!noFaktur || !namaPelanggan) continue;
+
+        const safeId = `up-${uploadDate.replace(/-/g, '')}-${noFaktur.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48)}-${i}`
+          .slice(0, 128);
+        dedupByInvoice.set(noFaktur, {
+          id: safeId,
+          uploadDate,
+          namaKota: String(item.namaKota || item.nama_kota || '-').trim().slice(0, 120) || '-',
+          namaPelanggan,
+          noFaktur,
+          tglFaktur: toCleanIsoDateOrNull(item.tglFaktur || item.tgl_faktur),
+          jatuhTempo: toCleanIsoDateOrNull(item.jatuhTempo || item.jatuh_tempo),
+          nilaiFaktur: Number(Number(item.nilaiFaktur ?? item.nilai_faktur ?? 0).toFixed(2)) || 0,
+          jumlahRetur: Number(Number(item.jumlahRetur ?? item.jumlah_retur ?? 0).toFixed(2)) || 0,
+          terutang: Number(Number(item.terutang ?? 0).toFixed(2)) || 0,
+          limitPelanggan: Number(Number(item.limitPelanggan ?? item.limit_pelanggan ?? 0).toFixed(2)) || 0,
+          keterangan: String(item.keterangan || '').trim().slice(0, 1000),
+          namaPenjual: String(item.namaPenjual || item.nama_penjual || '-').trim().slice(0, 150) || '-',
+          uploadedBy
+        });
+      }
+
+      const cleanRows = Array.from(dedupByInvoice.values());
+      if (cleanRows.length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'Tidak ada baris valid dengan No. Faktur dan Nama Pelanggan.'
+        });
+      }
+
+      if (await ensureFinanceReceivablesTables()) {
+        if (mode === 'replace') {
+          await mysqlQuery(`DELETE FROM unpaid_invoices WHERE upload_date = ?`, [uploadDate]);
+        }
+        const chunkSize = 150;
+        for (let offset = 0; offset < cleanRows.length; offset += chunkSize) {
+          const chunk = cleanRows.slice(offset, offset + chunkSize);
+          const placeholders = chunk.map(() => `(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).join(', ');
+          const params: any[] = [];
+          for (const r of chunk) {
+            params.push(
+              r.id,
+              r.uploadDate,
+              r.namaKota,
+              r.namaPelanggan,
+              r.noFaktur,
+              r.tglFaktur,
+              r.jatuhTempo,
+              r.nilaiFaktur,
+              r.jumlahRetur,
+              r.terutang,
+              r.limitPelanggan,
+              r.keterangan,
+              r.namaPenjual,
+              r.uploadedBy
+            );
+          }
+          await mysqlQuery(
+            `INSERT INTO unpaid_invoices
+              (id, upload_date, nama_kota, nama_pelanggan, no_faktur, tgl_faktur, jatuh_tempo,
+               nilai_faktur, jumlah_retur, terutang, limit_pelanggan, keterangan, nama_penjual, uploaded_by)
+             VALUES ${placeholders}
+             ON DUPLICATE KEY UPDATE
+               nama_kota = VALUES(nama_kota),
+               nama_pelanggan = VALUES(nama_pelanggan),
+               tgl_faktur = VALUES(tgl_faktur),
+               jatuh_tempo = VALUES(jatuh_tempo),
+               nilai_faktur = VALUES(nilai_faktur),
+               jumlah_retur = VALUES(jumlah_retur),
+               terutang = VALUES(terutang),
+               limit_pelanggan = VALUES(limit_pelanggan),
+               keterangan = VALUES(keterangan),
+               nama_penjual = VALUES(nama_penjual),
+               uploaded_by = VALUES(uploaded_by)`,
+            params
+          );
+        }
+      } else {
+        if (mode === 'replace') {
+          inMemoryUnpaidInvoices = inMemoryUnpaidInvoices.filter(r => r.uploadDate !== uploadDate);
+        }
+        const incomingKeys = new Set(cleanRows.map(r => `${r.uploadDate}::${r.noFaktur}`));
+        inMemoryUnpaidInvoices = [
+          ...cleanRows,
+          ...inMemoryUnpaidInvoices.filter(r => !incomingKeys.has(`${r.uploadDate}::${r.noFaktur}`))
+        ];
+        writePersistentAppState('finance_unpaid_invoices_v1', inMemoryUnpaidInvoices);
+      }
+
+      return res.json({
+        success: true,
+        importedCount: cleanRows.length,
+        uploadDate,
+        mode
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: err?.message || 'Gagal mengimpor data Faktur Belum Lunas.'
+      });
+    }
+  });
+
+  app.delete('/api/finance/unpaid-invoices/:id', requireFinanceWriteAccess, async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      if (!id) return res.status(400).json({ success: false, error: 'ID faktur wajib diisi.' });
+      if (await ensureFinanceReceivablesTables()) {
+        await mysqlQuery(`DELETE FROM unpaid_invoices WHERE id = ?`, [id]);
+      } else {
+        inMemoryUnpaidInvoices = inMemoryUnpaidInvoices.filter(r => r.id !== id);
+        writePersistentAppState('finance_unpaid_invoices_v1', inMemoryUnpaidInvoices);
+      }
+      return res.json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'Gagal menghapus faktur.' });
+    }
+  });
+
+  app.delete('/api/finance/unpaid-invoices', requireFinanceWriteAccess, async (req, res) => {
+    try {
+      const uploadDate = toCleanIsoDateOrNull(req.query?.uploadDate);
+      if (!uploadDate) {
+        return res.status(400).json({ success: false, error: 'Parameter uploadDate wajib diisi.' });
+      }
+      if (await ensureFinanceReceivablesTables()) {
+        await mysqlQuery(`DELETE FROM unpaid_invoices WHERE upload_date = ?`, [uploadDate]);
+      } else {
+        inMemoryUnpaidInvoices = inMemoryUnpaidInvoices.filter(r => r.uploadDate !== uploadDate);
+        writePersistentAppState('finance_unpaid_invoices_v1', inMemoryUnpaidInvoices);
+      }
+      return res.json({ success: true, uploadDate });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'Gagal menghapus data rekap tanggal.' });
+    }
+  });
+
+  // --- SUB-MENU 2: PIUTANG MACET (ANALISA PEMBAYARAN & KEPATUHAN JATUH TEMPO) ---
+  app.get('/api/finance/overdue-receivables', requireFinanceReadAccess, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const periodMonth = String(req.query?.periodMonth || '').trim().slice(0, 7);
+      const periodDate = toCleanIsoDateOrNull(req.query?.periodDate);
+      const netCategory = String(req.query?.netCategory || '').trim();
+      const statusFaktur = String(req.query?.statusFaktur || '').trim();
+      const search = String(req.query?.search || '').trim().toLowerCase();
+
+      let rows: any[] = [];
+      if (await ensureFinanceReceivablesTables()) {
+        const dbRows = await mysqlQuery<any[]>(
+          `SELECT id, period_date, period_month, nama_pelanggan, no_faktur, tgl_faktur,
+                  net_days, net_category, jatuh_tempo, total_faktur, jumlah_pembayaran,
+                  tgl_terima_payment, umur_jt_hari, status_faktur, uploaded_by
+           FROM overdue_receivables
+           ORDER BY period_date DESC, nama_pelanggan ASC, jatuh_tempo ASC`
+        );
+        rows = (Array.isArray(dbRows) ? dbRows : []).map(r => ({
+          id: String(r.id),
+          periodDate: toCleanIsoDateOrNull(r.period_date) || getTodayWibDateServer(),
+          periodMonth: String(r.period_month || '').slice(0, 7),
+          namaPelanggan: String(r.nama_pelanggan || '-'),
+          noFaktur: String(r.no_faktur || '-'),
+          tglFaktur: toCleanIsoDateOrNull(r.tgl_faktur),
+          netDays: Number(r.net_days || 0),
+          netCategory: String(r.net_category || 'C.O.D.'),
+          jatuhTempo: toCleanIsoDateOrNull(r.jatuh_tempo),
+          totalFaktur: Number(r.total_faktur || 0),
+          jumlahPembayaran: Number(r.jumlah_pembayaran || 0),
+          tglTerimaPayment: toCleanIsoDateOrNull(r.tgl_terima_payment),
+          umurJtHari: Number(r.umur_jt_hari || 0),
+          statusFaktur: String(r.status_faktur || 'SESUAI'),
+          uploadedBy: r.uploaded_by ? String(r.uploaded_by) : null
+        }));
+      } else {
+        rows = [...inMemoryOverdueReceivables];
+      }
+
+      const availablePeriods = Array.from(new Set(rows.map(r => r.periodMonth).filter(Boolean))).sort((a, b) =>
+        b.localeCompare(a)
+      );
+
+      const filtered = rows.filter(r => {
+        if (periodMonth && periodMonth !== 'all' && r.periodMonth !== periodMonth) return false;
+        if (periodDate && r.periodDate !== periodDate) return false;
+        if (netCategory && netCategory !== 'all' && r.netCategory !== netCategory) return false;
+        if (statusFaktur && statusFaktur !== 'all' && r.statusFaktur !== statusFaktur) return false;
+        if (search) {
+          const hay = `${r.namaPelanggan} ${r.noFaktur} ${r.netCategory} ${r.statusFaktur}`.toLowerCase();
+          if (!hay.includes(search)) return false;
+        }
+        return true;
+      });
+
+      return res.json({
+        success: true,
+        records: filtered,
+        availablePeriods,
+        totalCount: filtered.length
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: err?.message || 'Gagal memuat data analisa Piutang Macet.'
+      });
+    }
+  });
+
+  app.post('/api/finance/overdue-receivables/import', requireFinanceWriteAccess, express.json({ limit: '20mb' }), async (req: any, res) => {
+    try {
+      const periodDate = toCleanIsoDateOrNull(req.body?.periodDate);
+      if (!periodDate) {
+        return res.status(400).json({ success: false, error: 'Tanggal periode/bulan (YYYY-MM-DD) wajib diisi.' });
+      }
+      const periodMonth = periodDate.slice(0, 7);
+      const mode = String(req.body?.mode || 'append').trim().toLowerCase();
+      if (mode !== 'append' && mode !== 'replace') {
+        return res.status(400).json({ success: false, error: 'Mode upload harus Tambah Data atau Timpa Data.' });
+      }
+      const rawRows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+      if (rawRows.length === 0) {
+        return res.status(400).json({ success: false, error: 'Data faktur yang diunggah tidak boleh kosong.' });
+      }
+      if (rawRows.length > 5000) {
+        return res.status(400).json({ success: false, error: 'Maksimal 5.000 baris data per unggahan.' });
+      }
+
+      const todayWib = getTodayWibDateServer();
+      const uploadedBy = String(req.authUser?.full_name || req.authUser?.email || 'Tim Keuangan').trim().slice(0, 150);
+      const dedupByInvoice = new Map<string, any>();
+
+      for (let i = 0; i < rawRows.length; i++) {
+        const item = rawRows[i];
+        if (!item || typeof item !== 'object') continue;
+        const noFaktur = String(item.noFaktur || item.no_faktur || '').trim().slice(0, 100);
+        const namaPelanggan = String(item.namaPelanggan || item.nama_pelanggan || '').trim().slice(0, 200);
+        if (!noFaktur || !namaPelanggan) continue;
+
+        const tglFaktur = toCleanIsoDateOrNull(item.tglFaktur || item.tgl_faktur);
+        const { netDays, netCategory } = mapNetDaysCategory(item.netDays ?? item.net_days ?? item.netCategory);
+        const jatuhTempo = toCleanIsoDateOrNull(item.jatuhTempo || item.jatuh_tempo);
+        const totalFaktur = Number(Number(item.totalFaktur ?? item.total_faktur ?? 0).toFixed(2)) || 0;
+        const jumlahPembayaran = Number(Number(item.jumlahPembayaran ?? item.jumlah_pembayaran ?? 0).toFixed(2)) || 0;
+        const tglTerimaPayment = toCleanIsoDateOrNull(item.tglTerimaPayment || item.tgl_terima_payment);
+
+        // Hitung Umur Jatuh Tempo (Hari) & Status sesuai rumus Excel
+        const compareDate = jumlahPembayaran > 0 && tglTerimaPayment ? tglTerimaPayment : todayWib;
+        const umurJtHari = jatuhTempo ? diffDaysBetweenIso(compareDate, jatuhTempo) : 0;
+        let statusFaktur = 'SESUAI';
+        if (jumlahPembayaran <= 0 || !tglTerimaPayment) {
+          statusFaktur = 'BELUM / MACET';
+        } else if (umurJtHari < 0) {
+          statusFaktur = 'SEBELUM';
+        } else if (umurJtHari === 0) {
+          statusFaktur = 'SESUAI';
+        } else {
+          statusFaktur = 'SETELAH';
+        }
+
+        const safeId = `ov-${periodMonth.replace(/-/g, '')}-${noFaktur.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48)}-${i}`
+          .slice(0, 128);
+        dedupByInvoice.set(noFaktur, {
+          id: safeId,
+          periodDate,
+          periodMonth,
+          namaPelanggan,
+          noFaktur,
+          tglFaktur,
+          netDays,
+          netCategory,
+          jatuhTempo,
+          totalFaktur,
+          jumlahPembayaran,
+          tglTerimaPayment,
+          umurJtHari,
+          statusFaktur,
+          uploadedBy
+        });
+      }
+
+      const cleanRows = Array.from(dedupByInvoice.values());
+      if (cleanRows.length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'Tidak ada baris valid dengan No. Faktur dan Nama Pelanggan.'
+        });
+      }
+
+      if (await ensureFinanceReceivablesTables()) {
+        if (mode === 'replace') {
+          await mysqlQuery(`DELETE FROM overdue_receivables WHERE period_month = ?`, [periodMonth]);
+        }
+        const chunkSize = 150;
+        for (let offset = 0; offset < cleanRows.length; offset += chunkSize) {
+          const chunk = cleanRows.slice(offset, offset + chunkSize);
+          const placeholders = chunk.map(() => `(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).join(', ');
+          const params: any[] = [];
+          for (const r of chunk) {
+            params.push(
+              r.id,
+              r.periodDate,
+              r.periodMonth,
+              r.namaPelanggan,
+              r.noFaktur,
+              r.tglFaktur,
+              r.netDays,
+              r.netCategory,
+              r.jatuhTempo,
+              r.totalFaktur,
+              r.jumlahPembayaran,
+              r.tglTerimaPayment,
+              r.umurJtHari,
+              r.statusFaktur,
+              r.uploadedBy
+            );
+          }
+          await mysqlQuery(
+            `INSERT INTO overdue_receivables
+              (id, period_date, period_month, nama_pelanggan, no_faktur, tgl_faktur,
+               net_days, net_category, jatuh_tempo, total_faktur, jumlah_pembayaran,
+               tgl_terima_payment, umur_jt_hari, status_faktur, uploaded_by)
+             VALUES ${placeholders}
+             ON DUPLICATE KEY UPDATE
+               period_date = VALUES(period_date),
+               nama_pelanggan = VALUES(nama_pelanggan),
+               tgl_faktur = VALUES(tgl_faktur),
+               net_days = VALUES(net_days),
+               net_category = VALUES(net_category),
+               jatuh_tempo = VALUES(jatuh_tempo),
+               total_faktur = VALUES(total_faktur),
+               jumlah_pembayaran = VALUES(jumlah_pembayaran),
+               tgl_terima_payment = VALUES(tgl_terima_payment),
+               umur_jt_hari = VALUES(umur_jt_hari),
+               status_faktur = VALUES(status_faktur),
+               uploaded_by = VALUES(uploaded_by)`,
+            params
+          );
+        }
+      } else {
+        if (mode === 'replace') {
+          inMemoryOverdueReceivables = inMemoryOverdueReceivables.filter(r => r.periodMonth !== periodMonth);
+        }
+        const incomingKeys = new Set(cleanRows.map(r => `${r.periodMonth}::${r.noFaktur}`));
+        inMemoryOverdueReceivables = [
+          ...cleanRows,
+          ...inMemoryOverdueReceivables.filter(r => !incomingKeys.has(`${r.periodMonth}::${r.noFaktur}`))
+        ];
+        writePersistentAppState('finance_overdue_receivables_v1', inMemoryOverdueReceivables);
+      }
+
+      return res.json({
+        success: true,
+        importedCount: cleanRows.length,
+        periodDate,
+        periodMonth,
+        mode
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: err?.message || 'Gagal mengimpor data analisa Piutang Macet.'
+      });
+    }
+  });
+
+  app.delete('/api/finance/overdue-receivables/:id', requireFinanceWriteAccess, async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      if (!id) return res.status(400).json({ success: false, error: 'ID data wajib diisi.' });
+      if (await ensureFinanceReceivablesTables()) {
+        await mysqlQuery(`DELETE FROM overdue_receivables WHERE id = ?`, [id]);
+      } else {
+        inMemoryOverdueReceivables = inMemoryOverdueReceivables.filter(r => r.id !== id);
+        writePersistentAppState('finance_overdue_receivables_v1', inMemoryOverdueReceivables);
+      }
+      return res.json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'Gagal menghapus baris data.' });
+    }
+  });
+
+  app.delete('/api/finance/overdue-receivables', requireFinanceWriteAccess, async (req, res) => {
+    try {
+      const periodMonth = String(req.query?.periodMonth || '').trim().slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(periodMonth)) {
+        return res.status(400).json({ success: false, error: 'Parameter periodMonth (YYYY-MM) wajib diisi.' });
+      }
+      if (await ensureFinanceReceivablesTables()) {
+        await mysqlQuery(`DELETE FROM overdue_receivables WHERE period_month = ?`, [periodMonth]);
+      } else {
+        inMemoryOverdueReceivables = inMemoryOverdueReceivables.filter(r => r.periodMonth !== periodMonth);
+        writePersistentAppState('finance_overdue_receivables_v1', inMemoryOverdueReceivables);
+      }
+      return res.json({ success: true, periodMonth });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'Gagal menghapus data periode.' });
     }
   });
 

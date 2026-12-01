@@ -252,6 +252,7 @@ export const getDefaultPermissionsForRole = (role: UserRole | string): UserPermi
         purchasing_kartu_stok: isAll || isPurchasing ? 'full_access' : 'none',
         purchasing_stock_overview: isAll || isPurchasing ? 'full_access' : 'none',
         purchasing_stock_forecast: isAll || isPurchasing ? 'full_access' : 'none',
+        purchasing_muat_validation: isAll || isPurchasing ? 'full_access' : 'none',
         // Legacy keys
         permintaan_pembelian: isAll || isPurchasing ? 'full_access' : 'none',
         po_vendor: isAll || isPurchasing ? 'full_access' : 'none',
@@ -266,6 +267,8 @@ export const getDefaultPermissionsForRole = (role: UserRole | string): UserPermi
         finance_customer_mapping: isAll || isFinance ? 'full_access' : 'none',
         finance_validasi_form_kirim: isAll || isFinance ? 'full_access' : 'none',
         finance_billing_app: isAll || isFinance ? 'full_access' : 'none',
+        finance_unpaid_invoices: isAll || isFinance ? 'full_access' : 'none',
+        finance_overdue_receivables: isAll || isFinance ? 'full_access' : 'none',
         // Legacy keys
         kas_bank: isAll || isFinance ? 'full_access' : 'none',
         faktur_pajak: isAll || isFinance ? 'full_access' : 'none',
@@ -419,11 +422,14 @@ const TAB_TO_MODULE_MAP: Record<string, { moduleId: string; subMenuId?: string }
   purchasing_kartu_stok: { moduleId: 'purchasing', subMenuId: 'purchasing_kartu_stok' },
   purchasing_stock_overview: { moduleId: 'purchasing', subMenuId: 'purchasing_stock_overview' },
   purchasing_stock_forecast: { moduleId: 'purchasing', subMenuId: 'purchasing_stock_forecast' },
+  purchasing_muat_validation: { moduleId: 'purchasing', subMenuId: 'purchasing_muat_validation' },
   finance_overview: { moduleId: 'finance_tax', subMenuId: 'finance_overview' },
   finance_dashboard: { moduleId: 'finance_tax', subMenuId: 'finance_dashboard' },
   finance_customer_mapping: { moduleId: 'finance_tax', subMenuId: 'finance_customer_mapping' },
   finance_validasi_form_kirim: { moduleId: 'finance_tax', subMenuId: 'finance_validasi_form_kirim' },
   finance_billing_app: { moduleId: 'finance_tax', subMenuId: 'finance_billing_app' },
+  finance_unpaid_invoices: { moduleId: 'finance_tax', subMenuId: 'finance_unpaid_invoices' },
+  finance_overdue_receivables: { moduleId: 'finance_tax', subMenuId: 'finance_overdue_receivables' },
   hr_dashboard: { moduleId: 'hr', subMenuId: 'hr_dashboard' },
   ga_security: { moduleId: 'hr', subMenuId: 'ga_security' },
   ga_hk: { moduleId: 'hr', subMenuId: 'ga_security' },
@@ -485,11 +491,14 @@ export const LEGACY_SUBMENU_KEY_MAP: Record<string, string[]> = {
   purchasing_kartu_stok: ['purchasing_stok_opname', 'permintaan_pembelian', 'po_vendor', 'purchasing_dashboard', 'warehouse_opname'],
   purchasing_stock_overview: ['po_vendor'],
   purchasing_stock_forecast: ['po_vendor'],
+  purchasing_muat_validation: ['purchasing_dashboard', 'permintaan_pembelian'],
   finance_overview: ['finance_dashboard', 'kas_bank', 'faktur_pajak'],
   finance_dashboard: ['kas_bank', 'faktur_pajak'],
   finance_customer_mapping: ['finance_dashboard', 'kas_bank', 'faktur_pajak'],
   finance_validasi_form_kirim: ['finance_dashboard', 'kas_bank', 'faktur_pajak'],
   finance_billing_app: ['finance_dashboard', 'kas_bank', 'faktur_pajak'],
+  finance_unpaid_invoices: ['finance_dashboard', 'kas_bank', 'faktur_pajak'],
+  finance_overdue_receivables: ['finance_dashboard', 'kas_bank', 'faktur_pajak'],
   hr_dashboard: ['hr_data_karyawan'],
   ga_security: ['ga_hk', 'ga_aset'],
   ga_hk: ['ga_security'],
@@ -587,7 +596,8 @@ export const CANONICAL_SIDEBAR_MODULES: CanonicalModuleDef[] = [
       { id: 'purchasing_stok_opname', name: 'Stok Opname' },
       { id: 'purchasing_kartu_stok', name: 'Kartu Stok' },
       { id: 'purchasing_stock_overview', name: 'Ringkasan Stok Bahan' },
-      { id: 'purchasing_stock_forecast', name: 'Prediksi Kebutuhan Stok' }
+      { id: 'purchasing_stock_forecast', name: 'Prediksi Kebutuhan Stok' },
+      { id: 'purchasing_muat_validation', name: 'Validasi Barang Salah Muat & Retur' }
     ]
   },
   {
@@ -617,7 +627,9 @@ export const CANONICAL_SIDEBAR_MODULES: CanonicalModuleDef[] = [
       { id: 'finance_dashboard', name: 'Finance & Tagihan Pelanggan' },
       { id: 'finance_customer_mapping', name: 'Mapping Master Pelanggan' },
       { id: 'finance_validasi_form_kirim', name: 'Validasi Form Kirim' },
-      { id: 'finance_billing_app', name: 'Aplikasi Penagihan Pelanggan (Mobile)' }
+      { id: 'finance_billing_app', name: 'Aplikasi Penagihan Pelanggan (Mobile)' },
+      { id: 'finance_unpaid_invoices', name: 'Faktur Belum Lunas' },
+      { id: 'finance_overdue_receivables', name: 'Piutang Macet' }
     ]
   },
   {

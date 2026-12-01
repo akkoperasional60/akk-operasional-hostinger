@@ -22,7 +22,9 @@ import {
   Package,
   Calendar,
   Navigation,
-  Loader2
+  Loader2,
+  ClipboardCheck,
+  Receipt
 } from 'lucide-react';
 import {
   driverReportService,
@@ -39,6 +41,9 @@ import { listenCrewChanged } from '../crew/crewApi';
 
 type IssueCategoryFilter = 'all' | 'salah_muat' | 'lebih_muat' | 'kurang_muat' | 'retur';
 type ValidationStatusFilter = 'all' | 'pending' | 'verified' | 'follow_up' | 'resolved';
+type PurchasingStatusFilter = 'all' | 'pending' | 'validated';
+type PurchasingReturnType = 'Barang Toko' | 'Barang Rusak' | 'Minta Ganti';
+type ReturnTypeFilter = 'all' | PurchasingReturnType;
 
 interface MuatReturValidationTabProps {
   embeddedInLogistics?: boolean;
@@ -51,6 +56,47 @@ const DISCREPANCY_CATEGORIES = new Set<string>([
   'kurang_muat',
   'retur'
 ]);
+
+const PURCHASING_RETURN_OPTIONS: Array<{
+  value: PurchasingReturnType;
+  label: string;
+  description: string;
+  badgeCls: string;
+}> = [
+  {
+    value: 'Barang Toko',
+    label: 'Barang Toko',
+    description: 'Barang dikembalikan & masuk ke stok retur toko.',
+    badgeCls: 'bg-emerald-50 text-emerald-700 border-emerald-200'
+  },
+  {
+    value: 'Barang Rusak',
+    label: 'Barang Rusak',
+    description: 'Barang rusak atau cacat saat pengiriman/gudang.',
+    badgeCls: 'bg-rose-50 text-rose-700 border-rose-200'
+  },
+  {
+    value: 'Minta Ganti',
+    label: 'Minta Ganti',
+    description: 'Barang diajukan penggantian atau tukar ke supplier.',
+    badgeCls: 'bg-blue-50 text-blue-700 border-blue-200'
+  }
+];
+
+const isPurchasingValidated = (rep: DriverHelperReport): boolean =>
+  rep.purchasingValidationStatus === 'validated' ||
+  Boolean(rep.returnInvoiceNumber && rep.returnInvoiceNumber.trim());
+
+const getPurchasingReturnMeta = (returnType?: string) => {
+  const matched = PURCHASING_RETURN_OPTIONS.find(o => o.value === returnType);
+  if (matched) return matched;
+  return {
+    value: (returnType || 'Barang Toko') as PurchasingReturnType,
+    label: returnType || 'Barang Toko',
+    description: '',
+    badgeCls: 'bg-slate-100 text-slate-700 border-slate-200'
+  };
+};
 
 const getTodayWibIso = (): string => {
   try {
@@ -76,6 +122,22 @@ const formatReadableWibDate = (isoDate: string): string => {
     month: 'short',
     year: 'numeric'
   });
+};
+
+const formatWibTimestamp = (iso?: string): string => {
+  if (!iso) return '';
+  const dt = new Date(iso);
+  if (isNaN(dt.getTime())) return '';
+  return (
+    dt.toLocaleString('id-ID', {
+      timeZone: 'Asia/Jakarta',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    }) + ' WIB'
+  );
 };
 
 const getCategoryMeta = (cat: DriverHelperReport['category']) => {
@@ -108,38 +170,44 @@ const getCategoryMeta = (cat: DriverHelperReport['category']) => {
 };
 
 const getValidationStatusMeta = (rep: DriverHelperReport) => {
-  if (rep.status === 'pending' || rep.validationDecision === 'pending') {
+  const validatorTag = rep.validatedBy ? ` (${rep.validatedBy})` : '';
+  if (rep.validationDecision === 'approved') {
     return {
-      label: 'Menunggu Validasi',
-      badgeCls: 'bg-amber-50 text-amber-800 border-amber-200',
-      icon: <Clock className="w-3.5 h-3.5" />
+      label: `Disetujui Admin Penjualan${validatorTag}`,
+      shortLabel: 'Disetujui / Valid',
+      badgeCls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      icon: <CheckCircle2 className="w-3.5 h-3.5" />
     };
   }
-  if (rep.validationDecision === 'rejected' || rep.status === 'resolved') {
-    if (rep.validationDecision === 'approved') {
-      return {
-        label: 'Disetujui / Valid',
-        badgeCls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-        icon: <CheckCircle2 className="w-3.5 h-3.5" />
-      };
-    }
+  if (rep.validationDecision === 'follow_up' || rep.status === 'follow_up') {
     return {
-      label: 'Ditolak / Tidak Sesuai',
-      badgeCls: 'bg-rose-50 text-rose-700 border-rose-200',
-      icon: <XCircle className="w-3.5 h-3.5" />
-    };
-  }
-  if (rep.status === 'follow_up' || rep.validationDecision === 'follow_up') {
-    return {
-      label: 'Perlu Tindak Lanjut',
+      label: `Perlu Tindak Lanjut${validatorTag}`,
+      shortLabel: 'Perlu Tindak Lanjut',
       badgeCls: 'bg-blue-50 text-blue-700 border-blue-200',
       icon: <AlertTriangle className="w-3.5 h-3.5" />
     };
   }
+  if (rep.validationDecision === 'rejected' || rep.status === 'resolved') {
+    return {
+      label: `Ditolak Admin Penjualan${validatorTag}`,
+      shortLabel: 'Ditolak / Tidak Sesuai',
+      badgeCls: 'bg-rose-50 text-rose-700 border-rose-200',
+      icon: <XCircle className="w-3.5 h-3.5" />
+    };
+  }
+  if (rep.status === 'verified') {
+    return {
+      label: `Disetujui Admin Penjualan${validatorTag}`,
+      shortLabel: 'Disetujui / Valid',
+      badgeCls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      icon: <CheckCircle2 className="w-3.5 h-3.5" />
+    };
+  }
   return {
-    label: 'Disetujui / Valid',
-    badgeCls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-    icon: <CheckCircle2 className="w-3.5 h-3.5" />
+    label: 'Menunggu Admin Penjualan',
+    shortLabel: 'Menunggu Validasi',
+    badgeCls: 'bg-amber-50 text-amber-800 border-amber-200',
+    icon: <Clock className="w-3.5 h-3.5" />
   };
 };
 
@@ -163,9 +231,11 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
     return branches.find(b => b.id === selectedBranchId)?.name || 'Semua Cabang';
   }, [selectedBranchId, branches]);
 
-  // Filters — Default Tanggal Hari Ini (WIB YYYY-MM-DD)
+  // Filters — Default Tanggal Hari Ini (WIB YYYY-MM-DD) & Semua Status agar data tervalidasi tetap tampil
   const [categoryFilter, setCategoryFilter] = useState<IssueCategoryFilter>('all');
   const [statusFilter, setStatusFilter] = useState<ValidationStatusFilter>('all');
+  const [purchasingStatusFilter, setPurchasingStatusFilter] = useState<PurchasingStatusFilter>('all');
+  const [returnTypeFilter, setReturnTypeFilter] = useState<ReturnTypeFilter>('all');
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayWibIso());
   const [searchQuery, setSearchQuery] = useState<string>('');
 
@@ -174,11 +244,20 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
   const [photoModalIndex, setPhotoModalIndex] = useState<number>(0);
   const [isLoadingModalPhoto, setIsLoadingModalPhoto] = useState<boolean>(false);
 
-  // Validation Modal
+  // Sales Validation Modal
   const [validateModalReport, setValidateModalReport] = useState<DriverHelperReport | null>(null);
   const [decisionInput, setDecisionInput] = useState<'approved' | 'follow_up' | 'rejected'>('approved');
   const [validationNoteInput, setValidationNoteInput] = useState<string>('');
   const [gpsStatusInput, setGpsStatusInput] = useState<'valid' | 'mismatch'>('valid');
+  const [isSubmittingSales, setIsSubmittingSales] = useState<boolean>(false);
+
+  // Purchasing Validation Modal
+  const [purchasingModalReport, setPurchasingModalReport] = useState<DriverHelperReport | null>(null);
+  const [purchasingReturnTypeInput, setPurchasingReturnTypeInput] = useState<PurchasingReturnType>('Barang Toko');
+  const [returnInvoiceInput, setReturnInvoiceInput] = useState<string>('');
+  const [purchasingNotesInput, setPurchasingNotesInput] = useState<string>('');
+  const [purchasingFormError, setPurchasingFormError] = useState<string | null>(null);
+  const [isSubmittingPurchasing, setIsSubmittingPurchasing] = useState<boolean>(false);
 
   // GPS Validation & Map Modal
   const [gpsModalReport, setGpsModalReport] = useState<DriverHelperReport | null>(null);
@@ -195,11 +274,23 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
   const isSuperAdmin = normalizedRole === 'superadmin';
   const isSpvLogistik = normalizedRole === 'spvlogistik' || normalizedRole === 'dispatcher';
   const isSpvOperasional = normalizedRole === 'operasional' || normalizedRole === 'spvoperasional';
+  const isSalesRole =
+    normalizedRole === 'salesadmin' ||
+    normalizedRole === 'spvsalesadmin' ||
+    isSpvLogistik ||
+    isSpvOperasional;
+  const isPurchasingRole =
+    normalizedRole === 'purchasingadmin' ||
+    normalizedRole === 'spvpurchasingadmin' ||
+    normalizedRole === 'admpembelian' ||
+    normalizedRole === 'spvpembelian';
   const isWarehouseRole =
     Boolean(warehouseOnlyMode) ||
     normalizedRole === 'warehouseadmin' ||
     normalizedRole === 'koordinatorgudang' ||
     normalizedRole === 'gudang';
+  const canValidateSales = !isWarehouseRole && (isSuperAdmin || isSalesRole);
+  const canValidatePurchasing = !isWarehouseRole && (isSuperAdmin || isPurchasingRole);
   const canViewGpsValidation = !isWarehouseRole && (isSuperAdmin || isSpvLogistik || isSpvOperasional);
   const roleGpsBadgeLabel = isSuperAdmin
     ? 'Super Admin'
@@ -434,6 +525,8 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
     return {
       total: branchScopedReports.length,
       pending: branchScopedReports.filter(r => r.status === 'pending').length,
+      purchasingPending: branchScopedReports.filter(r => !isPurchasingValidated(r)).length,
+      purchasingValidated: branchScopedReports.filter(r => isPurchasingValidated(r)).length,
       salahMuat: branchScopedReports.filter(r => r.category === 'salah_muat').length,
       lebihMuat: branchScopedReports.filter(r => r.category === 'lebih_muat').length,
       kurangMuat: branchScopedReports.filter(r => r.category === 'kurang_muat').length,
@@ -446,6 +539,14 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
     return branchScopedReports.filter(rep => {
       if (categoryFilter !== 'all' && rep.category !== categoryFilter) return false;
       if (statusFilter !== 'all' && rep.status !== statusFilter) return false;
+      if (purchasingStatusFilter !== 'all') {
+        const validatedByPurch = isPurchasingValidated(rep);
+        if (purchasingStatusFilter === 'validated' && !validatedByPurch) return false;
+        if (purchasingStatusFilter === 'pending' && validatedByPurch) return false;
+      }
+      if (returnTypeFilter !== 'all' && rep.purchasingReturnType !== returnTypeFilter) {
+        return false;
+      }
       if (q) {
         const hayFields = isWarehouseRole
           ? [rep.issueItemName, rep.issueQty, getCategoryMeta(rep.category).label]
@@ -462,7 +563,11 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
               rep.invoiceNumber,
               extractCleanIssueNote(rep),
               rep.validationNote,
-              rep.validatedBy
+              rep.validatedBy,
+              rep.returnInvoiceNumber,
+              rep.purchasingReturnType,
+              rep.purchasingValidatedBy,
+              rep.purchasingNotes
             ];
         const hay = hayFields
           .filter(Boolean)
@@ -472,7 +577,17 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
       }
       return true;
     });
-  }, [branchScopedReports, categoryFilter, statusFilter, searchQuery, fleets, schedules, isWarehouseRole]);
+  }, [
+    branchScopedReports,
+    categoryFilter,
+    statusFilter,
+    purchasingStatusFilter,
+    returnTypeFilter,
+    searchQuery,
+    fleets,
+    schedules,
+    isWarehouseRole
+  ]);
 
   const getResolvedReportGps = (rep: DriverHelperReport) => {
     return resolvePreciseCustomerGps({
@@ -551,36 +666,84 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
     setGpsModalNote('');
   };
 
-  const handleConfirmValidation = () => {
-    if (!validateModalReport || isWarehouseRole) return;
-    const validatorName =
-      currentUser?.fullName ||
-      (isSuperAdmin
-        ? 'Super Admin'
-        : isSpvOperasional
-        ? 'SPV Operasional'
-        : isSpvLogistik
-        ? 'SPV Logistik'
-        : 'Admin Penjualan');
-    const updated = driverReportService.validateItemIssueReport({
-      id: validateModalReport.id,
-      decision: decisionInput,
-      note: validationNoteInput,
-      validatedBy: validatorName,
-      gpsValidationStatus: canViewGpsValidation ? gpsStatusInput : undefined
-    });
-    if (updated) {
+  const openPurchasingModal = (rep: DriverHelperReport) => {
+    setPurchasingModalReport(rep);
+    const existingType = rep.purchasingReturnType;
+    setPurchasingReturnTypeInput(
+      existingType === 'Barang Rusak' || existingType === 'Minta Ganti' || existingType === 'Barang Toko'
+        ? existingType
+        : 'Barang Toko'
+    );
+    setReturnInvoiceInput(rep.returnInvoiceNumber || '');
+    setPurchasingNotesInput(rep.purchasingNotes || '');
+    setPurchasingFormError(null);
+  };
+
+  const handleConfirmValidation = async () => {
+    if (!validateModalReport || !canValidateSales || isSubmittingSales) return;
+    setIsSubmittingSales(true);
+    try {
+      const updated = await driverReportService.validateSalesItemIssueAsync({
+        id: validateModalReport.id,
+        decision: decisionInput,
+        note: validationNoteInput,
+        gpsValidationStatus: canViewGpsValidation ? gpsStatusInput : undefined,
+        reportSnapshot: validateModalReport
+      });
       setReports(prev => prev.map(r => (r.id === updated.id ? { ...r, ...updated } : r)));
       void fetchDiscrepancies(selectedDate, false);
       const catLabel = getCategoryMeta(validateModalReport.category).label;
       addNotification(
         'delivery',
         `Validasi ${catLabel} Tersimpan`,
-        `Laporan ${validateModalReport.driverName} (${validateModalReport.issueItemName || catLabel}) telah divalidasi oleh ${validatorName}.`
+        `Laporan ${validateModalReport.driverName} (${validateModalReport.issueItemName || catLabel}) telah divalidasi oleh ${updated.validatedBy || 'Admin Penjualan'}.`
       );
+      setValidateModalReport(null);
+      setValidationNoteInput('');
+    } catch (err: any) {
+      addNotification(
+        'sla_warning',
+        'Gagal Menyimpan Validasi Penjualan',
+        err?.message || 'Terjadi kendala saat menyimpan hasil validasi Admin Penjualan.'
+      );
+    } finally {
+      setIsSubmittingSales(false);
     }
-    setValidateModalReport(null);
-    setValidationNoteInput('');
+  };
+
+  const handleConfirmPurchasingValidation = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!purchasingModalReport || !canValidatePurchasing || isSubmittingPurchasing) return;
+    const cleanInvoice = returnInvoiceInput.trim();
+    if (!cleanInvoice) {
+      setPurchasingFormError('No. Faktur Retur wajib diisi secara manual sebelum menyimpan.');
+      return;
+    }
+    setPurchasingFormError(null);
+    setIsSubmittingPurchasing(true);
+    try {
+      const updated = await driverReportService.validatePurchasingItemIssueAsync({
+        id: purchasingModalReport.id,
+        purchasingReturnType: purchasingReturnTypeInput,
+        returnInvoiceNumber: cleanInvoice,
+        purchasingNotes: purchasingNotesInput.trim(),
+        reportSnapshot: purchasingModalReport
+      });
+      setReports(prev => prev.map(r => (r.id === updated.id ? { ...r, ...updated } : r)));
+      void fetchDiscrepancies(selectedDate, false);
+      addNotification(
+        'delivery',
+        'Validasi Pembelian Tersimpan',
+        `${purchasingReturnTypeInput} • No. Faktur Retur: ${cleanInvoice} berhasil disimpan oleh ${updated.purchasingValidatedBy || 'Adm Pembelian'}.`
+      );
+      setPurchasingModalReport(null);
+      setReturnInvoiceInput('');
+      setPurchasingNotesInput('');
+    } catch (err: any) {
+      setPurchasingFormError(err?.message || 'Gagal menyimpan validasi Pembelian ke server.');
+    } finally {
+      setIsSubmittingPurchasing(false);
+    }
   };
 
   const handleConfirmDelete = () => {
@@ -643,9 +806,14 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
       'Jumlah / Qty',
       ...(canViewGpsValidation ? ['Koordinat GPS', 'Status Validasi GPS', 'Validator GPS'] : []),
       'Keterangan',
-      'Status Validasi',
-      'Divalidasi Oleh',
-      'Catatan Validasi'
+      'Status Validasi Penjualan',
+      'Divalidasi Oleh (Penjualan)',
+      'Catatan Validasi Penjualan',
+      'Status Validasi Pembelian',
+      'Jenis Retur Pembelian',
+      'No. Faktur Retur',
+      'Divalidasi Oleh (Pembelian)',
+      'Catatan Pembelian'
     ];
     const rows = filteredReports.map(r => {
       const catMeta = getCategoryMeta(r.category);
@@ -684,9 +852,14 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
             ]
           : []),
         esc(extractCleanIssueNote(r)),
-        esc(stMeta.label),
+        esc(stMeta.shortLabel),
         esc(r.validatedBy),
-        esc(r.validationNote)
+        esc(r.validationNote),
+        esc(isPurchasingValidated(r) ? 'Tervalidasi Pembelian' : 'Menunggu Validasi Pembelian'),
+        esc(r.purchasingReturnType),
+        esc(r.returnInvoiceNumber),
+        esc(r.purchasingValidatedBy),
+        esc(r.purchasingNotes)
       ].join(',');
     });
     const csvContent =
@@ -769,22 +942,40 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
       </div>
 
       {/* KPI Summary Cards (Flat Clean Seragam) */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-3">
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <span className="text-xs font-semibold text-slate-500 block">
             Total Laporan
           </span>
-          <div className="text-2xl sm:text-3xl font-bold text-slate-900 font-mono tabular-nums mt-1.5 leading-none">
+          <div className="text-2xl font-bold text-slate-900 font-mono tabular-nums mt-1.5 leading-none">
             {summary.total}
           </div>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <span className="text-xs font-semibold text-amber-700 block">
-            Menunggu Validasi
+            Menunggu Penjualan
           </span>
-          <div className="text-2xl sm:text-3xl font-bold text-amber-600 font-mono tabular-nums mt-1.5 leading-none">
+          <div className="text-2xl font-bold text-amber-600 font-mono tabular-nums mt-1.5 leading-none">
             {summary.pending}
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
+          <span className="text-xs font-semibold text-blue-600 block">
+            Menunggu Pembelian
+          </span>
+          <div className="text-2xl font-bold text-blue-600 font-mono tabular-nums mt-1.5 leading-none">
+            {summary.purchasingPending}
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
+          <span className="text-xs font-semibold text-emerald-700 block">
+            Tervalidasi Pembelian
+          </span>
+          <div className="text-2xl font-bold text-emerald-600 font-mono tabular-nums mt-1.5 leading-none">
+            {summary.purchasingValidated}
           </div>
         </div>
 
@@ -792,7 +983,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
           <span className="text-xs font-semibold text-rose-700 block">
             Salah Muat
           </span>
-          <div className="text-2xl sm:text-3xl font-bold text-rose-600 font-mono tabular-nums mt-1.5 leading-none">
+          <div className="text-2xl font-bold text-rose-600 font-mono tabular-nums mt-1.5 leading-none">
             {summary.salahMuat}
           </div>
         </div>
@@ -801,7 +992,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
           <span className="text-xs font-semibold text-slate-600 block">
             Lebih Muat
           </span>
-          <div className="text-2xl sm:text-3xl font-bold text-slate-900 font-mono tabular-nums mt-1.5 leading-none">
+          <div className="text-2xl font-bold text-slate-900 font-mono tabular-nums mt-1.5 leading-none">
             {summary.lebihMuat}
           </div>
         </div>
@@ -810,23 +1001,23 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
           <span className="text-xs font-semibold text-slate-600 block">
             Kurang Muat
           </span>
-          <div className="text-2xl sm:text-3xl font-bold text-slate-900 font-mono tabular-nums mt-1.5 leading-none">
+          <div className="text-2xl font-bold text-slate-900 font-mono tabular-nums mt-1.5 leading-none">
             {summary.kurangMuat}
           </div>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <span className="text-xs font-semibold text-blue-600 block">
+          <span className="text-xs font-semibold text-slate-600 block">
             Barang Retur
           </span>
-          <div className="text-2xl sm:text-3xl font-bold text-blue-600 font-mono tabular-nums mt-1.5 leading-none">
+          <div className="text-2xl font-bold text-slate-900 font-mono tabular-nums mt-1.5 leading-none">
             {summary.retur}
           </div>
         </div>
       </div>
 
-      {/* Filters Toolbar (Flat Border Seragam + Pintasan Hari Ini / Semua Tanggal) */}
-      <div className="bg-white border border-slate-200 rounded-xl p-3">
+      {/* Filters Toolbar (Flat Border Seragam + Pintasan Hari Ini / Semua Tanggal + Filter Pembelian) */}
+      <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-2.5">
         <div className="flex flex-col xl:flex-row xl:items-center gap-2.5">
           <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
@@ -837,39 +1028,13 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
               placeholder={
                 isWarehouseRole
                   ? 'Cari nama item barang atau kuantiti...'
-                  : 'Cari driver/helper, barang, toko, no. faktur/SO, atau inisial armada...'
+                  : 'Cari driver/helper, barang, toko, no. faktur/SO, no. faktur retur, atau armada...'
               }
               className="w-full h-10 pl-10 pr-4 rounded-lg bg-slate-50 border border-slate-200 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white"
             />
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <select
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value as IssueCategoryFilter)}
-              aria-label="Filter Kategori Barang"
-              className="h-10 px-3 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:border-blue-600 cursor-pointer"
-            >
-              <option value="all">Semua Kategori</option>
-              <option value="salah_muat">Salah Muat</option>
-              <option value="lebih_muat">Lebih Muat</option>
-              <option value="kurang_muat">Kurang Muat</option>
-              <option value="retur">Barang Retur</option>
-            </select>
-
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as ValidationStatusFilter)}
-              aria-label="Filter Status Validasi"
-              className="h-10 px-3 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:border-blue-600 cursor-pointer"
-            >
-              <option value="all">Semua Status</option>
-              <option value="pending">Menunggu Validasi</option>
-              <option value="verified">Disetujui / Valid</option>
-              <option value="follow_up">Tindak Lanjut</option>
-              <option value="resolved">Ditolak</option>
-            </select>
-
             <div className="relative flex items-center">
               <Calendar className="w-4 h-4 absolute left-3 text-blue-600 pointer-events-none" />
               <input
@@ -904,23 +1069,83 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
             >
               Semua Tanggal
             </button>
+          </div>
+        </div>
 
-            {(selectedDate !== todayWibIso || categoryFilter !== 'all' || statusFilter !== 'all' || searchQuery) && (
+        {!isWarehouseRole && (
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value as IssueCategoryFilter)}
+              aria-label="Filter Kategori Barang"
+              className="h-9 px-3 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:border-blue-600 cursor-pointer"
+            >
+              <option value="all">Semua Kategori</option>
+              <option value="salah_muat">Salah Muat</option>
+              <option value="lebih_muat">Lebih Muat</option>
+              <option value="kurang_muat">Kurang Muat</option>
+              <option value="retur">Barang Retur</option>
+            </select>
+
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as ValidationStatusFilter)}
+              aria-label="Filter Status Validasi Penjualan"
+              className="h-9 px-3 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:border-blue-600 cursor-pointer"
+            >
+              <option value="all">Semua Status</option>
+              <option value="pending">Menunggu Admin Penjualan</option>
+              <option value="verified">Disetujui Admin Penjualan</option>
+              <option value="follow_up">Perlu Tindak Lanjut</option>
+              <option value="resolved">Ditolak Admin Penjualan</option>
+            </select>
+
+            <select
+              value={purchasingStatusFilter}
+              onChange={(e) => setPurchasingStatusFilter(e.target.value as PurchasingStatusFilter)}
+              aria-label="Filter Status Pembelian"
+              className="h-9 px-3 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:border-blue-600 cursor-pointer"
+            >
+              <option value="all">Semua Status Pembelian</option>
+              <option value="pending">Menunggu Validasi Pembelian</option>
+              <option value="validated">Sudah Divalidasi Pembelian</option>
+            </select>
+
+            <select
+              value={returnTypeFilter}
+              onChange={(e) => setReturnTypeFilter(e.target.value as ReturnTypeFilter)}
+              aria-label="Filter Jenis Retur Pembelian"
+              className="h-9 px-3 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:border-blue-600 cursor-pointer"
+            >
+              <option value="all">Semua Jenis Retur</option>
+              <option value="Barang Toko">Barang Toko</option>
+              <option value="Barang Rusak">Barang Rusak</option>
+              <option value="Minta Ganti">Minta Ganti</option>
+            </select>
+
+            {(selectedDate !== todayWibIso ||
+              categoryFilter !== 'all' ||
+              statusFilter !== 'all' ||
+              purchasingStatusFilter !== 'all' ||
+              returnTypeFilter !== 'all' ||
+              searchQuery) && (
               <button
                 type="button"
                 onClick={() => {
                   setSelectedDate(todayWibIso);
                   setCategoryFilter('all');
                   setStatusFilter('all');
+                  setPurchasingStatusFilter('all');
+                  setReturnTypeFilter('all');
                   setSearchQuery('');
                 }}
-                className="h-10 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs sm:text-sm font-semibold text-slate-700 cursor-pointer transition"
+                className="h-9 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs sm:text-sm font-semibold text-slate-700 cursor-pointer transition"
               >
                 Reset
               </button>
             )}
           </div>
-        </div>
+        )}
       </div>
 
       {loadError && (
@@ -1050,6 +1275,25 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                       <span>{stMeta.label}</span>
                     </span>
 
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border ${
+                        isPurchasingValidated(rep)
+                          ? 'bg-blue-50 text-blue-700 border-blue-200'
+                          : 'bg-slate-100 text-slate-600 border-slate-200'
+                      }`}
+                    >
+                      {isPurchasingValidated(rep) ? (
+                        <ClipboardCheck className="w-3.5 h-3.5" />
+                      ) : (
+                        <Clock className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {isPurchasingValidated(rep)
+                          ? 'Tervalidasi Pembelian'
+                          : 'Menunggu Validasi Pembelian'}
+                      </span>
+                    </span>
+
                     {canViewGpsValidation && (
                       <span
                         className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border ${
@@ -1159,10 +1403,46 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                     )}
                     {(rep.validationNote || rep.validatedBy) && (
                       <div className="text-xs sm:text-sm text-blue-700">
-                        <strong className="mr-1.5">Hasil Validasi ({rep.validatedBy || 'Admin Penjualan'}):</strong>
+                        <strong className="mr-1.5">
+                          Hasil Validasi Admin Penjualan ({rep.validatedBy || 'Admin Penjualan'}):
+                        </strong>
                         <span className="text-slate-800 font-medium">
                           {rep.validationNote || rep.solution}
                         </span>
+                      </div>
+                    )}
+                    {isPurchasingValidated(rep) && (
+                      <div className="mt-1.5 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 flex flex-col gap-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold border ${
+                              getPurchasingReturnMeta(rep.purchasingReturnType).badgeCls
+                            }`}
+                          >
+                            {rep.purchasingReturnType || 'Barang Toko'}
+                          </span>
+                          <span className="text-xs sm:text-sm font-bold font-mono tabular-nums text-slate-900">
+                            No. Faktur Retur: {rep.returnInvoiceNumber}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-600">
+                          <strong className="text-slate-800">
+                            Validasi Pembelian ({rep.purchasingValidatedBy || 'Adm Pembelian'}):
+                          </strong>{' '}
+                          {rep.purchasingReturnType} • No. Faktur Retur:{' '}
+                          <span className="font-mono font-semibold text-slate-900">
+                            {rep.returnInvoiceNumber}
+                          </span>
+                          {rep.purchasingValidatedAt
+                            ? ` • ${formatWibTimestamp(rep.purchasingValidatedAt)}`
+                            : ''}
+                        </div>
+                        {rep.purchasingNotes && (
+                          <div className="text-xs text-slate-600">
+                            <span className="font-semibold text-slate-700">Catatan Pembelian:</span>{' '}
+                            {rep.purchasingNotes}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1216,7 +1496,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                       </button>
                     ) : null}
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       {canViewGpsValidation && (
                         <button
                           type="button"
@@ -1228,14 +1508,39 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                         </button>
                       )}
 
-                      <button
-                        type="button"
-                        onClick={() => openValidationModal(rep)}
-                        className="h-9 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 cursor-pointer transition"
-                      >
-                        <ShieldCheck className="w-4 h-4" />
-                        <span>{rep.status === 'pending' ? 'Validasi' : 'Ubah Validasi'}</span>
-                      </button>
+                      {canValidateSales && (
+                        <button
+                          type="button"
+                          onClick={() => openValidationModal(rep)}
+                          className={`h-9 px-3.5 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5 cursor-pointer transition ${
+                            rep.status === 'pending'
+                              ? 'bg-blue-600 hover:bg-blue-700 text-white'
+                              : 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200'
+                          }`}
+                        >
+                          <ShieldCheck className="w-4 h-4" />
+                          <span>{rep.status === 'pending' ? 'Validasi' : 'Ubah Validasi'}</span>
+                        </button>
+                      )}
+
+                      {canValidatePurchasing && (
+                        <button
+                          type="button"
+                          onClick={() => openPurchasingModal(rep)}
+                          className={`h-9 px-3.5 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5 cursor-pointer transition ${
+                            isPurchasingValidated(rep)
+                              ? 'bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200'
+                              : 'bg-blue-600 hover:bg-blue-700 text-white'
+                          }`}
+                        >
+                          <ClipboardCheck className="w-4 h-4" />
+                          <span>
+                            {isPurchasingValidated(rep)
+                              ? 'Ubah Validasi Pembelian'
+                              : 'Validasi Pembelian'}
+                          </span>
+                        </button>
+                      )}
 
                       {isSuperAdmin && (
                         <button
@@ -1672,19 +1977,179 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
               <button
                 type="button"
                 onClick={() => setValidateModalReport(null)}
-                className="px-4 py-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
+                disabled={isSubmittingSales}
+                className="px-4 py-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
                 Batal
               </button>
               <button
                 type="button"
-                onClick={handleConfirmValidation}
-                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                onClick={() => void handleConfirmValidation()}
+                disabled={isSubmittingSales}
+                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
-                Simpan Hasil Validasi
+                {isSubmittingSales && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{isSubmittingSales ? 'Menyimpan...' : 'Simpan Hasil Validasi'}</span>
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Purchasing Validation Modal (Adm Pembelian / SPV Pembelian / Super Admin — Flat UI) */}
+      {purchasingModalReport && canValidatePurchasing && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          onClick={() => !isSubmittingPurchasing && setPurchasingModalReport(null)}
+        >
+          <form
+            onSubmit={handleConfirmPurchasingValidation}
+            className="w-full max-w-lg bg-white border border-slate-200 rounded-xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
+                  <Receipt className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Validasi Pembelian · {getCategoryMeta(purchasingModalReport.category).label}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {purchasingModalReport.driverName} · {purchasingModalReport.issueItemName || 'Item Laporan'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPurchasingModalReport(null)}
+                disabled={isSubmittingPurchasing}
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-200 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-4">
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs space-y-1">
+                <div className="font-bold text-slate-900">
+                  {purchasingModalReport.issueItemCode ? `[${purchasingModalReport.issueItemCode}] ` : ''}
+                  {purchasingModalReport.issueItemName || '-'}{' '}
+                  {purchasingModalReport.issueQty ? `(${purchasingModalReport.issueQty})` : ''}
+                </div>
+                <div className="text-slate-600">
+                  Pelanggan: {purchasingModalReport.customerOutletName || '-'} · No. Faktur/SO:{' '}
+                  {purchasingModalReport.invoiceNumber || '-'}
+                </div>
+                {purchasingModalReport.validatedBy && (
+                  <div className="text-emerald-700 font-semibold pt-0.5">
+                    Status Penjualan: {getValidationStatusMeta(purchasingModalReport).label}
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                  1. Tindak Lanjut / Jenis Retur Pembelian *
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {PURCHASING_RETURN_OPTIONS.map(opt => {
+                    const selected = purchasingReturnTypeInput === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setPurchasingReturnTypeInput(opt.value)}
+                        className={`p-3 rounded-lg border text-left transition cursor-pointer ${
+                          selected
+                            ? 'bg-blue-600 border-blue-600 text-white'
+                            : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="text-xs font-bold flex items-center justify-between gap-1">
+                          <span>{opt.label}</span>
+                          {selected && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+                        </div>
+                        <p
+                          className={`text-[11px] mt-1 leading-snug ${
+                            selected ? 'text-blue-100' : 'text-slate-500'
+                          }`}
+                        >
+                          {opt.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="purchasing-return-invoice-input"
+                  className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block"
+                >
+                  2. No. Faktur Retur (Input Manual) *
+                </label>
+                <input
+                  id="purchasing-return-invoice-input"
+                  type="text"
+                  value={returnInvoiceInput}
+                  onChange={(e) => {
+                    setReturnInvoiceInput(e.target.value);
+                    if (purchasingFormError) setPurchasingFormError(null);
+                  }}
+                  placeholder="Contoh: FR02-1126-0145"
+                  maxLength={100}
+                  className={`w-full h-10 rounded-lg bg-white border px-3 text-sm font-mono font-semibold text-slate-900 placeholder-slate-400 focus:outline-none ${
+                    purchasingFormError
+                      ? 'border-rose-400 focus:border-rose-600'
+                      : 'border-slate-200 focus:border-blue-600'
+                  }`}
+                />
+                {purchasingFormError && (
+                  <p className="text-xs font-semibold text-rose-600">{purchasingFormError}</p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="purchasing-notes-input"
+                  className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block"
+                >
+                  3. Catatan Tambahan Pembelian (Opsional)
+                </label>
+                <textarea
+                  id="purchasing-notes-input"
+                  value={purchasingNotesInput}
+                  onChange={(e) => setPurchasingNotesInput(e.target.value)}
+                  rows={2}
+                  maxLength={1000}
+                  placeholder="Contoh: Barang sudah dicatat untuk klaim penggantian supplier minggu ini..."
+                  className="w-full rounded-lg bg-white border border-slate-200 p-3 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-600"
+                />
+              </div>
+            </div>
+
+            <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPurchasingModalReport(null)}
+                disabled={isSubmittingPurchasing}
+                className="px-4 py-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={isSubmittingPurchasing}
+                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {isSubmittingPurchasing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{isSubmittingPurchasing ? 'Menyimpan...' : 'Simpan Validasi Pembelian'}</span>
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

@@ -52,10 +52,16 @@ export const loadSalesAdminHub = () => loadOnce('SalesAdminHub', () =>
   import('../components/sales/SalesAdminHub').then(m => ({ default: m.SalesAdminHub })));
 export const loadFinanceValidasiFormKirimTab = () => loadOnce('FinanceValidasiFormKirimTab', () =>
   import('../components/sales/FormKirimSystem').then(m => ({ default: m.FinanceValidasiFormKirimTab })));
+export const loadFakturBelumLunasPage = () => loadOnce('FakturBelumLunasPage', () =>
+  import('../components/finance/FakturBelumLunasPage').then(m => ({ default: m.FakturBelumLunasPage })));
+export const loadPiutangMacetPage = () => loadOnce('PiutangMacetPage', () =>
+  import('../components/finance/PiutangMacetPage').then(m => ({ default: m.PiutangMacetPage })));
 export const loadSalesKpi = () => loadOnce('SalesKpi', () =>
   import('../components/sales/SalesKpi').then(m => ({ default: m.SalesKpi })));
 export const loadPurchasingStockAnalysis = () => loadOnce('PurchasingStockAnalysis', () =>
   import('../components/purchasing/PurchasingStockAnalysis').then(m => ({ default: m.PurchasingStockAnalysis })));
+export const loadMuatReturValidationTab = () => loadOnce('MuatReturValidationTab', () =>
+  import('../components/sales/MuatReturValidationTab').then(m => ({ default: m.MuatReturValidationTab })));
 export const loadSystemActivityLog = () => loadOnce('SystemActivityLog', () =>
   import('../components/SystemActivityLog').then(m => ({ default: m.SystemActivityLog })));
 export const loadDepartmentDashboard = () => loadOnce('DepartmentDashboard', () =>
@@ -129,6 +135,8 @@ export function getLoaderForTab(tab: NavTab): (() => Promise<any>) | null {
     case 'marketing_billing_app':
     case 'purchasing_dashboard': return loadDepartmentDashboard;
     case 'finance_validasi_form_kirim': return loadFinanceValidasiFormKirimTab;
+    case 'finance_unpaid_invoices': return loadFakturBelumLunasPage;
+    case 'finance_overdue_receivables': return loadPiutangMacetPage;
     case 'warehouse_dashboard':
     case 'warehouse_inventory':
     case 'warehouse_inbound':
@@ -143,6 +151,7 @@ export function getLoaderForTab(tab: NavTab): (() => Promise<any>) | null {
     case 'purchasing_kartu_stok': return loadWarehouseManagementSystem;
     case 'purchasing_stock_overview':
     case 'purchasing_stock_forecast': return loadPurchasingStockAnalysis;
+    case 'purchasing_muat_validation': return loadMuatReturValidationTab;
     case 'marketing_online':
     case 'marketing_offline':
     case 'marketing_to_vo_ro':

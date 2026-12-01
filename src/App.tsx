@@ -33,8 +33,11 @@ import {
   loadSupabaseSqlArchitecture,
   loadSalesAdminHub,
   loadFinanceValidasiFormKirimTab,
+  loadFakturBelumLunasPage,
+  loadPiutangMacetPage,
   loadSalesKpi,
   loadPurchasingStockAnalysis,
+  loadMuatReturValidationTab,
   loadSystemActivityLog,
   loadDepartmentDashboard,
   loadWarehouseManagementSystem,
@@ -72,8 +75,11 @@ const FleetFormCenter = lazyWithRetry(loadFleetFormCenter);
 const SupabaseSqlArchitecture = lazyWithRetry(loadSupabaseSqlArchitecture);
 const SalesAdminHub = lazyWithRetry(loadSalesAdminHub);
 const FinanceValidasiFormKirimTab = lazyWithRetry(loadFinanceValidasiFormKirimTab);
+const FakturBelumLunasPage = lazyWithRetry(loadFakturBelumLunasPage);
+const PiutangMacetPage = lazyWithRetry(loadPiutangMacetPage);
 const SalesKpi = lazyWithRetry(loadSalesKpi);
 const PurchasingStockAnalysis = lazyWithRetry(loadPurchasingStockAnalysis);
+const MuatReturValidationTab = lazyWithRetry(loadMuatReturValidationTab);
 const SystemActivityLog = lazyWithRetry(loadSystemActivityLog);
 const DepartmentDashboard = lazyWithRetry(loadDepartmentDashboard);
 const WarehouseManagementSystem = lazyWithRetry(loadWarehouseManagementSystem);
@@ -718,6 +724,8 @@ export default function App() {
       case 'finance_customer_mapping': return 'Finance & Tax: Mapping Master Pelanggan';
       case 'finance_validasi_form_kirim': return 'Finance & Tax: Validasi Form Kirim';
       case 'finance_billing_app': return 'Finance & Tax: Aplikasi Penagihan Pelanggan';
+      case 'finance_unpaid_invoices': return 'Keuangan: Faktur Belum Lunas';
+      case 'finance_overdue_receivables': return 'Keuangan: Piutang Macet';
       case 'warehouse_dashboard': return 'WMS: Ringkasan & Control Tower Gudang';
       case 'warehouse_inventory': return 'WMS: Master SKU & Stok Bin Gudang';
       case 'warehouse_inbound': return 'WMS: Inbound (Receiving & Putaway)';
@@ -731,6 +739,7 @@ export default function App() {
       case 'purchasing_dashboard': return 'Dashboard Departemen Adm. Pembelian';
       case 'purchasing_stock_overview': return 'Analisa Stok: Ringkasan & Status';
       case 'purchasing_stock_forecast': return 'Analisa Stok: Prediksi Kebutuhan';
+      case 'purchasing_muat_validation': return 'Pembelian: Validasi Barang Salah Muat & Retur';
       case 'marketing_online': return 'Departemen Marketing: Prospek & Proaktif Online';
       case 'marketing_offline': return 'Departemen Marketing: Laporan Kunjungan & Laporan Penjualan';
       case 'marketing_invoice_validation': return 'Departemen Marketing: Validasi Faktur & Rincian Barang Pengiriman';
@@ -1223,6 +1232,12 @@ export default function App() {
           {currentTab === 'finance_validasi_form_kirim' && (
             <FinanceValidasiFormKirimTab />
           )}
+          {currentTab === 'finance_unpaid_invoices' && (
+            <FakturBelumLunasPage />
+          )}
+          {currentTab === 'finance_overdue_receivables' && (
+            <PiutangMacetPage />
+          )}
           {(currentTab === 'finance_billing_app' || currentTab === 'marketing_billing_app') && (
             <DepartmentDashboard
               dashboardType="finance"
@@ -1314,6 +1329,9 @@ export default function App() {
           )}
           {currentTab === 'purchasing_stock_forecast' && (
             <PurchasingStockAnalysis tab="forecast" />
+          )}
+          {currentTab === 'purchasing_muat_validation' && (
+            <MuatReturValidationTab />
           )}
 
           {(currentTab === 'marketing_online' ||

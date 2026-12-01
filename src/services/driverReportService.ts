@@ -55,6 +55,13 @@ export interface DriverHelperReport {
   validationNote?: string;
   validatedBy?: string;
   validatedAt?: string;
+  // Validasi Tahap Lanjutan Divisi Pembelian (Barang Toko / Barang Rusak / Minta Ganti + No. Faktur Retur)
+  purchasingValidationStatus?: 'pending' | 'validated';
+  purchasingReturnType?: 'Barang Toko' | 'Barang Rusak' | 'Minta Ganti' | string;
+  returnInvoiceNumber?: string;
+  purchasingValidatedBy?: string;
+  purchasingValidatedAt?: string;
+  purchasingNotes?: string;
   // Validasi Titik GPS Lapangan (Super Admin & SPV Logistik)
   gpsValidationStatus?: 'valid' | 'mismatch' | 'unchecked';
   gpsValidatedBy?: string;
@@ -569,6 +576,20 @@ class DriverReportService {
         const nextNotes = inc.notes || existing.notes;
         const nextValidationDecision = inc.validationDecision || existing.validationDecision;
         const nextValidationNote = inc.validationNote || existing.validationNote;
+        const nextValidatedBy = inc.validatedBy || existing.validatedBy;
+        const nextValidatedAt = inc.validatedAt || existing.validatedAt;
+        const nextPurchasingValidationStatus =
+          inc.purchasingValidationStatus || existing.purchasingValidationStatus;
+        const nextPurchasingReturnType =
+          inc.purchasingReturnType || existing.purchasingReturnType;
+        const nextReturnInvoiceNumber =
+          inc.returnInvoiceNumber || existing.returnInvoiceNumber;
+        const nextPurchasingValidatedBy =
+          inc.purchasingValidatedBy || existing.purchasingValidatedBy;
+        const nextPurchasingValidatedAt =
+          inc.purchasingValidatedAt || existing.purchasingValidatedAt;
+        const nextPurchasingNotes =
+          inc.purchasingNotes !== undefined ? inc.purchasingNotes : existing.purchasingNotes;
         const nextGpsValidationStatus = inc.gpsValidationStatus || existing.gpsValidationStatus;
         const nextGpsValidationNote = inc.gpsValidationNote || existing.gpsValidationNote;
         const nextOutlet = inc.customerOutletName || existing.customerOutletName;
@@ -598,6 +619,14 @@ class DriverReportService {
           nextNotes !== existing.notes ||
           nextValidationDecision !== existing.validationDecision ||
           nextValidationNote !== existing.validationNote ||
+          nextValidatedBy !== existing.validatedBy ||
+          nextValidatedAt !== existing.validatedAt ||
+          nextPurchasingValidationStatus !== existing.purchasingValidationStatus ||
+          nextPurchasingReturnType !== existing.purchasingReturnType ||
+          nextReturnInvoiceNumber !== existing.returnInvoiceNumber ||
+          nextPurchasingValidatedBy !== existing.purchasingValidatedBy ||
+          nextPurchasingValidatedAt !== existing.purchasingValidatedAt ||
+          nextPurchasingNotes !== existing.purchasingNotes ||
           nextGpsValidationStatus !== existing.gpsValidationStatus ||
           nextGpsValidationNote !== existing.gpsValidationNote ||
           nextOutlet !== existing.customerOutletName ||
@@ -621,8 +650,14 @@ class DriverReportService {
             readByCrewName: nextReadByName,
             validationDecision: nextValidationDecision,
             validationNote: nextValidationNote,
-            validatedBy: inc.validatedBy || existing.validatedBy,
-            validatedAt: inc.validatedAt || existing.validatedAt,
+            validatedBy: nextValidatedBy,
+            validatedAt: nextValidatedAt,
+            purchasingValidationStatus: nextPurchasingValidationStatus,
+            purchasingReturnType: nextPurchasingReturnType,
+            returnInvoiceNumber: nextReturnInvoiceNumber,
+            purchasingValidatedBy: nextPurchasingValidatedBy,
+            purchasingValidatedAt: nextPurchasingValidatedAt,
+            purchasingNotes: nextPurchasingNotes,
             gpsValidationStatus: nextGpsValidationStatus,
             gpsValidationNote: nextGpsValidationNote,
             gpsValidatedBy: inc.gpsValidatedBy || existing.gpsValidatedBy,
@@ -1191,6 +1226,68 @@ class DriverReportService {
       window.dispatchEvent(new CustomEvent('driver-report-updated', { detail: list[idx] }));
     }
     return list[idx];
+  }
+
+  public async validateSalesItemIssueAsync(params: {
+    id: string;
+    decision: 'approved' | 'follow_up' | 'rejected';
+    note: string;
+    gpsValidationStatus?: 'valid' | 'mismatch';
+    reportSnapshot?: DriverHelperReport;
+  }): Promise<DriverHelperReport> {
+    const res = await fetchWithTimeout(`/api/item-discrepancies/${encodeURIComponent(params.id)}/sales-validate`, {
+      method: 'PATCH',
+      headers: this.getAuthHeaders(),
+      credentials: 'include',
+      timeoutMs: 10000,
+      body: JSON.stringify({
+        decision: params.decision,
+        note: params.note,
+        gpsValidationStatus: params.gpsValidationStatus,
+        reportSnapshot: params.reportSnapshot
+      })
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json?.success === false || !json?.report) {
+      throw new Error(json?.error || `Gagal menyimpan validasi Admin Penjualan (${res.status}).`);
+    }
+    const updatedReport = json.report as DriverHelperReport;
+    this.mergeIncomingReports([updatedReport], true);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('driver-report-updated', { detail: updatedReport }));
+    }
+    return updatedReport;
+  }
+
+  public async validatePurchasingItemIssueAsync(params: {
+    id: string;
+    purchasingReturnType: 'Barang Toko' | 'Barang Rusak' | 'Minta Ganti';
+    returnInvoiceNumber: string;
+    purchasingNotes?: string;
+    reportSnapshot?: DriverHelperReport;
+  }): Promise<DriverHelperReport> {
+    const res = await fetchWithTimeout(`/api/item-discrepancies/${encodeURIComponent(params.id)}/purchasing-validate`, {
+      method: 'PATCH',
+      headers: this.getAuthHeaders(),
+      credentials: 'include',
+      timeoutMs: 10000,
+      body: JSON.stringify({
+        purchasingReturnType: params.purchasingReturnType,
+        returnInvoiceNumber: params.returnInvoiceNumber,
+        purchasingNotes: params.purchasingNotes || '',
+        reportSnapshot: params.reportSnapshot
+      })
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json?.success === false || !json?.report) {
+      throw new Error(json?.error || `Gagal menyimpan validasi Pembelian (${res.status}).`);
+    }
+    const updatedReport = json.report as DriverHelperReport;
+    this.mergeIncomingReports([updatedReport], true);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('driver-report-updated', { detail: updatedReport }));
+    }
+    return updatedReport;
   }
 
   public validateReportGpsLocation(params: {

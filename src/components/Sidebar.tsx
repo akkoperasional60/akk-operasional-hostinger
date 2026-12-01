@@ -27,10 +27,11 @@ export type NavTab =
   | 'sales_kpi_nusantara' | 'sales_kpi_omset' | 'customer_map'
   | 'purchasing_dashboard' | 'purchasing_stock_overview'
   | 'purchasing_stock_forecast' | 'purchasing_stok_opname'
-  | 'purchasing_kartu_stok' | 'hr_dashboard' | 'ga_security'
+  | 'purchasing_kartu_stok' | 'purchasing_muat_validation' | 'hr_dashboard' | 'ga_security'
   | 'ga_hk' | 'ga_aset' | 'training_videos' | 'training_karyawan'
   | 'finance_overview' | 'finance_dashboard' | 'finance_customer_mapping'
   | 'finance_validasi_form_kirim' | 'finance_billing_app'
+  | 'finance_unpaid_invoices' | 'finance_overdue_receivables'
   | 'warehouse_dashboard' | 'warehouse_inventory' | 'warehouse_inbound'
   | 'warehouse_outbound' | 'warehouse_scanner' | 'warehouse_slotting'
   | 'warehouse_opname' | 'warehouse_retur_muat' | 'warehouse_cubication'
@@ -126,6 +127,7 @@ const SECTIONS: MenuSection[] = [
     { tab: 'purchasing_stock_forecast', label: 'Prediksi Stok' },
     { tab: 'purchasing_stok_opname', label: 'Stok Opname' },
     { tab: 'purchasing_kartu_stok', label: 'Kartu Stok' },
+    { tab: 'purchasing_muat_validation', label: 'Validasi Retur & Muat', keywords: 'salah muat kurang lebih retur faktur' },
   ] },
   { id: 'marketing', label: 'Marketing', icon: BarChart3, access: u => canAccess(u, 'marketing'), items: [
     { tab: 'marketing_online', label: 'Marketing Online' },
@@ -142,6 +144,8 @@ const SECTIONS: MenuSection[] = [
     { tab: 'finance_customer_mapping', label: 'Master Pelanggan' },
     { tab: 'finance_validasi_form_kirim', label: 'Validasi Form Kirim' },
     { tab: 'finance_billing_app', label: 'Penagihan' },
+    { tab: 'finance_unpaid_invoices', label: 'Faktur Belum Lunas', keywords: 'faktur belum lunas terutang limit kredit excel' },
+    { tab: 'finance_overdue_receivables', label: 'Piutang Macet', keywords: 'piutang macet analisa jatuh tempo net pelanggan' },
   ] },
   { id: 'hr', label: 'HR & GA', icon: Users, access: u =>
       canAccess(u, 'hr') || canAccess(u, 'hr', 'hr_dashboard') ||
