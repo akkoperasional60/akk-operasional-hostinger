@@ -12,6 +12,7 @@ import {
 } from './crewModel';
 export { freshGps };
 import { validateCameraEvidence, type CameraEvidence } from './crewCaptureEvidence';
+import { resolveFuelStationGps } from '../../utils/officialFuelStations';
 
 const CREW_CLAIM_LIVE_ENABLED = import.meta.env.VITE_AKK_ENABLE_CREW_CLAIM !== 'false';
 const syncListeners = new Set<() => void>();
@@ -568,6 +569,8 @@ export interface WorkReportExtra {
   issueQty?: string;
   kendalaSubType?: 'jalan_rute' | 'antri_customer';
   tripSnapshot?: FieldTrip;
+  accurateGps?: { latitude: number; longitude: number; accuracy: number } | null;
+  exifGps?: { latitude: number; longitude: number } | null;
 }
 
 export async function submitWorkReport(
@@ -611,13 +614,27 @@ export async function submitWorkReport(
     ? extraPhotos
     : (evidence?.photo ? [evidence.photo] : []);
 
-  const gpsFix = evidence?.gps || (isManifestForm ? await freshGps().catch(() => ({ latitude: -8.1906, longitude: 114.3708, accuracy: 20 })) : undefined);
+  const gpsFix =
+    extra?.accurateGps ||
+    evidence?.gps ||
+    (isManifestForm ? await freshGps().catch(() => ({ latitude: -8.1906, longitude: 114.3708, accuracy: 20 })) : undefined);
   const manifestCapturedAt = new Date().toISOString();
   const cleanOutlet = extra?.customerOutletName?.trim() || undefined;
   const cleanInvoice = extra?.invoiceNumber?.trim() || undefined;
   const cleanItemName = extra?.issueItemName?.trim() || undefined;
   const cleanItemQty = extra?.issueQty?.trim() || undefined;
   const cleanKendalaSub = extra?.kendalaSubType;
+
+  const rawLatForBbm = extra?.accurateGps?.latitude ?? extra?.exifGps?.latitude ?? gpsFix?.latitude;
+  const rawLngForBbm = extra?.accurateGps?.longitude ?? extra?.exifGps?.longitude ?? gpsFix?.longitude;
+  const bbmSpbuResolved =
+    kind === 'bbm'
+      ? resolveFuelStationGps({
+          fuelLocation: extra?.fuelLocation || 'Farly',
+          rawLat: rawLatForBbm,
+          rawLng: rawLngForBbm
+        })
+      : null;
 
   if (isQaAccount(user)) {
     // QA receives the actual capture for validation, or manifest confirmation metadata when kind === 'form_kirim'.
@@ -628,7 +645,10 @@ export async function submitWorkReport(
       ...(kind === 'bbm' ? {
         fuelLocation: extra?.fuelLocation || 'Farly',
         fuelUrgentReason: extra?.fuelUrgentReason?.trim() || undefined,
-        photoCount: mergedPhotos.length || 1
+        photoCount: mergedPhotos.length || 1,
+        googleMapsUrl: bbmSpbuResolved?.googleMapsUrl,
+        gpsStatus: bbmSpbuResolved?.gpsStatus,
+        distanceFromStationMeters: bbmSpbuResolved?.distanceFromStationMeters
       } : {}),
       ...(kind === 'retur' ? { photoCount: mergedPhotos.length || 1 } : {}),
       ...(cleanOutlet ? { customerOutletName: cleanOutlet } : {}),
@@ -669,7 +689,14 @@ export async function submitWorkReport(
       notes: formattedNote,
       ...(kind === 'bbm' ? {
         fuelLocation: extra?.fuelLocation || 'Farly',
-        fuelUrgentReason: urgentReason || undefined
+        fuelUrgentReason: urgentReason || undefined,
+        googleMapsUrl: bbmSpbuResolved?.googleMapsUrl,
+        gmapsUrl: bbmSpbuResolved?.googleMapsUrl,
+        gpsStatus: bbmSpbuResolved?.gpsStatus,
+        distanceFromStationMeters: bbmSpbuResolved?.distanceFromStationMeters,
+        gpsAccuracyMeters: gpsFix?.accuracy,
+        rawLatitude: rawLatForBbm,
+        rawLongitude: rawLngForBbm
       } : {}),
       ...(cleanOutlet ? { customerOutletName: cleanOutlet } : {}),
       ...(cleanInvoice ? { invoiceNumber: cleanInvoice } : {}),
@@ -682,8 +709,8 @@ export async function submitWorkReport(
       } : {}),
       photoUrl: mergedPhotos[0] || evidence?.photo || null,
       photoUrls: mergedPhotos,
-      latitude: gpsFix?.latitude,
-      longitude: gpsFix?.longitude,
+      latitude: bbmSpbuResolved?.latitude ?? gpsFix?.latitude,
+      longitude: bbmSpbuResolved?.longitude ?? gpsFix?.longitude,
       status: kind === 'kendala' || kind === 'retur' ? 'pending' : 'verified'
     });
     notifyCrewChanged();
@@ -701,7 +728,7 @@ export async function submitWorkReport(
     const expired = validateCameraEvidence(evidence);
     if (expired || !evidence) throw new Error(expired || 'Ambil foto terlebih dahulu.');
   }
-  const gps = evidence?.gps || gpsFix!;
+  const gps = extra?.accurateGps || evidence?.gps || gpsFix!;
   const resolvedPlate = live.schedule?.fleet?.plateNumber || live.fleetLabel;
   const nowIso = new Date().toISOString();
   const res = await jsonRequest(
@@ -724,7 +751,13 @@ export async function submitWorkReport(
         note: note.trim(),
         ...(kind === 'bbm' ? {
           fuelLocation: extra?.fuelLocation || 'Farly',
-          fuelUrgentReason: extra?.fuelUrgentReason?.trim() || undefined
+          fuelUrgentReason: extra?.fuelUrgentReason?.trim() || undefined,
+          rawLatitude: rawLatForBbm,
+          rawLongitude: rawLngForBbm,
+          exifGps: extra?.exifGps || undefined,
+          googleMapsUrl: bbmSpbuResolved?.googleMapsUrl,
+          gpsStatus: bbmSpbuResolved?.gpsStatus,
+          distanceFromStationMeters: bbmSpbuResolved?.distanceFromStationMeters
         } : {}),
         ...(mergedPhotos.length > 0 ? { photoUrls: mergedPhotos } : {}),
         ...(cleanOutlet ? { customerOutletName: cleanOutlet } : {}),
@@ -736,8 +769,8 @@ export async function submitWorkReport(
         photoSource: evidence ? evidence.source : 'manifest_no_photo',
         photoCapturedAt: evidence?.capturedAt || manifestCapturedAt,
         gpsCapturedAt: evidence?.gpsCapturedAt || manifestCapturedAt,
-        gpsLatitude: gps.latitude,
-        gpsLongitude: gps.longitude,
+        gpsLatitude: bbmSpbuResolved?.latitude ?? gps.latitude,
+        gpsLongitude: bbmSpbuResolved?.longitude ?? gps.longitude,
         gpsAccuracy: gps.accuracy,
         timestamp: nowIso,
         status: 'submitted',
@@ -767,10 +800,19 @@ export async function submitWorkReport(
       issueQty: cleanItemQty,
       fuelLocation: kind === 'bbm' ? (extra?.fuelLocation || 'Farly') : undefined,
       fuelUrgentReason: kind === 'bbm' ? extra?.fuelUrgentReason?.trim() : undefined,
+      googleMapsUrl: res?.report?.googleMapsUrl || bbmSpbuResolved?.googleMapsUrl,
+      gmapsUrl: res?.report?.gmapsUrl || bbmSpbuResolved?.googleMapsUrl,
+      gpsStatus: res?.report?.gpsStatus || bbmSpbuResolved?.gpsStatus,
+      distanceFromStationMeters: res?.report?.distanceFromStationMeters ?? bbmSpbuResolved?.distanceFromStationMeters,
+      gpsAccuracyMeters: gps.accuracy,
       hasPhoto: mergedPhotos.length > 0,
       photoCount: mergedPhotos.length,
       status: kind === 'kendala' || kind === 'retur' ? 'pending' : 'verified',
-      gps
+      gps: {
+        latitude: bbmSpbuResolved?.latitude ?? gps.latitude,
+        longitude: bbmSpbuResolved?.longitude ?? gps.longitude,
+        accuracy: gps.accuracy
+      }
     }
   ]);
   notifyCrewChanged();

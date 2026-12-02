@@ -1541,6 +1541,36 @@ export const DriverMobileView: React.FC<DriverMobileViewProps> = ({
     postTripFleetStatus: 'available'
   });
 
+  // Confirmation modal state before executing "Tiba di Gudang"
+  const [arriveConfirmModal, setArriveConfirmModal] = useState<{
+    isOpen: boolean;
+    delivery: Schedule | null;
+    role: 'driver' | 'helper';
+    isSubmitting: boolean;
+  }>({
+    isOpen: false,
+    delivery: null,
+    role: 'driver',
+    isSubmitting: false
+  });
+
+  useEffect(() => {
+    if (!arriveConfirmModal.isOpen) return;
+    const handleArriveEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !arriveConfirmModal.isSubmitting) {
+        e.preventDefault();
+        setArriveConfirmModal({
+          isOpen: false,
+          delivery: null,
+          role: 'driver',
+          isSubmitting: false
+        });
+      }
+    };
+    window.addEventListener('keydown', handleArriveEscape);
+    return () => window.removeEventListener('keydown', handleArriveEscape);
+  }, [arriveConfirmModal.isOpen, arriveConfirmModal.isSubmitting]);
+
   // Dedicated device camera capture modal state
   const [cameraModal, setCameraModal] = useState<{
     isOpen: boolean;
@@ -5133,6 +5163,54 @@ export const DriverMobileView: React.FC<DriverMobileViewProps> = ({
     setCameraModal({ isOpen: false, delivery: null });
   };
 
+  const openArriveConfirmModal = (delivery: Schedule, role: 'driver' | 'helper') => {
+    setArriveConfirmModal({
+      isOpen: true,
+      delivery,
+      role,
+      isSubmitting: false
+    });
+  };
+
+  const handleConfirmArriveAtWarehouse = async () => {
+    const targetDelivery = arriveConfirmModal.delivery;
+    const targetRole = arriveConfirmModal.role;
+    if (!targetDelivery || arriveConfirmModal.isSubmitting) return;
+
+    if (targetRole === 'helper') {
+      setArriveConfirmModal(prev => ({ ...prev, isSubmitting: true }));
+      try {
+        await handleHelperTibaDiGudangAutoCheckout(targetDelivery);
+        setArriveConfirmModal({
+          isOpen: false,
+          delivery: null,
+          role: 'helper',
+          isSubmitting: false
+        });
+      } catch {
+        setArriveConfirmModal(prev => ({ ...prev, isSubmitting: false }));
+      }
+      return;
+    }
+
+    setArriveConfirmModal({
+      isOpen: false,
+      delivery: null,
+      role: 'driver',
+      isSubmitting: false
+    });
+    setPodModal({
+      isOpen: true,
+      delivery: targetDelivery,
+      conditionNote: '',
+      serviceNote: '',
+      hasSignature: true,
+      photoUrl: null,
+      photoTimestamp: null,
+      postTripFleetStatus: 'available'
+    });
+  };
+
   // Submit Konfirmasi Tiba di Gudang Argo (POD)
   const submitPod = async () => {
     if (!podModal.delivery) return;
@@ -7125,8 +7203,8 @@ export const DriverMobileView: React.FC<DriverMobileViewProps> = ({
                                       {activeTab === 'active' && (
                                         <button
                                           type="button"
-                                          onClick={() => handleHelperTibaDiGudangAutoCheckout(delivery)}
-                                          className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs flex items-center justify-center gap-2 transition active:scale-95 shadow-md cursor-pointer"
+                                          onClick={() => openArriveConfirmModal(delivery, 'helper')}
+                                          className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer"
                                         >
                                           <CheckCircle2 className="w-4 h-4" />
                                           <span>Tiba di Gudang</span>
@@ -7138,17 +7216,8 @@ export const DriverMobileView: React.FC<DriverMobileViewProps> = ({
                                       {activeTab === 'active' && (
                                         <button
                                           type="button"
-                                          onClick={() => setPodModal({
-                                            isOpen: true,
-                                            delivery,
-                                            conditionNote: '',
-                                            serviceNote: '',
-                                            hasSignature: true,
-                                            photoUrl: null,
-                                            photoTimestamp: null,
-                                            postTripFleetStatus: 'available'
-                                          })}
-                                          className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs flex items-center justify-center gap-2 transition active:scale-95 shadow-sm cursor-pointer"
+                                          onClick={() => openArriveConfirmModal(delivery, 'driver')}
+                                          className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer"
                                         >
                                           <CheckCircle2 className="w-4 h-4" />
                                           <span>Tiba di Gudang</span>
@@ -7177,8 +7246,8 @@ export const DriverMobileView: React.FC<DriverMobileViewProps> = ({
                                     cardJobdeskRole === 'helper' ? (
                                       <button
                                         type="button"
-                                        onClick={() => handleHelperTibaDiGudangAutoCheckout(delivery)}
-                                        className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs flex items-center justify-center gap-2 transition active:scale-95 shadow-sm cursor-pointer"
+                                        onClick={() => openArriveConfirmModal(delivery, 'helper')}
+                                        className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer"
                                       >
                                         <CheckCircle2 className="w-4 h-4" />
                                         <span>Tiba di Gudang</span>
@@ -7186,17 +7255,8 @@ export const DriverMobileView: React.FC<DriverMobileViewProps> = ({
                                     ) : (
                                       <button
                                         type="button"
-                                        onClick={() => setPodModal({
-                                          isOpen: true,
-                                          delivery,
-                                          conditionNote: '',
-                                          serviceNote: '',
-                                          hasSignature: true,
-                                          photoUrl: null,
-                                          photoTimestamp: null,
-                                          postTripFleetStatus: 'available'
-                                        })}
-                                        className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs flex items-center justify-center gap-2 transition active:scale-95 shadow-sm cursor-pointer"
+                                        onClick={() => openArriveConfirmModal(delivery, 'driver')}
+                                        className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer"
                                       >
                                         <CheckCircle2 className="w-4 h-4" />
                                         <span>Tiba di Gudang</span>
@@ -8017,22 +8077,12 @@ export const DriverMobileView: React.FC<DriverMobileViewProps> = ({
                                   isInterIsland: false,
                                   createdAt: wb.date
                                 };
-                              if (effectiveJobdeskRole === 'helper') {
-                                void handleHelperTibaDiGudangAutoCheckout(matchedSchedule);
-                              } else {
-                                setPodModal({
-                                  isOpen: true,
-                                  delivery: matchedSchedule,
-                                  conditionNote: '',
-                                  serviceNote: '',
-                                  hasSignature: true,
-                                  photoUrl: null,
-                                  photoTimestamp: null,
-                                  postTripFleetStatus: 'available'
-                                });
-                              }
+                              openArriveConfirmModal(
+                                matchedSchedule,
+                                effectiveJobdeskRole === 'helper' ? 'helper' : 'driver'
+                              );
                             }}
-                            className="min-h-[42px] py-2.5 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer shrink-0 shadow-sm"
+                            className="min-h-[42px] py-2.5 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer shrink-0"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                             <span>Tiba di Gudang</span>
@@ -8889,6 +8939,137 @@ export const DriverMobileView: React.FC<DriverMobileViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* MODAL KONFIRMASI TIBA DI GUDANG (Pencegahan salah tekan saat di perjalanan) */}
+      {arriveConfirmModal.isOpen && arriveConfirmModal.delivery && (() => {
+        const targetDel = arriveConfirmModal.delivery;
+        const fleetInitial =
+          assignedFleet?.initialCode ||
+          targetDel.fleet?.initialCode ||
+          targetDel.armada ||
+          '';
+        const fleetPlate =
+          assignedFleet?.plateNumber ||
+          targetDel.fleet?.plateNumber ||
+          activeShift?.plateNumber ||
+          '';
+        const shortArmadaLabel = fleetInitial || fleetPlate || 'Armada';
+        const areaLabel = (
+          targetDel.store?.storeName ||
+          targetDel.areaName ||
+          'Area Pengiriman'
+        ).replace(/DENPASAR\s*1\s*&\s*2/gi, 'DENPASAR 1');
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 animate-in fade-in duration-150"
+            onClick={() => {
+              if (!arriveConfirmModal.isSubmitting) {
+                setArriveConfirmModal({
+                  isOpen: false,
+                  delivery: null,
+                  role: 'driver',
+                  isSubmitting: false
+                });
+              }
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm bg-white border border-slate-200 rounded-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="confirm-arrive-modal-title"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center shrink-0">
+                    <CheckCircle2 className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3
+                      id="confirm-arrive-modal-title"
+                      className="text-base font-bold text-slate-900 leading-tight"
+                    >
+                      Konfirmasi Tiba di Gudang
+                    </h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={arriveConfirmModal.isSubmitting}
+                  onClick={() =>
+                    setArriveConfirmModal({
+                      isOpen: false,
+                      delivery: null,
+                      role: 'driver',
+                      isSubmitting: false
+                    })
+                  }
+                  aria-label="Tutup konfirmasi"
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer disabled:opacity-50"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex items-center gap-2.5">
+                <Truck className="w-4 h-4 text-blue-600 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-900 truncate">
+                    {areaLabel} • {shortArmadaLabel}
+                  </div>
+                  {fleetPlate && fleetPlate !== shortArmadaLabel && (
+                    <div className="text-[11px] font-medium text-slate-500 truncate">
+                      No. Polisi: {fleetPlate}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Apakah Anda yakin armada <strong className="text-slate-900">{shortArmadaLabel}</strong> sudah tiba di area gudang? Setelah dikonfirmasi, status perjalanan akan selesai dan form KM Akhir (Pulang) akan dibuka.
+              </p>
+
+              <div className="flex items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={arriveConfirmModal.isSubmitting}
+                  onClick={() =>
+                    setArriveConfirmModal({
+                      isOpen: false,
+                      delivery: null,
+                      role: 'driver',
+                      isSubmitting: false
+                    })
+                  }
+                  className="flex-1 min-h-[42px] py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 font-semibold text-xs transition cursor-pointer disabled:opacity-50"
+                >
+                  Belum, Kembali
+                </button>
+                <button
+                  type="button"
+                  disabled={arriveConfirmModal.isSubmitting}
+                  onClick={() => void handleConfirmArriveAtWarehouse()}
+                  className="flex-1 min-h-[42px] py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-60"
+                >
+                  {arriveConfirmModal.isSubmitting ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>Memproses...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Ya, Sudah di Gudang</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* MODAL 2: Konfirmasi Tiba di Gudang Argo (Khusus Alur Driver: Isi Kendala Armada Setelah Tiba di Gudang + Otomatis Check-Out + Lanjut Checklist Pasca Berangkat) */}
       {podModal.isOpen && (

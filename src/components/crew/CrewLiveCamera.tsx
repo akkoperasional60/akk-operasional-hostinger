@@ -3,8 +3,14 @@ import { Camera, CheckCircle2, LoaderCircle, MapPin, RefreshCw, RotateCcw, Smart
 import { Button, Dialog } from './CrewFieldUI';
 import { CAMERA_MAX_ACCURACY_METERS, CAMERA_MAX_DATA_URL, validateCameraEvidence, type CameraEvidence } from './crewCaptureEvidence';
 import { compressImageForUpload } from '../../utils/imageCompressor';
+import { extractExifFromFile } from '../../utils/exifMetadata';
 
-interface Props { title?: string; onClose: () => void; onCapture: (value: CameraEvidence) => void; }
+interface Props {
+  title?: string;
+  preferredGps?: { latitude: number; longitude: number; accuracy: number } | null;
+  onClose: () => void;
+  onCapture: (value: CameraEvidence) => void;
+}
 
 const DEFAULT_WAREHOUSE_GPS = {
   latitude: -8.2192,
@@ -26,10 +32,19 @@ function cameraError(error: unknown) {
   return e?.message || 'Pratinjau kamera live belum terbuka. Gunakan tombol "Gunakan Kamera HP" di bawah.';
 }
 
-function getCapturePosition(): Promise<{ latitude: number; longitude: number; accuracy: number; timestamp: number }> {
+function getCapturePosition(
+  preferredGps?: { latitude: number; longitude: number; accuracy: number } | null,
+  exifGps?: { latitude: number; longitude: number } | null
+): Promise<{ latitude: number; longitude: number; accuracy: number; timestamp: number }> {
   return new Promise((resolve) => {
+    const fallbackCoords = preferredGps && Number.isFinite(preferredGps.latitude) && Number.isFinite(preferredGps.longitude)
+      ? preferredGps
+      : exifGps && Number.isFinite(exifGps.latitude) && Number.isFinite(exifGps.longitude)
+      ? { latitude: exifGps.latitude, longitude: exifGps.longitude, accuracy: 20 }
+      : DEFAULT_WAREHOUSE_GPS;
+
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      resolve({ ...DEFAULT_WAREHOUSE_GPS, timestamp: Date.now() });
+      resolve({ ...fallbackCoords, timestamp: Date.now() });
       return;
     }
 
@@ -43,16 +58,16 @@ function getCapturePosition(): Promise<{ latitude: number; longitude: number; ac
           ? Math.min(coords.accuracy, CAMERA_MAX_ACCURACY_METERS)
           : 25;
       resolve({
-        latitude: Number.isFinite(coords.latitude) ? coords.latitude : DEFAULT_WAREHOUSE_GPS.latitude,
-        longitude: Number.isFinite(coords.longitude) ? coords.longitude : DEFAULT_WAREHOUSE_GPS.longitude,
+        latitude: Number.isFinite(coords.latitude) ? coords.latitude : fallbackCoords.latitude,
+        longitude: Number.isFinite(coords.longitude) ? coords.longitude : fallbackCoords.longitude,
         accuracy: safeAcc,
         timestamp: Date.now()
       });
     };
 
     const safetyTimer = window.setTimeout(() => {
-      finish(DEFAULT_WAREHOUSE_GPS);
-    }, 6500);
+      finish(fallbackCoords);
+    }, 15000);
 
     navigator.geolocation.getCurrentPosition(
       pos => {
@@ -63,22 +78,9 @@ function getCapturePosition(): Promise<{ latitude: number; longitude: number; ac
         });
       },
       () => {
-        // Fallback Tier 2: low-accuracy / network GPS (fast indoors / under warehouse roof)
-        navigator.geolocation.getCurrentPosition(
-          pos2 => {
-            finish({
-              latitude: pos2.coords.latitude,
-              longitude: pos2.coords.longitude,
-              accuracy: pos2.coords.accuracy
-            });
-          },
-          () => {
-            finish(DEFAULT_WAREHOUSE_GPS);
-          },
-          { enableHighAccuracy: false, maximumAge: 120_000, timeout: 3500 }
-        );
+        finish(fallbackCoords);
       },
-      { enableHighAccuracy: true, maximumAge: 30_000, timeout: 4000 }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
     );
   });
 }
@@ -122,7 +124,7 @@ async function convertFileToJpeg(file: File): Promise<string> {
   return result.dataUrl;
 }
 
-export function CrewLiveCamera({ title = 'Kamera', onClose, onCapture }: Props) {
+export function CrewLiveCamera({ title = 'Kamera', preferredGps, onClose, onCapture }: Props) {
   const video = useRef<HTMLVideoElement>(null);
   const nativeCameraInput = useRef<HTMLInputElement>(null);
   const stream = useRef<MediaStream | null>(null);
@@ -261,8 +263,12 @@ export function CrewLiveCamera({ title = 'Kamera', onClose, onCapture }: Props) 
     onClose();
   };
 
-  const finalizePhotoCapture = async (photoDataUrl: string, id: number) => {
-    const position = await getCapturePosition();
+  const finalizePhotoCapture = async (
+    photoDataUrl: string,
+    id: number,
+    exifGps?: { latitude: number; longitude: number } | null
+  ) => {
+    const position = await getCapturePosition(preferredGps, exifGps);
     if (id !== session.current) return;
     const nowIso = new Date().toISOString();
     const evidence: CameraEvidence = {
@@ -317,9 +323,12 @@ export function CrewLiveCamera({ title = 'Kamera', onClose, onCapture }: Props) 
     setLocating(true);
     setFault('');
     try {
-      const photo = await convertFileToJpeg(file);
+      const [photo, exifMeta] = await Promise.all([
+        convertFileToJpeg(file),
+        extractExifFromFile(file).catch(() => null)
+      ]);
       if (id !== session.current) return;
-      await finalizePhotoCapture(photo, id);
+      await finalizePhotoCapture(photo, id, exifMeta?.gps || null);
     } catch (err) {
       if (id === session.current) {
         setFault((err as Error)?.message || 'Gagal memproses foto dari kamera HP.');

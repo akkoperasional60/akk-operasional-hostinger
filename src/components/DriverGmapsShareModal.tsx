@@ -35,6 +35,8 @@ import { driverWaybillService } from '../services/driverWaybillService';
 import { databaseBarangService, DatabaseBarangRecord } from '../services/databaseBarangService';
 import { logisticsStore } from '../services/store';
 import { resolvePreciseCustomerGps } from '../utils/preciseCustomerGps';
+import { resolveFuelStationGps } from '../utils/officialFuelStations';
+import { useAccurateGps } from '../hooks/useAccurateGps';
 import {
   ExifMetadataBadge,
   ExifTimestampMetadata,
@@ -163,10 +165,12 @@ export const DriverGmapsShareModal: React.FC<DriverGmapsShareModalProps> = ({
   const fleetInitial = matchedFleet?.initialCode;
 
   // GPS Coordinates (Direkam otomatis secara real-time high-accuracy untuk validasi admin)
+  const accurateGps = useAccurateGps({ enabled: isOpen, timeoutMs: 15000 });
   const [driverLat, setDriverLat] = useState<number>(-8.2190);
   const [driverLng, setDriverLng] = useState<number>(114.3680);
+  const [gpsAccuracyMeters, setGpsAccuracyMeters] = useState<number | undefined>(undefined);
+  const [exifGpsFallback, setExifGpsFallback] = useState<{ latitude: number; longitude: number } | null>(null);
   const [hasLiveGpsFix, setHasLiveGpsFix] = useState<boolean>(false);
-  const gpsWatchIdRef = useRef<number | null>(null);
 
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -207,6 +211,7 @@ export const DriverGmapsShareModal: React.FC<DriverGmapsShareModalProps> = ({
     setIsBarangDropdownOpen(false);
     setBarangSearchQuery('');
     setFuelLiters('');
+    setExifGpsFallback(null);
     setValidationError(null);
     setCameraError(null);
     setSimulatedExtraMin(0);
@@ -440,17 +445,17 @@ export const DriverGmapsShareModal: React.FC<DriverGmapsShareModalProps> = ({
   };
 
   const requestFreshGpsLocation = () => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setDriverLat(pos.coords.latitude);
-        setDriverLng(pos.coords.longitude);
-        setHasLiveGpsFix(true);
-      },
-      () => {},
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
-    );
+    void accurateGps.refreshGps();
   };
+
+  useEffect(() => {
+    if (accurateGps.reading) {
+      setDriverLat(accurateGps.reading.latitude);
+      setDriverLng(accurateGps.reading.longitude);
+      setGpsAccuracyMeters(accurateGps.reading.accuracyMeters);
+      setHasLiveGpsFix(true);
+    }
+  }, [accurateGps.reading]);
 
   useEffect(() => {
     if (isOpen) {
@@ -459,42 +464,11 @@ export const DriverGmapsShareModal: React.FC<DriverGmapsShareModalProps> = ({
       setCategory(initialCategory || 'isi_bbm');
       setSelectedDeliveryId('');
       setAutoPlateNumber(plateNumber ? plateNumber.trim() : '');
-      requestFreshGpsLocation();
-
-      if (typeof navigator !== 'undefined' && navigator.geolocation) {
-        try {
-          if (gpsWatchIdRef.current !== null) {
-            navigator.geolocation.clearWatch(gpsWatchIdRef.current);
-          }
-          gpsWatchIdRef.current = navigator.geolocation.watchPosition(
-            (pos) => {
-              setDriverLat(pos.coords.latitude);
-              setDriverLng(pos.coords.longitude);
-              setHasLiveGpsFix(true);
-            },
-            () => {},
-            { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 }
-          );
-        } catch {}
-      }
+      void accurateGps.refreshGps();
     } else {
-      if (typeof navigator !== 'undefined' && navigator.geolocation && gpsWatchIdRef.current !== null) {
-        try {
-          navigator.geolocation.clearWatch(gpsWatchIdRef.current);
-        } catch {}
-        gpsWatchIdRef.current = null;
-      }
       stopLiveCamera();
       resetFormFields();
     }
-    return () => {
-      if (typeof navigator !== 'undefined' && navigator.geolocation && gpsWatchIdRef.current !== null) {
-        try {
-          navigator.geolocation.clearWatch(gpsWatchIdRef.current);
-        } catch {}
-        gpsWatchIdRef.current = null;
-      }
-    };
   }, [isOpen, driverId, plateNumber, userJobdeskRole, initialCategory]);
 
   useEffect(() => {
@@ -641,7 +615,30 @@ export const DriverGmapsShareModal: React.FC<DriverGmapsShareModalProps> = ({
     void startLiveCamera(nextMode);
   };
 
+  const bbmStationResolution = React.useMemo(() => {
+    if (category !== 'isi_bbm') return null;
+    const rawLat = hasLiveGpsFix ? driverLat : exifGpsFallback?.latitude ?? null;
+    const rawLng = hasLiveGpsFix ? driverLng : exifGpsFallback?.longitude ?? null;
+    return resolveFuelStationGps({
+      fuelLocation,
+      areaName: currentAreaName,
+      rawLat,
+      rawLng
+    });
+  }, [category, fuelLocation, currentAreaName, hasLiveGpsFix, driverLat, driverLng, exifGpsFallback]);
+
   const effectivePreciseGps = React.useMemo(() => {
+    if (category === 'isi_bbm' && bbmStationResolution && bbmStationResolution.latitude !== undefined && bbmStationResolution.longitude !== undefined) {
+      return {
+        latitude: bbmStationResolution.latitude,
+        longitude: bbmStationResolution.longitude,
+        coordsFormatted: `${bbmStationResolution.latitude.toFixed(6)}, ${bbmStationResolution.longitude.toFixed(6)}`,
+        locationLabel: bbmStationResolution.stationName || `SPBU ${fuelLocation}`,
+        subAreaLabel: bbmStationResolution.gpsStatus || currentAreaName,
+        gmapsUrl: bbmStationResolution.googleMapsUrl || `https://www.google.com/maps?q=${bbmStationResolution.latitude.toFixed(7)},${bbmStationResolution.longitude.toFixed(7)}`,
+        isLiveDeviceGps: hasLiveGpsFix
+      };
+    }
     const targetPointName =
       category === 'istirahat' || isItemIssueCategory
         ? customerNameInput.trim() || issueItemName.trim()
@@ -654,7 +651,7 @@ export const DriverGmapsShareModal: React.FC<DriverGmapsShareModalProps> = ({
       rawLat: hasLiveGpsFix ? driverLat : null,
       rawLng: hasLiveGpsFix ? driverLng : null
     });
-  }, [category, isItemIssueCategory, customerNameInput, issueItemName, fuelLocation, customerOutletInput, currentAreaName, hasLiveGpsFix, driverLat, driverLng]);
+  }, [category, bbmStationResolution, isItemIssueCategory, customerNameInput, issueItemName, fuelLocation, customerOutletInput, currentAreaName, hasLiveGpsFix, driverLat, driverLng]);
 
   // Watermark stamper helper (disertai EXIF Tag Metadata Kunci: DateTimeOriginal, DateTimeDigitized, OffsetTimeOriginal, SubSecTimeOriginal)
   const applyWatermarkToCanvas = (canvas: HTMLCanvasElement, exifInput?: ExifTimestampMetadata): string => {
@@ -815,6 +812,9 @@ export const DriverGmapsShareModal: React.FC<DriverGmapsShareModalProps> = ({
       extractExifFromFile(file)
         .catch(() => createExifMetadataFromDate(new Date(), 'CAMERA_CAPTURE_SENSOR'))
         .then(async exifMeta => {
+          if (exifMeta?.gps) {
+            setExifGpsFallback(exifMeta.gps);
+          }
           try {
             const compressed = await compressImageForUpload(file, {
               maxWidth: 1024,
@@ -1005,7 +1005,13 @@ export const DriverGmapsShareModal: React.FC<DriverGmapsShareModalProps> = ({
       photoUrls: submittedPhotos,
       latitude: finalLat,
       longitude: finalLng,
-      gmapsUrl: finalGmapsUrl
+      rawLatitude: hasLiveGpsFix ? driverLat : exifGpsFallback?.latitude,
+      rawLongitude: hasLiveGpsFix ? driverLng : exifGpsFallback?.longitude,
+      gmapsUrl: finalGmapsUrl,
+      googleMapsUrl: finalGmapsUrl,
+      gpsStatus: category === 'isi_bbm' ? bbmStationResolution?.gpsStatus : undefined,
+      distanceFromStationMeters: category === 'isi_bbm' ? bbmStationResolution?.distanceFromStationMeters : undefined,
+      gpsAccuracyMeters
     });
 
     resetFormFields();
@@ -1535,6 +1541,48 @@ export const DriverGmapsShareModal: React.FC<DriverGmapsShareModalProps> = ({
                       })}
                     </div>
                   )}
+                </div>
+
+                <div className="rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-2 flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <MapPin
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        accurateGps.status === 'locked'
+                          ? 'text-emerald-400'
+                          : accurateGps.status === 'error'
+                          ? 'text-rose-400'
+                          : 'text-amber-400'
+                      }`}
+                    />
+                    <div className="text-[11px] text-slate-200 truncate">
+                      {accurateGps.status === 'locked' && accurateGps.reading
+                        ? `GPS Satelit Terkunci · ±${accurateGps.reading.accuracyMeters} m`
+                        : accurateGps.status === 'error'
+                        ? accurateGps.error || 'GPS belum terkunci'
+                        : 'Mengunci GPS Satelit...'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {bbmStationResolution?.gpsStatus && fuelLocation !== 'SPBU Lain (Urgent)' && (
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                          bbmStationResolution.isWithinGeofence
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                            : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                        }`}
+                      >
+                        {bbmStationResolution.gpsStatus}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={requestFreshGpsLocation}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-blue-300 text-[10px] font-bold cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Kunci Ulang</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             )}

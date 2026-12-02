@@ -62,6 +62,7 @@ import {
 import { getAreaScheduleTiming } from '../utils/areaScheduleRules';
 import { listenCrewChanged } from './crew/crewApi';
 import { canEdit } from '../utils/rbac';
+import { buildSafeGoogleMapsLink, resolveFuelStationGps } from '../utils/officialFuelStations';
 
 export type DateFilterMode = 'single_date' | 'this_week' | 'this_month' | 'all';
 
@@ -2419,21 +2420,71 @@ export const DriverReportsManagement: React.FC = () => {
                             {areaKirim}
                           </td>
                           <td className="py-3.5 px-4">
-                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border whitespace-nowrap ${
-                              loc === 'SPBU Lain (Urgent)'
-                                ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/30'
-                                : loc === 'Gajah Mada'
-                                ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-500/30'
-                                : 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30'
-                            }`}>
-                              <MapPin className="w-3.5 h-3.5" />
-                              <span>{loc === 'SPBU Lain (Urgent)' ? loc : `SPBU ${loc}`}</span>
-                            </span>
-                            {loc === 'SPBU Lain (Urgent)' && rep.fuelUrgentReason && (
-                              <div className="mt-1 text-xs text-rose-700 dark:text-rose-300 font-medium max-w-xs">
-                                Alasan: {rep.fuelUrgentReason}
-                              </div>
-                            )}
+                            {(() => {
+                              const resolvedSpbu = resolveFuelStationGps({
+                                fuelLocation: loc,
+                                gasStation: loc,
+                                areaName: rep.areaName,
+                                rawLat: rep.rawLatitude ?? rep.latitude,
+                                rawLng: rep.rawLongitude ?? rep.longitude,
+                                rawGmapsUrl: rep.googleMapsUrl || rep.gmapsUrl
+                              });
+                              const effectiveGpsStatus = rep.gpsStatus || resolvedSpbu.gpsStatus;
+                              const isMismatch = String(effectiveGpsStatus || '').startsWith('Selisih');
+                              const safeMapsUrl = buildSafeGoogleMapsLink({
+                                googleMapsUrl: rep.googleMapsUrl,
+                                gmapsUrl: rep.gmapsUrl,
+                                fuelLocation: loc,
+                                areaName: rep.areaName,
+                                gpsStatus: effectiveGpsStatus,
+                                latitude: rep.latitude,
+                                longitude: rep.longitude
+                              });
+                              return (
+                                <div className="space-y-1">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border whitespace-nowrap ${
+                                      loc === 'SPBU Lain (Urgent)'
+                                        ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/30'
+                                        : loc === 'Gajah Mada'
+                                        ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-500/30'
+                                        : 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30'
+                                    }`}>
+                                      <MapPin className="w-3.5 h-3.5" />
+                                      <span>{loc === 'SPBU Lain (Urgent)' ? loc : `SPBU ${loc}`}</span>
+                                    </span>
+                                    {effectiveGpsStatus && loc !== 'SPBU Lain (Urgent)' && (
+                                      <span
+                                        className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold border whitespace-nowrap ${
+                                          isMismatch
+                                            ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                            : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        }`}
+                                      >
+                                        {effectiveGpsStatus}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {safeMapsUrl && (
+                                    <a
+                                      href={safeMapsUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:underline"
+                                    >
+                                      <Navigation className="w-3 h-3" />
+                                      <span>Buka Google Maps</span>
+                                      <ExternalLink className="w-2.5 h-2.5" />
+                                    </a>
+                                  )}
+                                  {loc === 'SPBU Lain (Urgent)' && rep.fuelUrgentReason && (
+                                    <div className="mt-1 text-xs text-rose-700 dark:text-rose-300 font-medium max-w-xs">
+                                      Alasan: {rep.fuelUrgentReason}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </td>
                           <td className="py-3.5 px-4 text-center whitespace-nowrap">
                             {fuelPhotoCount > 0 ? (
@@ -3755,36 +3806,63 @@ export const DriverReportsManagement: React.FC = () => {
       )}
 
       {/* Modal Zoom Foto Bukti */}
-      {selectedPhotoModal && (
-        <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
-            
-            <div className="p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <span>Foto Bukti Laporan: {selectedPhotoModal.areaName}</span>
+      {selectedPhotoModal && (() => {
+        const isFuelModal = selectedPhotoModal.category === 'isi_bbm';
+        const fuelLoc = isFuelModal ? resolveFuelLocation(selectedPhotoModal) : undefined;
+        const resolvedModalSpbu = isFuelModal
+          ? resolveFuelStationGps({
+              fuelLocation: fuelLoc,
+              gasStation: fuelLoc,
+              areaName: selectedPhotoModal.areaName,
+              rawLat: selectedPhotoModal.rawLatitude ?? selectedPhotoModal.latitude,
+              rawLng: selectedPhotoModal.rawLongitude ?? selectedPhotoModal.longitude,
+              rawGmapsUrl: selectedPhotoModal.googleMapsUrl || selectedPhotoModal.gmapsUrl
+            })
+          : null;
+        const modalGpsStatus = selectedPhotoModal.gpsStatus || resolvedModalSpbu?.gpsStatus;
+        const isGpsMismatch = String(modalGpsStatus || '').startsWith('Selisih');
+        const safeGoogleMapsHref = buildSafeGoogleMapsLink({
+          googleMapsUrl: selectedPhotoModal.googleMapsUrl,
+          gmapsUrl: selectedPhotoModal.gmapsUrl,
+          fuelLocation: fuelLoc,
+          areaName: selectedPhotoModal.areaName,
+          gpsStatus: modalGpsStatus,
+          latitude: selectedPhotoModal.latitude,
+          longitude: selectedPhotoModal.longitude
+        });
+        const officialStationHref = resolvedModalSpbu?.officialStationUrl;
+
+        return (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+
+            <div className="shrink-0 px-5 py-3.5 bg-white border-b border-slate-200 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-slate-900 truncate">
+                  Foto Bukti Laporan: {selectedPhotoModal.areaName}
                 </h3>
-                <p className="text-[10px] text-slate-400">
+                <p className="text-xs text-slate-500 mt-0.5 truncate">
                   Supir: {selectedPhotoModal.driverName} [{selectedPhotoModal.plateNumber}] · {new Date(selectedPhotoModal.timestamp).toLocaleString('id-ID')}
                 </p>
               </div>
               <button
+                type="button"
                 onClick={() => setSelectedPhotoModal(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-4 flex-1 overflow-y-auto flex flex-col items-center justify-center bg-black/40 space-y-3">
+            <div className="flex-1 min-h-0 overflow-y-auto p-5 flex flex-col items-center bg-slate-50 space-y-3">
               {isLoadingModalPhoto ? (
-                <div className="p-10 flex flex-col items-center gap-2 text-xs text-slate-300">
-                  <Loader2 className="w-6 h-6 animate-spin text-blue-400" />
+                <div className="p-10 flex flex-col items-center gap-2 text-xs text-slate-600">
+                  <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
                   <span>Memuat foto bukti...</span>
                 </div>
               ) : modalPhotoError ? (
                 <div className="p-8 flex flex-col items-center gap-3 text-center">
-                  <p className="text-xs text-rose-300">{modalPhotoError}</p>
+                  <p className="text-xs text-rose-700 font-medium">{modalPhotoError}</p>
                   <button
                     type="button"
                     onClick={() => selectedPhotoModal && void openReportPhotoModal(selectedPhotoModal)}
@@ -3796,19 +3874,19 @@ export const DriverReportsManagement: React.FC = () => {
               ) : selectedPhotoModal.photoUrls && selectedPhotoModal.photoUrls.length > 1 ? (
                 <div className="w-full space-y-3">
                   <div className="flex items-center justify-between px-1">
-                    <span className="text-xs font-black text-amber-400">
+                    <span className="text-xs font-bold text-slate-800">
                       Total {selectedPhotoModal.photoUrls.length} Foto Bukti Dilampirkan Kru:
                     </span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {selectedPhotoModal.photoUrls.map((url, idx) => (
-                      <div key={`modal-photo-${idx}`} className="relative rounded-xl overflow-hidden border border-slate-700 bg-black">
+                      <div key={`modal-photo-${idx}`} className="relative rounded-xl overflow-hidden border border-slate-200 bg-white">
                         <img
                           src={url}
                           alt={`Bukti Laporan #${idx + 1}`}
-                          className="max-h-72 w-full object-contain"
+                          className="max-h-72 w-full object-contain bg-slate-100"
                         />
-                        <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-black shadow">
+                        <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-bold">
                           Foto #{idx + 1}
                         </span>
                       </div>
@@ -3819,14 +3897,14 @@ export const DriverReportsManagement: React.FC = () => {
                 <img
                   src={selectedPhotoModal.photoUrl}
                   alt="Bukti Laporan Penuh"
-                  className="max-h-[60vh] w-auto max-w-full rounded-xl object-contain border border-slate-800 shadow-2xl"
+                  className="max-h-[54vh] w-auto max-w-full rounded-xl object-contain border border-slate-200 bg-white"
                 />
               ) : (
                 <div className="p-12 text-slate-500 text-xs">Foto tidak tersedia</div>
               )}
 
               {/* EXIF Tag Metadata Kunci untuk Tanggal & Waktu */}
-              <div className="w-full mt-2">
+              <div className="w-full">
                 <ExifMetadataBadge
                   exif={
                     selectedPhotoModal.exifMetadata ||
@@ -3835,42 +3913,87 @@ export const DriverReportsManagement: React.FC = () => {
                 />
               </div>
 
-              <div className="w-full mt-2 bg-slate-950 p-3.5 rounded-xl border border-slate-800 text-xs space-y-1.5 text-left">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-amber-400">Keterangan Kru:</span>
-                  {selectedPhotoModal.gmapsUrl && (
-                    <a
-                      href={selectedPhotoModal.gmapsUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-[10px] font-bold text-blue-400 hover:underline flex items-center gap-1"
-                    >
-                      <Navigation className="w-3 h-3" />
-                      <span>Buka Google Maps</span>
-                      <ExternalLink className="w-2.5 h-2.5" />
-                    </a>
-                  )}
+              <div className="w-full bg-white p-4 rounded-xl border border-slate-200 text-xs space-y-2.5 text-left">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="font-bold text-slate-900">Keterangan Kru:</span>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {modalGpsStatus && (
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${
+                          isGpsMismatch
+                            ? 'bg-amber-50 text-amber-700 border-amber-200'
+                            : modalGpsStatus === 'Sesuai Titik SPBU'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-slate-100 text-slate-700 border-slate-200'
+                        }`}
+                      >
+                        {isGpsMismatch ? (
+                          <AlertTriangle className="w-3 h-3" />
+                        ) : (
+                          <CheckCircle2 className="w-3 h-3" />
+                        )}
+                        <span>{modalGpsStatus}</span>
+                      </span>
+                    )}
+                    {safeGoogleMapsHref && (
+                      <a
+                        href={safeGoogleMapsHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold transition"
+                      >
+                        <Navigation className="w-3 h-3" />
+                        <span>Buka Google Maps</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                  </div>
                 </div>
-                <p className="text-slate-200 leading-relaxed text-xs">
+
+                {isGpsMismatch && officialStationHref && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+                    <span>
+                      Koordinat laporan berada di luar radius 250m dari titik resmi SPBU {fuelLoc}.
+                    </span>
+                    <a
+                      href={officialStationHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-bold text-blue-600 hover:underline whitespace-nowrap shrink-0"
+                    >
+                      Lihat Titik Resmi SPBU
+                    </a>
+                  </div>
+                )}
+
+                <p className="text-slate-700 leading-relaxed text-xs">
                   {selectedPhotoModal.notes}
                 </p>
 
+                {selectedPhotoModal.latitude !== undefined && selectedPhotoModal.longitude !== undefined && (
+                  <div className="text-[11px] font-mono text-slate-500">
+                    Koordinat: {Number(selectedPhotoModal.latitude).toFixed(7)}, {Number(selectedPhotoModal.longitude).toFixed(7)}
+                    {selectedPhotoModal.gpsAccuracyMeters ? ` (±${Math.round(selectedPhotoModal.gpsAccuracyMeters)} m)` : ''}
+                  </div>
+                )}
+
                 {selectedPhotoModal.solution && (
-                  <div className="mt-2 pt-2 border-t border-slate-800 text-amber-300">
-                    <span className="font-bold">Arahan SPV Logistik:</span>
-                    <p className="italic">"{selectedPhotoModal.solution}"</p>
+                  <div className="mt-2 pt-2 border-t border-slate-200 text-slate-800">
+                    <span className="font-bold text-blue-700">Arahan SPV Logistik:</span>
+                    <p className="italic mt-0.5">&ldquo;{selectedPhotoModal.solution}&rdquo;</p>
                   </div>
                 )}
               </div>
             </div>
 
-            <div className="p-3 bg-slate-950 border-t border-slate-800 flex items-center justify-between">
-              <span className="text-[10px] text-slate-500">
+            <div className="shrink-0 px-5 py-3 bg-white border-t border-slate-200 flex items-center justify-between">
+              <span className="text-[11px] text-slate-500">
                 PT Anugrah Kemasan Kreatif · Logistik DC
               </span>
               <button
+                type="button"
                 onClick={() => setSelectedPhotoModal(null)}
-                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs transition cursor-pointer"
+                className="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-semibold text-xs transition cursor-pointer"
               >
                 Tutup
               </button>
@@ -3878,7 +4001,8 @@ export const DriverReportsManagement: React.FC = () => {
 
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* 🗑️ MODAL KONFIRMASI HAPUS (FLAT MODERN CLEAN DESIGN) */}
       {deleteConfirmTarget &&

@@ -26,6 +26,7 @@ import { OFFICIAL_DESTINATION_AREAS } from '../utils/areaNormalizer';
 import { branchStore, BranchRecord } from '../services/branchStore';
 import { resolveScheduleBranchStrict } from '../utils/scheduleBranchPolicy';
 import { isLogisticsIsolatedRole } from '../utils/navigationRoutes';
+import { createUniqueTrackingNumber } from '../data/adminSchedule';
 
 interface ScheduleManagementProps {
   preselectedStore?: RetailStore | null;
@@ -258,8 +259,9 @@ export const ScheduleManagement: React.FC<ScheduleManagementProps> = ({
   );
   const [newScheduleOriginBranchId, setNewScheduleOriginBranchId] = useState<string>(() => {
     const active = branchStore.getSelectedOriginBranchId();
-    return active === 'ALL' ? 'branch-banyuwangi' : active;
+    return active === 'ALL' ? 'cab-banyuwangi' : active;
   });
+  const [isSavingSchedule, setIsSavingSchedule] = useState<boolean>(false);
 
   const [isBranchDropdownOpen, setIsBranchDropdownOpen] = useState(false);
   const branchDropdownRef = useRef<HTMLDivElement | null>(null);
@@ -683,8 +685,9 @@ export const ScheduleManagement: React.FC<ScheduleManagementProps> = ({
     }
   };
 
-  const handleCreateSchedule = (e: React.FormEvent) => {
+  const handleCreateSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingSchedule) return;
     if (!newSchedule.storeId || !newSchedule.fleetId || !newSchedule.crewId) {
       addNotification('sla_warning', 'Data Belum Lengkap', 'Harap pilih Area Kirim, Armada Truk, dan Kru Supir Utama.');
       return;
@@ -723,7 +726,8 @@ export const ScheduleManagement: React.FC<ScheduleManagementProps> = ({
       return;
     }
 
-    const originBranch = branchStore.getBranchById(newScheduleOriginBranchId);
+    const effectiveOriginBranchId = newScheduleOriginBranchId === 'branch-banyuwangi' ? 'cab-banyuwangi' : newScheduleOriginBranchId;
+    const originBranch = branchStore.getBranchById(effectiveOriginBranchId);
     const originWarehouseLabel = originBranch
       ? `Gudang Pusat ${originBranch.name} (${originBranch.slug})`
       : CENTRAL_WAREHOUSE.name;
@@ -746,8 +750,12 @@ export const ScheduleManagement: React.FC<ScheduleManagementProps> = ({
         ? ''
         : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
+    const depYmd = fmtYyyyMmDd(depDateObj);
     const scheduleData = {
       ...newSchedule,
+      trackingNumber: newSchedule.trackingNumber || createUniqueTrackingNumber(depYmd),
+      branchId: effectiveOriginBranchId,
+      originBranchId: effectiveOriginBranchId,
       areaName: targetAreaLabel,
       cargoDescription: `Karton Box & Sheet Kemasan - Area ${targetAreaLabel}`,
       originName: originWarehouseLabel,
@@ -756,7 +764,7 @@ export const ScheduleManagement: React.FC<ScheduleManagementProps> = ({
       estimatedArrival: arrDateObj.toISOString(),
       departureTime: fmtHhMm(depDateObj, '07:30'),
       targetReturnTime: fmtHhMm(arrDateObj, '17:00'),
-      deliveryDate: fmtYyyyMmDd(depDateObj),
+      deliveryDate: depYmd,
       returnDate: fmtYyyyMmDd(arrDateObj),
       areaApprovalStatus: (areaCheck?.requiresApproval ? 'approved' : 'not_required') as 'approved' | 'not_required',
       areaTripCount: (areaCheck?.tripCount || 0) + 1,
@@ -779,7 +787,7 @@ export const ScheduleManagement: React.FC<ScheduleManagementProps> = ({
 
     if ((newSchedule as any).id) {
       logisticsStore.updateSchedule((newSchedule as any).id, scheduleData);
-      branchStore.setScheduleBranch((newSchedule as any).id, newScheduleOriginBranchId);
+      branchStore.setScheduleBranch((newSchedule as any).id, effectiveOriginBranchId);
       logisticsStore.addScheduleChangeLog({
         fileName: `Edit Jadwal Manual (${targetAreaLabel})`,
         actionType: 'edit_jadwal',
@@ -795,47 +803,57 @@ export const ScheduleManagement: React.FC<ScheduleManagementProps> = ({
         status: 'Sukses'
       });
     } else {
-      const created = logisticsStore.addSchedule(scheduleData);
-      branchStore.setScheduleBranch(created.id, newScheduleOriginBranchId);
+      setIsSavingSchedule(true);
+      try {
+        const res = await logisticsStore.addScheduleAsync(scheduleData);
+        if (!res.success) {
+          addNotification('sla_warning', 'Gagal Menyimpan Jadwal', res.error || 'Terjadi kendala saat menyimpan jadwal ke database.');
+          return;
+        }
+        const created = res.schedule;
+        branchStore.setScheduleBranch(created.id, effectiveOriginBranchId);
 
-      logisticsStore.addScheduleChangeLog({
-        fileName: `Input Jadwal Baru (+ Jadwal Baru)`,
-        actionType: 'tambah_jadwal',
-        summary: `Menambahkan jadwal pengiriman baru ke ${targetAreaLabel} dari ${originWarehouseLabel}`,
-        changes: [
-          `Gudang Asal: ${originWarehouseLabel}`,
-          `Area Kirim: ${targetAreaLabel}`,
-          `Armada Truk: ${fleetLabel}`,
-          `Kru Supir Utama: ${crew?.name || '-'}`,
-          `Kru Helper: ${[helper1?.name, helper2?.name].filter(Boolean).join(', ') || '-'}`,
-          `Estimasi Berangkat: ${depFormatted} WIB`,
-          `Nomor Tracking / SJ: ${created.trackingNumber}`
-        ],
-        status: 'Sukses'
-      });
+        logisticsStore.addScheduleChangeLog({
+          fileName: `Input Jadwal Baru (+ Jadwal Baru)`,
+          actionType: 'tambah_jadwal',
+          summary: `Menambahkan jadwal pengiriman baru ke ${targetAreaLabel} dari ${originWarehouseLabel}`,
+          changes: [
+            `Gudang Asal: ${originWarehouseLabel}`,
+            `Area Kirim: ${targetAreaLabel}`,
+            `Armada Truk: ${fleetLabel}`,
+            `Kru Supir Utama: ${crew?.name || '-'}`,
+            `Kru Helper: ${[helper1?.name, helper2?.name].filter(Boolean).join(', ') || '-'}`,
+            `Estimasi Berangkat: ${depFormatted} WIB`,
+            `Nomor Tracking / SJ: ${created.trackingNumber}`
+          ],
+          status: 'Sukses'
+        });
 
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('akk-new-schedule-added', { detail: created }));
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('akk-new-schedule-added', { detail: created }));
+        }
+
+        const msg = `Halo, Anda ditugaskan untuk pengiriman baru ke ${targetAreaLabel}. Armada: ${selectedFleetObj?.plateNumber || '-'}. Berangkat: ${depFormatted}`;
+        if (crew) sendWhatsAppNotification(crew, msg);
+        if (helper1) sendWhatsAppNotification(helper1, msg);
+        if (helper2) sendWhatsAppNotification(helper2, msg);
+
+        addNotification(
+          'schedule',
+          'Jadwal Baru Berhasil Dirilis',
+          `Penugasan ke ${targetAreaLabel} (${crew?.name || 'Driver'} • ${fleetLabel}) otomatis masuk ke Jadwal & Penugasan serta Portal Driver Mobile.`
+        );
+        setAutoInitMessage(`✅ Jadwal pengiriman baru ke ${targetAreaLabel} (${crew?.name || 'Driver'} • ${fleetLabel}) dari ${originWarehouseLabel} berhasil ditambahkan!`);
+        setTimeout(() => setAutoInitMessage(null), 6000);
+      } finally {
+        setIsSavingSchedule(false);
       }
-
-      const msg = `Halo, Anda ditugaskan untuk pengiriman baru ke ${targetAreaLabel}. Armada: ${selectedFleetObj?.plateNumber || '-'}. Berangkat: ${depFormatted}`;
-      if (crew) sendWhatsAppNotification(crew, msg);
-      if (helper1) sendWhatsAppNotification(helper1, msg);
-      if (helper2) sendWhatsAppNotification(helper2, msg);
-
-      addNotification(
-        'schedule',
-        'Jadwal Baru Berhasil Dirilis',
-        `Penugasan ke ${targetAreaLabel} (${crew?.name || 'Driver'} • ${fleetLabel}) otomatis masuk ke Jadwal & Penugasan serta Portal Driver Mobile.`
-      );
-      setAutoInitMessage(`✅ Jadwal pengiriman baru ke ${targetAreaLabel} (${crew?.name || 'Driver'} • ${fleetLabel}) dari ${originWarehouseLabel} berhasil ditambahkan!`);
-      setTimeout(() => setAutoInitMessage(null), 6000);
     }
 
     setSchedules(logisticsStore.getSchedules());
     const freshTimestamps = calculateScheduleTimestamps(new Date(), 'JAJAG_RETAIL');
     setNewSchedule({
-      trackingNumber: 'TRK-' + new Date().toISOString().substring(0, 10).replace(/-/g, '') + '-' + Math.floor(Math.random() * 900 + 100),
+      trackingNumber: createUniqueTrackingNumber(),
       storeId: 'JAJAG_RETAIL',
       fleetId: fleets[0]?.id || 'flt-01',
       crewId: crews.find(c => c.role.includes('Driver'))?.id || crews[0]?.id || 'crw-01',
@@ -854,9 +872,10 @@ export const ScheduleManagement: React.FC<ScheduleManagementProps> = ({
     setIsAddScheduleOpen(false);
   };
 
-  const handleApproveAreaAndSaveSchedule = (notes: string) => {
-    if (!selectedCrewObj) return;
+  const handleApproveAreaAndSaveSchedule = async (notes: string) => {
+    if (!selectedCrewObj || isSavingSchedule) return;
     const targetAreaLabel = AREA_MAP[newSchedule.storeId] || selectedStoreObj?.storeName || newSchedule.storeId;
+    const effectiveOriginBranchId = newScheduleOriginBranchId === 'branch-banyuwangi' ? 'cab-banyuwangi' : newScheduleOriginBranchId;
 
     logisticsStore.createAreaApprovalRequest({
       crewId: selectedCrewObj.id,
@@ -872,52 +891,66 @@ export const ScheduleManagement: React.FC<ScheduleManagementProps> = ({
       notes
     });
 
-    const created = logisticsStore.addSchedule({
-      ...newSchedule,
-      areaName: targetAreaLabel,
-      cargoDescription: `Karton Box & Sheet Kemasan - Area ${targetAreaLabel}`,
-      originName: CENTRAL_WAREHOUSE.name,
-      originCoords: CENTRAL_WAREHOUSE.coordinates,
-      departureDate: new Date(newSchedule.departureDate).toISOString(),
-      estimatedArrival: new Date(newSchedule.estimatedArrival).toISOString(),
-      areaApprovalStatus: 'approved',
-      areaTripCount: (areaCheck?.tripCount || 0) + 1,
-      isManuallyEdited: true
-    });
+    setIsSavingSchedule(true);
+    try {
+      const res = await logisticsStore.addScheduleAsync({
+        ...newSchedule,
+        trackingNumber: newSchedule.trackingNumber || createUniqueTrackingNumber(),
+        branchId: effectiveOriginBranchId,
+        originBranchId: effectiveOriginBranchId,
+        areaName: targetAreaLabel,
+        cargoDescription: `Karton Box & Sheet Kemasan - Area ${targetAreaLabel}`,
+        originName: CENTRAL_WAREHOUSE.name,
+        originCoords: CENTRAL_WAREHOUSE.coordinates,
+        departureDate: new Date(newSchedule.departureDate).toISOString(),
+        estimatedArrival: new Date(newSchedule.estimatedArrival).toISOString(),
+        areaApprovalStatus: 'approved',
+        areaTripCount: (areaCheck?.tripCount || 0) + 1,
+        isManuallyEdited: true
+      });
+      if (!res.success) {
+        addNotification('sla_warning', 'Gagal Menyimpan Jadwal', res.error || 'Terjadi kendala saat menyimpan jadwal ke database.');
+        return;
+      }
+      const created = res.schedule;
+      branchStore.setScheduleBranch(created.id, effectiveOriginBranchId);
 
-    const crew = crews.find(c => c.id === newSchedule.crewId);
-    const helper1 = crews.find(c => c.id === newSchedule.crewHelperId);
-    const helper2 = crews.find(c => c.id === newSchedule.crewHelper2Id);
-    const fleetLabel = selectedFleetObj
-      ? `${selectedFleetObj.initialCode ? `[${selectedFleetObj.initialCode}] ` : ''}${selectedFleetObj.plateNumber}`
-      : newSchedule.fleetId;
+      const crew = crews.find(c => c.id === newSchedule.crewId);
+      const helper1 = crews.find(c => c.id === newSchedule.crewHelperId);
+      const helper2 = crews.find(c => c.id === newSchedule.crewHelper2Id);
+      const fleetLabel = selectedFleetObj
+        ? `${selectedFleetObj.initialCode ? `[${selectedFleetObj.initialCode}] ` : ''}${selectedFleetObj.plateNumber}`
+        : newSchedule.fleetId;
 
-    logisticsStore.addScheduleChangeLog({
-      fileName: `Input Jadwal Baru (+ Otorisasi Area)`,
-      actionType: 'tambah_jadwal',
-      summary: `Menambahkan jadwal pengiriman baru ke ${targetAreaLabel} (Dispensasi Rotasi)`,
-      changes: [
-        `Area Kirim: ${targetAreaLabel}`,
-        `Armada Truk: ${fleetLabel}`,
-        `Kru Supir Utama: ${crew?.name || '-'}`,
-        `Kru Helper: ${[helper1?.name, helper2?.name].filter(Boolean).join(', ') || '-'}`,
-        `Catatan Otorisasi: ${notes || 'Disetujui'}`
-      ],
-      status: 'Sukses'
-    });
+      logisticsStore.addScheduleChangeLog({
+        fileName: `Input Jadwal Baru (+ Otorisasi Area)`,
+        actionType: 'tambah_jadwal',
+        summary: `Menambahkan jadwal pengiriman baru ke ${targetAreaLabel} (Dispensasi Rotasi)`,
+        changes: [
+          `Area Kirim: ${targetAreaLabel}`,
+          `Armada Truk: ${fleetLabel}`,
+          `Kru Supir Utama: ${crew?.name || '-'}`,
+          `Kru Helper: ${[helper1?.name, helper2?.name].filter(Boolean).join(', ') || '-'}`,
+          `Catatan Otorisasi: ${notes || 'Disetujui'}`
+        ],
+        status: 'Sukses'
+      });
 
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('akk-new-schedule-added', { detail: created }));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('akk-new-schedule-added', { detail: created }));
+      }
+
+      const msg = `Halo, Anda ditugaskan untuk pengiriman baru ke ${targetAreaLabel}. Armada: ${selectedFleetObj?.plateNumber}. Berangkat: ${new Date(newSchedule.departureDate).toLocaleString()}`;
+      if (crew) sendWhatsAppNotification(crew, msg);
+      if (helper1) sendWhatsAppNotification(helper1, msg);
+      if (helper2) sendWhatsAppNotification(helper2, msg);
+
+      setSchedules(logisticsStore.getSchedules());
+      setAreaApprovalModalData(prev => ({ ...prev, isOpen: false }));
+      setIsAddScheduleOpen(false);
+    } finally {
+      setIsSavingSchedule(false);
     }
-
-    const msg = `Halo, Anda ditugaskan untuk pengiriman baru ke ${targetAreaLabel}. Armada: ${selectedFleetObj?.plateNumber}. Berangkat: ${new Date(newSchedule.departureDate).toLocaleString()}`;
-    if (crew) sendWhatsAppNotification(crew, msg);
-    if (helper1) sendWhatsAppNotification(helper1, msg);
-    if (helper2) sendWhatsAppNotification(helper2, msg);
-
-    setSchedules(logisticsStore.getSchedules());
-    setAreaApprovalModalData(prev => ({ ...prev, isOpen: false }));
-    setIsAddScheduleOpen(false);
   };
 
   const handleRejectAndPickOtherDriver = () => {
@@ -1833,9 +1866,10 @@ const YEAR_LIST = ['Semua Tahun', '2024', '2025', '2026', '2027'];
                   </button>
                   <button
                     type="submit"
-                    className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold shadow-lg shadow-blue-600/25 transition cursor-pointer active:scale-95"
+                    disabled={isSavingSchedule}
+                    className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold shadow-lg shadow-blue-600/25 transition cursor-pointer active:scale-95"
                   >
-                    Simpan &amp; Rilis Penugasan
+                    {isSavingSchedule ? 'Menyimpan...' : 'Simpan & Rilis Penugasan'}
                   </button>
                 </div>
               </form>

@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { getDbPool, isDatabaseConfigured } from './db';
 import { validateCameraEvidence } from '../src/components/crew/crewCaptureEvidence';
+import { resolveServerFuelStationGps } from './officialFuelStations';
 /* AKK_CREW_CAPTURE_V68 */
 
 /**
@@ -822,6 +823,18 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
           branchId: r.branchId || r.cabangId || undefined,
           fleetId: r.fleetId || undefined,
           plateNumber: r.plateNumber || '',
+          fuelLocation: r.fuelLocation || undefined,
+          googleMapsUrl: r.googleMapsUrl || r.gmapsUrl || undefined,
+          gmapsUrl: r.gmapsUrl || r.googleMapsUrl || undefined,
+          gpsStatus: r.gpsStatus || undefined,
+          distanceFromStationMeters:
+            r.distanceFromStationMeters != null ? Number(r.distanceFromStationMeters) : undefined,
+          gpsAccuracyMeters:
+            r.gpsAccuracyMeters != null
+              ? Number(r.gpsAccuracyMeters)
+              : r.gpsAccuracy != null
+              ? Number(r.gpsAccuracy)
+              : undefined,
           photoAttached: Boolean(r.photoUrl || r.photos?.length || r.photoUrls?.length || r.hasPhoto || r.has_photo),
           gps: r.gpsLatitude != null && r.gpsLongitude != null ? {
             latitude: Number(r.gpsLatitude), longitude: Number(r.gpsLongitude), accuracy: Number(r.gpsAccuracy || 0)
@@ -1131,6 +1144,19 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
             has_photo: hasPhoto,
             photoAttached: hasPhoto,
             photoCount,
+            googleMapsUrl: r.googleMapsUrl || r.gmapsUrl || undefined,
+            gmapsUrl: r.gmapsUrl || r.googleMapsUrl || undefined,
+            gpsStatus: r.gpsStatus || undefined,
+            distanceFromStationMeters:
+              r.distanceFromStationMeters != null ? Number(r.distanceFromStationMeters) : undefined,
+            gpsAccuracyMeters:
+              r.gpsAccuracyMeters != null
+                ? Number(r.gpsAccuracyMeters)
+                : r.gpsAccuracy != null
+                ? Number(r.gpsAccuracy)
+                : undefined,
+            latitude: r.latitude != null ? Number(r.latitude) : r.gpsLatitude != null ? Number(r.gpsLatitude) : undefined,
+            longitude: r.longitude != null ? Number(r.longitude) : r.gpsLongitude != null ? Number(r.gpsLongitude) : undefined,
             gps:
               r.gpsLatitude != null && r.gpsLongitude != null
                 ? {
@@ -1780,6 +1806,22 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
           ? `[ABSEN KIRIMAN PELANGGAN: ${customerOutletName}] ${note}`
           : note;
       const isAntriQueue = kind === 'kendala' && (kendalaSubType === 'antri_customer' || /antri/i.test(note));
+      const bbmResolution =
+        kind === 'bbm'
+          ? resolveServerFuelStationGps({
+              fuelLocation,
+              areaName,
+              notes: reportNotes,
+              rawLat: report.rawLatitude ?? gps.latitude,
+              rawLng: report.rawLongitude ?? gps.longitude,
+              rawGmapsUrl: report.googleMapsUrl || report.gmapsUrl
+            })
+          : null;
+      const finalLat = bbmResolution?.latitude ?? gps.latitude;
+      const finalLng = bbmResolution?.longitude ?? gps.longitude;
+      const finalMapsUrl =
+        bbmResolution?.googleMapsUrl || `https://www.google.com/maps?q=${finalLat.toFixed(7)},${finalLng.toFixed(7)}`;
+
       const row = {
         id: `crew-v65-${crypto.randomUUID()}`,
         scheduleId: trip.id,
@@ -1824,12 +1866,21 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
         photoSource: photo ? 'camera' : 'manifest_no_photo',
         photoCapturedAt: capture.capturedAt || timestamp,
         gpsCapturedAt: capture.gpsCapturedAt || timestamp,
-        gpsLatitude: gps.latitude,
-        gpsLongitude: gps.longitude,
+        gpsLatitude: finalLat,
+        gpsLongitude: finalLng,
         gpsAccuracy: gps.accuracy,
-        latitude: gps.latitude,
-        longitude: gps.longitude,
-        gmapsUrl: `https://maps.google.com/?q=${gps.latitude},${gps.longitude}`,
+        gpsAccuracyMeters: gps.accuracy,
+        latitude: finalLat,
+        longitude: finalLng,
+        ...(bbmResolution?.rawLatitude !== undefined ? { rawLatitude: bbmResolution.rawLatitude } : {}),
+        ...(bbmResolution?.rawLongitude !== undefined ? { rawLongitude: bbmResolution.rawLongitude } : {}),
+        googleMapsUrl: finalMapsUrl,
+        gmapsUrl: finalMapsUrl,
+        ...(bbmResolution?.gpsStatus ? { gpsStatus: bbmResolution.gpsStatus } : {}),
+        ...(bbmResolution?.distanceFromStationMeters !== undefined
+          ? { distanceFromStationMeters: bbmResolution.distanceFromStationMeters }
+          : {}),
+        ...(report.exifGps && typeof report.exifGps === 'object' ? { exifGps: report.exifGps } : {}),
         date: dateStr,
         timestamp,
         status: kind === 'kendala' || kind === 'retur' ? 'pending' : 'verified',
@@ -1839,7 +1890,12 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
         source: 'crew_v65'
       };
       await opts.saveReport(row);
-      return res.json({ success: true, reportId: row.id });
+      const { photoUrl: _omitPhoto, photoUrls: _omitPhotos, ...rowMeta } = row;
+      return res.json({
+        success: true,
+        reportId: row.id,
+        report: { ...rowMeta, hasPhoto: finalPhotoUrls.length > 0 }
+      });
     } catch (error: any) { return res.status(503).json({ success: false, error: 'Laporan gagal disimpan.' }); }
   });
 

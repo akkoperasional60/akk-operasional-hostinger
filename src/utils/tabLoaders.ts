@@ -60,6 +60,8 @@ export const loadSalesKpi = () => loadOnce('SalesKpi', () =>
   import('../components/sales/SalesKpi').then(m => ({ default: m.SalesKpi })));
 export const loadPurchasingStockAnalysis = () => loadOnce('PurchasingStockAnalysis', () =>
   import('../components/purchasing/PurchasingStockAnalysis').then(m => ({ default: m.PurchasingStockAnalysis })));
+export const loadPurchasingEventCalendar = () => loadOnce('PurchasingEventCalendar', () =>
+  import('../components/purchasing/PurchasingEventCalendar').then(m => ({ default: m.PurchasingEventCalendar })));
 export const loadMuatReturValidationTab = () => loadOnce('MuatReturValidationTab', () =>
   import('../components/sales/MuatReturValidationTab').then(m => ({ default: m.MuatReturValidationTab })));
 export const loadSystemActivityLog = () => loadOnce('SystemActivityLog', () =>
@@ -149,7 +151,7 @@ export function getLoaderForTab(tab: NavTab): (() => Promise<any>) | null {
     case 'warehouse_fleet_cubication':
     case 'purchasing_stok_opname':
     case 'purchasing_kartu_stok': return loadWarehouseManagementSystem;
-    case 'purchasing_stock_overview':
+    case 'purchasing_stock_overview': return loadPurchasingEventCalendar;
     case 'purchasing_stock_forecast': return loadPurchasingStockAnalysis;
     case 'purchasing_muat_validation': return loadMuatReturValidationTab;
     case 'marketing_online':

@@ -201,17 +201,17 @@ const KNOWN_CUSTOMER_POINTS: KnownPointEntry[] = [
   },
   {
     keywords: ['farly', 'spbu farly'],
-    label: 'SPBU Farly Kalipuro',
+    label: 'SPBU Farly (Kalipuro / Banyuwangi)',
     subArea: 'Jl. Yos Sudarso, Klatak, Kec. Kalipuro',
-    latitude: -8.179450,
-    longitude: 114.376120
+    latitude: -8.1794680,
+    longitude: 114.3775310
   },
   {
-    keywords: ['gajah mada', 'spbu gajah mada'],
-    label: 'SPBU Gajah Mada Banyuwangi',
-    subArea: 'Jl. Gajah Mada, Mojopanggung, Kec. Giri',
-    latitude: -8.214820,
-    longitude: 114.354610
+    keywords: ['gajah mada', 'spbu gajah mada', 'gajahmada'],
+    label: 'SPBU Gajah Mada (Banyuwangi)',
+    subArea: 'Jl. Gajah Mada, Kab. Banyuwangi',
+    latitude: -8.2216230,
+    longitude: 114.3619850
   }
 ];
 

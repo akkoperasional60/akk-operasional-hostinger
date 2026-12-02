@@ -574,7 +574,7 @@ export function freshGps(): Promise<{ latitude: number; longitude: number; accur
       p => resolve({ latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: p.coords.accuracy }),
       e => reject(new Error(e.code === 1 ? 'Izin lokasi ditolak. Aktifkan GPS untuk melanjutkan.' :
         'Lokasi belum bisa dibaca. Periksa GPS lalu coba lagi.')),
-      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
     );
   });
 }

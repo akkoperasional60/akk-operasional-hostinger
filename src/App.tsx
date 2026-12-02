@@ -37,6 +37,7 @@ import {
   loadUmurPiutangPelangganPage,
   loadSalesKpi,
   loadPurchasingStockAnalysis,
+  loadPurchasingEventCalendar,
   loadMuatReturValidationTab,
   loadSystemActivityLog,
   loadDepartmentDashboard,
@@ -79,6 +80,7 @@ const FakturBelumLunasPage = lazyWithRetry(loadFakturBelumLunasPage);
 const UmurPiutangPelangganPage = lazyWithRetry(loadUmurPiutangPelangganPage);
 const SalesKpi = lazyWithRetry(loadSalesKpi);
 const PurchasingStockAnalysis = lazyWithRetry(loadPurchasingStockAnalysis);
+const PurchasingEventCalendar = lazyWithRetry(loadPurchasingEventCalendar);
 const MuatReturValidationTab = lazyWithRetry(loadMuatReturValidationTab);
 const SystemActivityLog = lazyWithRetry(loadSystemActivityLog);
 const DepartmentDashboard = lazyWithRetry(loadDepartmentDashboard);
@@ -743,7 +745,7 @@ export default function App() {
       case 'warehouse_cubication': return 'WMS: Kubikasi Barang & Berat Barang';
       case 'warehouse_fleet_cubication': return 'WMS: Simulasi Kubikasi Box Armada & Item Barang';
       case 'purchasing_dashboard': return 'Dashboard Departemen Adm. Pembelian';
-      case 'purchasing_stock_overview': return 'Analisa Stok: Ringkasan & Status';
+      case 'purchasing_stock_overview': return 'Pembelian: Kalender Event & PO';
       case 'purchasing_stock_forecast': return 'Analisa Stok: Prediksi Kebutuhan';
       case 'purchasing_muat_validation': return 'Pembelian: Validasi Barang Salah Muat & Retur';
       case 'marketing_online': return 'Departemen Marketing: Prospek & Proaktif Online';
@@ -1331,7 +1333,7 @@ export default function App() {
             />
           )}
           {currentTab === 'purchasing_stock_overview' && (
-            <PurchasingStockAnalysis tab="overview" />
+            <PurchasingEventCalendar />
           )}
           {currentTab === 'purchasing_stock_forecast' && (
             <PurchasingStockAnalysis tab="forecast" />

@@ -26,6 +26,9 @@ import { CrewFormKirimManifest } from './CrewFormKirimManifest';
 import { CrewArt } from './CrewIllustrations';
 import { validateCameraEvidence, type CameraEvidence } from './crewCaptureEvidence';
 import { compressImageForUpload, formatBytesKb } from '../../utils/imageCompressor';
+import { useAccurateGps } from '../../hooks/useAccurateGps';
+import { extractExifFromFile } from '../../utils/exifMetadata';
+import { resolveFuelStationGps } from '../../utils/officialFuelStations';
 import './crewFieldV66.css';
 
 function formatSolutionWib(iso?: string): string {
@@ -81,8 +84,19 @@ function mapDriverReportToFieldReport(r: DriverHelperReport): FieldReport {
   };
 }
 
-async function buildEvidenceFromPhoto(photo: string): Promise<CameraEvidence> {
-  const gps = await freshGps().catch(() => ({ latitude: -8.1906, longitude: 114.3708, accuracy: 25 }));
+async function buildEvidenceFromPhoto(
+  photo: string,
+  preferredGps?: { latitude: number; longitude: number; accuracy: number } | null,
+  exifGps?: { latitude: number; longitude: number } | null
+): Promise<CameraEvidence> {
+  const gps =
+    preferredGps && Number.isFinite(preferredGps.latitude) && Number.isFinite(preferredGps.longitude)
+      ? preferredGps
+      : await freshGps().catch(() =>
+          exifGps && Number.isFinite(exifGps.latitude) && Number.isFinite(exifGps.longitude)
+            ? { latitude: exifGps.latitude, longitude: exifGps.longitude, accuracy: 20 }
+            : { latitude: -8.1906, longitude: 114.3708, accuracy: 25 }
+        );
   const nowIso = new Date().toISOString();
   return {
     photo,
@@ -133,6 +147,7 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
   const [fuelLocation, setFuelLocation] = useState<FuelStationChoice>('Farly');
   const [fuelUrgentReason, setFuelUrgentReason] = useState('');
   const [bbmPhotos, setBbmPhotos] = useState<CameraEvidence[]>([]);
+  const [bbmExifGps, setBbmExifGps] = useState<{ latitude: number; longitude: number } | null>(null);
   // Kendala fields
   const [kendalaSubType, setKendalaSubType] = useState<'jalan_rute' | 'antri_customer'>('jalan_rute');
   // Absen Toko + Retur structured fields
@@ -160,6 +175,34 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
   const selectedIdRef = useRef<string | null>(selectedId);
   selectedIdRef.current = selectedId;
   const main = useRef<HTMLElement | null>(null);
+
+  const accurateGps = useAccurateGps({
+    enabled: screen === 'laporan' && reportKind === 'bbm',
+    timeoutMs: 15000
+  });
+
+  const liveBbmGpsFix = useMemo(() => {
+    if (accurateGps.reading) {
+      return {
+        latitude: accurateGps.reading.latitude,
+        longitude: accurateGps.reading.longitude,
+        accuracy: Math.max(1, accurateGps.reading.accuracyMeters || 15)
+      };
+    }
+    return null;
+  }, [accurateGps.reading]);
+
+  const liveBbmSpbuPreview = useMemo(() => {
+    if (reportKind !== 'bbm') return null;
+    const rawLat = accurateGps.reading?.latitude ?? bbmExifGps?.latitude ?? null;
+    const rawLng = accurateGps.reading?.longitude ?? bbmExifGps?.longitude ?? null;
+    if (rawLat === null || rawLng === null) return null;
+    return resolveFuelStationGps({
+      fuelLocation,
+      rawLat,
+      rawLng
+    });
+  }, [reportKind, fuelLocation, accurateGps.reading, bbmExifGps]);
 
   // Guaranteed finally { setLoading(false); setRefreshing(false); } prevents hanging spinner on timeout/abort.
   const fetchShipments = useCallback(async (quiet = false, afterMutation = false, force = false) => {
@@ -431,6 +474,7 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
     setFuelLocation('Farly');
     setFuelUrgentReason('');
     setBbmPhotos([]);
+    setBbmExifGps(null);
     setKendalaSubType('jalan_rute');
     setOutletName('');
     setReturInvoice('');
@@ -562,16 +606,32 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
         const created: CameraEvidence[] = [];
         let totalCompressedBytes = 0;
         let totalOriginalBytes = 0;
+        let detectedExifGps: { latitude: number; longitude: number } | null = bbmExifGps;
         for (const f of picked) {
-          const compressed = await compressImageForUpload(f, {
-            maxWidth: 1024,
-            maxHeight: 1024,
-            quality: 0.72,
-            maxTargetBytes: 200 * 1024
-          });
+          const [compressed, exifMeta] = await Promise.all([
+            compressImageForUpload(f, {
+              maxWidth: 1024,
+              maxHeight: 1024,
+              quality: 0.72,
+              maxTargetBytes: 200 * 1024
+            }),
+            extractExifFromFile(f).catch(() => null)
+          ]);
+          if (exifMeta?.gps) {
+            detectedExifGps = exifMeta.gps;
+          }
           totalCompressedBytes += compressed.compressedBytes;
           totalOriginalBytes += compressed.originalBytes;
-          created.push(await buildEvidenceFromPhoto(compressed.dataUrl));
+          created.push(
+            await buildEvidenceFromPhoto(
+              compressed.dataUrl,
+              liveBbmGpsFix,
+              exifMeta?.gps || detectedExifGps
+            )
+          );
+        }
+        if (detectedExifGps) {
+          setBbmExifGps(detectedExifGps);
         }
         setBbmPhotos(prev => [...prev, ...created].slice(0, 6));
         setPhotoCompressionInfo(
@@ -650,13 +710,16 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
       }
       const allPhotos = bbmPhotos.length > 0 ? bbmPhotos.map(p => p.photo) : [primaryEv.photo];
       const tripSnap = reportTrip;
+      const effectiveBbmGps = liveBbmGpsFix || primaryEv.gps;
       void invoke(
         () =>
           submitWorkReport(user, tripSnap.id, 'bbm', effectiveNote, primaryEv, {
             fuelLocation,
             fuelUrgentReason: fuelLocation === 'SPBU Lain (Urgent)' ? fuelUrgentReason.trim() : undefined,
             photoUrls: allPhotos,
-            tripSnapshot: tripSnap
+            tripSnapshot: tripSnap,
+            accurateGps: effectiveBbmGps,
+            exifGps: bbmExifGps
           }),
         'Laporan pengisian BBM tersimpan.',
         resetReport,
@@ -1432,6 +1495,65 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
                           )}
                         </div>
 
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <MapPin
+                                size={15}
+                                className={
+                                  accurateGps.status === 'locked'
+                                    ? 'text-emerald-600 shrink-0'
+                                    : accurateGps.status === 'error'
+                                    ? 'text-rose-600 shrink-0'
+                                    : 'text-blue-600 shrink-0'
+                                }
+                              />
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold text-slate-900">
+                                  {accurateGps.status === 'locked' && accurateGps.reading
+                                    ? `GPS Satelit Terkunci · Akurasi ±${accurateGps.reading.accuracyMeters} m`
+                                    : accurateGps.status === 'error'
+                                    ? 'GPS Satelit Belum Terkunci'
+                                    : 'Mengunci Koordinat GPS Satelit...'}
+                                </div>
+                                <div className="text-[11px] text-slate-500 font-mono truncate">
+                                  {accurateGps.reading
+                                    ? `${accurateGps.reading.latitude.toFixed(6)}, ${accurateGps.reading.longitude.toFixed(6)}`
+                                    : bbmExifGps
+                                    ? `EXIF Foto: ${bbmExifGps.latitude.toFixed(6)}, ${bbmExifGps.longitude.toFixed(6)}`
+                                    : accurateGps.error || 'Meminta sinyal satelit presisi tinggi'}
+                                </div>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void accurateGps.refreshGps()}
+                              disabled={busy}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-blue-600 hover:bg-slate-100 cursor-pointer shrink-0"
+                            >
+                              <RefreshCw size={12} />
+                              <span>Kunci Ulang GPS</span>
+                            </button>
+                          </div>
+
+                          {liveBbmSpbuPreview?.gpsStatus && fuelLocation !== 'SPBU Lain (Urgent)' && (
+                            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200 text-[11px]">
+                              <span className="text-slate-600 font-medium">
+                                Validasi Titik SPBU {fuelLocation}:
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-md border font-semibold ${
+                                  liveBbmSpbuPreview.isWithinGeofence
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-amber-50 text-amber-700 border-amber-200'
+                                }`}
+                              >
+                                {liveBbmSpbuPreview.gpsStatus}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
                         <Button
                           type="submit"
                           disabled={
@@ -2067,6 +2189,7 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
       {cameraOpen && reportTrip && reportKind && (
         <CrewLiveCamera
           key={`${reportTrip.id}:${reportKind}:${cameraTarget}`}
+          preferredGps={reportKind === 'bbm' ? liveBbmGpsFix : null}
           title={
             cameraTarget === 'retur_faktur'
               ? 'Foto Faktur Retur'

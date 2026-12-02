@@ -588,14 +588,14 @@ export const CANONICAL_SIDEBAR_MODULES: CanonicalModuleDef[] = [
   {
     id: 'purchasing',
     name: 'Adm Pembelian (Purchasing)',
-    description: 'Dashboard pembelian, stok opname (integrasi gudang), kartu stok digital, ringkasan stok bahan, dan prediksi kebutuhan reorder.',
+    description: 'Dashboard pembelian, stok opname (integrasi gudang), kartu stok digital, kalender event & PO supplier, dan prediksi kebutuhan reorder.',
     borderClass: 'border-purple-500/30',
     iconBgClass: 'bg-purple-500/15 text-purple-400',
     subMenus: [
       { id: 'purchasing_dashboard', name: 'Dashboard Pembelian' },
       { id: 'purchasing_stok_opname', name: 'Stok Opname' },
       { id: 'purchasing_kartu_stok', name: 'Kartu Stok' },
-      { id: 'purchasing_stock_overview', name: 'Ringkasan Stok Bahan' },
+      { id: 'purchasing_stock_overview', name: 'Kalender Event & PO' },
       { id: 'purchasing_stock_forecast', name: 'Prediksi Kebutuhan Stok' },
       { id: 'purchasing_muat_validation', name: 'Validasi Barang Salah Muat & Retur' }
     ]

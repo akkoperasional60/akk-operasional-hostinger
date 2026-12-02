@@ -1,5 +1,11 @@
 import React from 'react';
 
+export interface ExifGpsMetadata {
+  latitude: number;
+  longitude: number;
+  source: 'EXIF_BINARY';
+}
+
 export interface ExifTimestampMetadata {
   /** Waktu dan tanggal persis saat rana kamera memotret objek (YYYY:MM:DD HH:MM:SS) */
   DateTimeOriginal: string;
@@ -13,6 +19,8 @@ export interface ExifTimestampMetadata {
   SubSecTimeOriginal: string;
   /** Sumber tag EXIF: 'EXIF_BINARY' jika dibaca langsung dari header file JPEG, atau 'CAMERA_CAPTURE_SENSOR' */
   source?: 'EXIF_BINARY' | 'CAMERA_CAPTURE_SENSOR';
+  /** Koordinat GPS asli yang tertanam di metadata EXIF file foto (jika tersedia) */
+  gps?: ExifGpsMetadata;
 }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -109,8 +117,8 @@ function parseExifTagsFromArrayBuffer(buffer: ArrayBuffer): Partial<ExifTimestam
           return out.trim();
         };
 
-        const readIfd = (ifdRelOffset: number): Record<number, string | number> => {
-          const result: Record<number, string | number> = {};
+        const readIfd = (ifdRelOffset: number): Record<number, string | number | number[]> => {
+          const result: Record<number, string | number | number[]> = {};
           const dirStart = tiffStart + ifdRelOffset;
           if (dirStart + 2 > length) return result;
           const numEntries = view.getUint16(dirStart, littleEndian);
@@ -133,16 +141,53 @@ function parseExifTagsFromArrayBuffer(buffer: ArrayBuffer): Partial<ExifTimestam
                 }
               }
             } else if (type === 4 && count === 1) {
-              // LONG (used for ExifIFDPointer 0x8769)
+              // LONG (used for ExifIFDPointer 0x8769 and GPSInfoIFDPointer 0x8825)
               result[tag] = view.getUint32(valueOffset, littleEndian);
+            } else if (type === 5 && count > 0 && count <= 8) {
+              // RATIONAL (2x uint32 numerator/denominator — used for GPS DMS coordinates)
+              const relOffset = view.getUint32(valueOffset, littleEndian);
+              const absOffset = tiffStart + relOffset;
+              if (absOffset + count * 8 <= length) {
+                const vals: number[] = [];
+                for (let rIdx = 0; rIdx < count; rIdx++) {
+                  const num = view.getUint32(absOffset + rIdx * 8, littleEndian);
+                  const den = view.getUint32(absOffset + rIdx * 8 + 4, littleEndian);
+                  vals.push(den > 0 ? num / den : 0);
+                }
+                result[tag] = vals;
+              }
             }
           }
           return result;
         };
 
+        const dmsToDecimal = (dms: unknown, ref: unknown): number | null => {
+          if (!Array.isArray(dms) || dms.length < 3) return null;
+          const [deg, min, sec] = dms;
+          if (!Number.isFinite(deg) || !Number.isFinite(min) || !Number.isFinite(sec)) return null;
+          let decimal = deg + min / 60 + sec / 3600;
+          const refStr = String(ref || '').trim().toUpperCase();
+          if (refStr === 'S' || refStr === 'W') decimal = -Math.abs(decimal);
+          if (!Number.isFinite(decimal)) return null;
+          return Number(decimal.toFixed(7));
+        };
+
         const ifd0 = readIfd(firstIfdOffset);
         const exifIfdPointer = typeof ifd0[0x8769] === 'number' ? (ifd0[0x8769] as number) : null;
         const exifIfd = exifIfdPointer ? readIfd(exifIfdPointer) : {};
+
+        const gpsIfdPointer = typeof ifd0[0x8825] === 'number' ? (ifd0[0x8825] as number) : null;
+        const gpsIfd = gpsIfdPointer ? readIfd(gpsIfdPointer) : {};
+        const parsedLat = dmsToDecimal(gpsIfd[0x0002], gpsIfd[0x0001]);
+        const parsedLng = dmsToDecimal(gpsIfd[0x0004], gpsIfd[0x0003]);
+        const parsedGps: ExifGpsMetadata | undefined =
+          parsedLat !== null &&
+          parsedLng !== null &&
+          Math.abs(parsedLat) <= 90 &&
+          Math.abs(parsedLng) <= 180 &&
+          !(Math.abs(parsedLat) < 0.0001 && Math.abs(parsedLng) < 0.0001)
+            ? { latitude: parsedLat, longitude: parsedLng, source: 'EXIF_BINARY' }
+            : undefined;
 
         const dtOriginal =
           (exifIfd[0x9003] as string) || (ifd0[0x0132] as string) || '';
@@ -155,7 +200,7 @@ function parseExifTagsFromArrayBuffer(buffer: ArrayBuffer): Partial<ExifTimestam
         const subSecOriginal =
           (exifIfd[0x9291] as string) || (exifIfd[0x9290] as string) || '';
 
-        if (dtOriginal || dtDigitized) {
+        if (dtOriginal || dtDigitized || parsedGps) {
           return {
             DateTimeOriginal: dtOriginal || dtDigitized,
             DateTimeDigitized: dtDigitized || dtOriginal,
@@ -163,6 +208,7 @@ function parseExifTagsFromArrayBuffer(buffer: ArrayBuffer): Partial<ExifTimestam
             OffsetTime: offsetTime,
             SubSecTimeOriginal: subSecOriginal,
             source: 'EXIF_BINARY',
+            ...(parsedGps ? { gps: parsedGps } : {})
           };
         }
       }
@@ -181,14 +227,15 @@ export async function extractExifFromFile(file: File): Promise<ExifTimestampMeta
   try {
     const buffer = await file.slice(0, 131072).arrayBuffer();
     const parsed = parseExifTagsFromArrayBuffer(buffer);
-    if (parsed && parsed.DateTimeOriginal) {
+    if (parsed && (parsed.DateTimeOriginal || parsed.gps)) {
       return {
-        DateTimeOriginal: parsed.DateTimeOriginal,
-        DateTimeDigitized: parsed.DateTimeDigitized || parsed.DateTimeOriginal,
+        DateTimeOriginal: parsed.DateTimeOriginal || base.DateTimeOriginal,
+        DateTimeDigitized: parsed.DateTimeDigitized || parsed.DateTimeOriginal || base.DateTimeDigitized,
         OffsetTimeOriginal: parsed.OffsetTimeOriginal || base.OffsetTimeOriginal,
         OffsetTime: parsed.OffsetTime || parsed.OffsetTimeOriginal || base.OffsetTime,
         SubSecTimeOriginal: parsed.SubSecTimeOriginal || base.SubSecTimeOriginal,
         source: 'EXIF_BINARY',
+        ...(parsed.gps ? { gps: parsed.gps } : {})
       };
     }
   } catch {
@@ -308,6 +355,14 @@ export const ExifMetadataBadge: React.FC<{
           </span>
         </div>
       </div>
+      {data.gps && (
+        <div className="mt-1.5 bg-slate-950/70 rounded-lg px-2 py-1 border border-emerald-500/30 text-[10px] flex items-center justify-between gap-2">
+          <span className="text-slate-400">EXIF GPS Foto:</span>
+          <span className="text-emerald-300 font-bold">
+            {data.gps.latitude.toFixed(6)}, {data.gps.longitude.toFixed(6)}
+          </span>
+        </div>
+      )}
     </div>
   );
 };

@@ -752,6 +752,15 @@ export interface FuelLog {
   odometerPhotoUrl?: string;
   hasPhoto?: boolean;
   has_photo?: boolean;
+  latitude?: number;
+  longitude?: number;
+  rawLatitude?: number;
+  rawLongitude?: number;
+  googleMapsUrl?: string;
+  gmapsUrl?: string;
+  gpsStatus?: string;
+  distanceFromStationMeters?: number;
+  gpsAccuracyMeters?: number;
   createdAt: string;
   verifiedBy?: string;
 }

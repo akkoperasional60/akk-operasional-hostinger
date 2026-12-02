@@ -10,6 +10,8 @@ import * as XLSX from "xlsx";
 import { query as mysqlQuery, getDbPool, testConnection as testMysqlConnection, isDatabaseConfigured, resetCircuitBreaker as resetMysqlCircuitBreaker, isCircuitOpen as isMysqlCircuitOpen } from "./server/db";
 import { registerCrewClaimRoutes } from './server/crewClaims';
 import { registerCrewQaRoutes, setCrewQaChangedListener } from './server/crewQa';
+import { SERVER_OFFICIAL_FUEL_STATION_LIST, SERVER_OFFICIAL_FUEL_STATIONS, detectServerOfficialStation, resolveServerFuelStationGps } from './server/officialFuelStations';
+import { buildPurchaseCalendarTemplateEvents } from './server/purchaseCalendarTemplate';
 
 let cachedSharpModule: any = undefined;
 async function getSharp(): Promise<any | null> {
@@ -533,7 +535,35 @@ async function startServer() {
           scheduleDateStr, cabangId, JSON.stringify(sch)
         ]
       );
-    } catch {}
+    } catch (err: any) {
+      if (err?.code === 'ER_DUP_ENTRY' || String(err?.message || '').includes('Duplicate entry')) {
+        const disambiguatedTracking = `${tracking.slice(0, 80)}-${String(sch.id).slice(-8)}`.slice(0, 98);
+        await mysqlQuery(
+          `INSERT INTO schedules (
+             id, tracking_number, origin_name, origin_latitude, origin_longitude, store_id, fleet_id, crew_id,
+             crew_helper_id, crew_helper2_id, status, departure_date, estimated_arrival, actual_arrival,
+             cargo_description, cargo_weight_ton, is_inter_island, ferry_booking_code, transit_port, notes,
+             schedule_date, cabang_id, payload_json
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+             tracking_number=VALUES(tracking_number), origin_name=VALUES(origin_name), origin_latitude=VALUES(origin_latitude),
+             origin_longitude=VALUES(origin_longitude), store_id=VALUES(store_id), fleet_id=VALUES(fleet_id), crew_id=VALUES(crew_id),
+             crew_helper_id=VALUES(crew_helper_id), crew_helper2_id=VALUES(crew_helper2_id), status=VALUES(status),
+             departure_date=VALUES(departure_date), estimated_arrival=VALUES(estimated_arrival), actual_arrival=VALUES(actual_arrival),
+             cargo_description=VALUES(cargo_description), cargo_weight_ton=VALUES(cargo_weight_ton), is_inter_island=VALUES(is_inter_island),
+             ferry_booking_code=VALUES(ferry_booking_code), transit_port=VALUES(transit_port), notes=VALUES(notes),
+             schedule_date=VALUES(schedule_date), cabang_id=VALUES(cabang_id), payload_json=VALUES(payload_json)`,
+          [
+            String(sch.id), disambiguatedTracking, sch.originName || 'Gudang Pusat Banyuwangi DC', Number(originCoords[0] ?? -8.1906), Number(originCoords[1] ?? 114.3708),
+            sch.storeId || null, fleetId, sch.crewId || null, sch.crewHelperId || null, sch.crewHelper2Id || null,
+            sch.status || 'scheduled', toMysqlDateTime(sch.departureDate), toMysqlDateTime(sch.estimatedArrival, new Date(Date.now() + 8 * 60 * 60 * 1000)),
+            sch.actualArrival ? toMysqlDateTime(sch.actualArrival) : null, sch.cargoDescription || '-', Number(sch.cargoWeightTon || 0), sch.isInterIsland ? 1 : 0,
+            sch.ferryBookingCode || null, sch.transitPort || null, sch.notes || null,
+            scheduleDateStr, cabangId, JSON.stringify(sch)
+          ]
+        ).catch(() => {});
+      }
+    }
 
     await mysqlQuery(
       `INSERT INTO delivery_schedules (
@@ -1117,6 +1147,11 @@ async function startServer() {
     ['hr_dashboard', 'ga_security', 'training_videos', 'attendance', 'hr_data_karyawan', 'absensi_kehadiran'],
     ['super_admin', 'dispatcher', 'spv_logistik', 'operasional', 'koordinator_driver', 'pengiriman', 'hr_admin', 'driver', 'crew_helper']
   );
+  const requirePurchasingWrite = requireModuleWrite(
+    'purchasing',
+    ['purchasing_stock_overview', 'purchasing_dashboard', 'po_vendor', 'permintaan_pembelian'],
+    ['super_admin', 'purchasing_admin', 'spv_purchasing_admin']
+  );
 
   const isValidCoordinatePair = (rawLat: any, rawLng: any): { valid: boolean; lat: number; lng: number } => {
     const lat = typeof rawLat === 'string' ? Number(rawLat.replace(',', '.').trim()) : Number(rawLat);
@@ -1541,6 +1576,43 @@ async function startServer() {
         INDEX idx_overdue_period (period_date, period_month),
         INDEX idx_overdue_pelanggan (nama_pelanggan),
         INDEX idx_overdue_status_net (status_faktur, net_category)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+      `CREATE TABLE IF NOT EXISTS official_fuel_stations (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        station_key VARCHAR(64) NOT NULL UNIQUE,
+        station_name VARCHAR(191) NOT NULL,
+        latitude DECIMAL(10,7) NOT NULL,
+        longitude DECIMAL(10,7) NOT NULL,
+        google_maps_url VARCHAR(512) NOT NULL,
+        geofence_radius_meters INT NOT NULL DEFAULT 250,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+      `CREATE TABLE IF NOT EXISTS purchase_calendar_events (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        title VARCHAR(191) NOT NULL,
+        start_date DATE NOT NULL,
+        end_date DATE NOT NULL,
+        category VARCHAR(64) NOT NULL DEFAULT 'Moment Tahunan',
+        notes TEXT NULL,
+        po_status ENUM('belum_po', 'sebagian_po', 'sudah_po') NOT NULL DEFAULT 'belum_po',
+        created_by VARCHAR(150) NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_pce_dates (start_date, end_date),
+        INDEX idx_pce_status (po_status)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+      `CREATE TABLE IF NOT EXISTS purchase_calendar_items (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        event_id VARCHAR(64) NOT NULL,
+        item_name VARCHAR(255) NOT NULL,
+        specification VARCHAR(255) NULL,
+        target_qty VARCHAR(100) NULL,
+        supplier_name VARCHAR(191) NULL,
+        is_ordered TINYINT(1) NOT NULL DEFAULT 0,
+        ordered_at DATETIME NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_pci_event (event_id),
+        CONSTRAINT fk_pci_event FOREIGN KEY (event_id) REFERENCES purchase_calendar_events(id) ON DELETE CASCADE
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
     ];
     for (const sql of statements) {
@@ -1561,6 +1633,12 @@ async function startServer() {
     const safeAlterOrIndex: string[] = [
       "ALTER TABLE fuel_logs ADD COLUMN log_date DATE NULL",
       "ALTER TABLE fuel_logs ADD COLUMN cabang_id VARCHAR(64) NULL",
+      "ALTER TABLE fuel_logs ADD COLUMN latitude DECIMAL(10,7) NULL",
+      "ALTER TABLE fuel_logs ADD COLUMN longitude DECIMAL(10,7) NULL",
+      "ALTER TABLE fuel_logs ADD COLUMN google_maps_url VARCHAR(512) NULL",
+      "ALTER TABLE fuel_logs ADD COLUMN gps_status VARCHAR(64) NULL",
+      "ALTER TABLE fuel_logs ADD COLUMN distance_from_station_meters INT NULL",
+      "ALTER TABLE fuel_logs ADD COLUMN gps_accuracy_meters INT NULL",
       "UPDATE fuel_logs SET log_date = DATE(logged_at) WHERE log_date IS NULL AND logged_at IS NOT NULL",
       "CREATE INDEX idx_date_branch ON fuel_logs (log_date, cabang_id)",
       "CREATE INDEX idx_fuel_logged_at_fleet ON fuel_logs (logged_at, fleet_id)",
@@ -1590,6 +1668,21 @@ async function startServer() {
       } catch {
         // Ignore if column or index already exists
       }
+    }
+    for (const st of SERVER_OFFICIAL_FUEL_STATION_LIST) {
+      try {
+        await mysqlQuery(
+          `INSERT INTO official_fuel_stations (id, station_key, station_name, latitude, longitude, google_maps_url, geofence_radius_meters)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+             station_name = VALUES(station_name),
+             latitude = VALUES(latitude),
+             longitude = VALUES(longitude),
+             google_maps_url = VALUES(google_maps_url),
+             geofence_radius_meters = VALUES(geofence_radius_meters)`,
+          [`spbu-${st.key}`, st.key, st.stationName, st.latitude, st.longitude, st.googleMapsUrl, st.geofenceRadiusMeters]
+        );
+      } catch {}
     }
   };
 
@@ -3300,13 +3393,15 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
           });
         }
 
-        let existingPayload: any = null;
-        try {
-          const rows = await mysqlQuery<any[]>("SELECT state_json FROM app_state WHERE state_key = ? LIMIT 1", ['schedules_payload']);
-          if (Array.isArray(rows) && rows.length > 0 && rows[0]?.state_json) {
-            existingPayload = typeof rows[0].state_json === 'string' ? JSON.parse(rows[0].state_json) : rows[0].state_json;
-          }
-        } catch {}
+        let existingPayload: any = inMemorySchedulesPayload;
+        if (!existingPayload && isDatabaseConfigured()) {
+          try {
+            const rows = await mysqlQuery<any[]>("SELECT state_json FROM app_state WHERE state_key = ? LIMIT 1", ['schedules_payload']);
+            if (Array.isArray(rows) && rows.length > 0 && rows[0]?.state_json) {
+              existingPayload = typeof rows[0].state_json === 'string' ? JSON.parse(rows[0].state_json) : rows[0].state_json;
+            }
+          } catch {}
+        }
         if (!existingPayload) {
           existingPayload = readPersistentAppState('schedules_payload') || { schedules: [], weeks: [], deletedIds: [], month: 'Januari', year: new Date().getFullYear(), count: 0 };
         }
@@ -3320,8 +3415,11 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
 
         if (action === 'delete') {
           deletedIdsSet.add(targetId);
-          existingPayload.schedules = schedules.filter((sch: any) => String(sch?.id || '') !== targetId);
-        } else if (index >= 0) {
+          existingPayload = {
+            ...existingPayload,
+            schedules: schedules.filter((sch: any) => String(sch?.id || '') !== targetId)
+          };
+        } else if (action !== 'create' && index >= 0) {
           deletedIdsSet.delete(targetId);
           schedules[index] = {
             ...schedules[index],
@@ -3329,13 +3427,22 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
             id: scheduleData?.id || targetId,
             updatedAt: scheduleData?.updatedAt || nowIso
           };
-          existingPayload.schedules = schedules;
+          existingPayload = {
+            ...existingPayload,
+            schedules
+          };
         } else if (scheduleData && Object.keys(scheduleData).length > 1 && (scheduleData.departureDate || scheduleData.areaName || scheduleData.trackingNumber)) {
-          deletedIdsSet.delete(targetId);
-          existingPayload.schedules = [
-            { ...scheduleData, id: scheduleData?.id || targetId, updatedAt: scheduleData?.updatedAt || nowIso },
-            ...schedules
-          ];
+          const finalId = index >= 0 && action === 'create'
+            ? `sch-${crypto.randomUUID()}`
+            : (scheduleData?.id || targetId);
+          deletedIdsSet.delete(finalId);
+          existingPayload = {
+            ...existingPayload,
+            schedules: [
+              { ...scheduleData, id: finalId, updatedAt: scheduleData?.updatedAt || nowIso },
+              ...schedules
+            ]
+          };
         }
 
         existingPayload.deletedIds = Array.from(deletedIdsSet).slice(-500);
@@ -3343,6 +3450,8 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
         existingPayload.source = 'store_middleware';
         existingPayload.count = Array.isArray(existingPayload.schedules) ? existingPayload.schedules.length : 0;
 
+        inMemorySchedulesPayload = existingPayload;
+        lastSchedulesDbSyncAt = Date.now();
         writePersistentAppState('schedules_payload', existingPayload);
         await mysqlQuery(
           `INSERT INTO app_state (state_key, state_json, updated_at) VALUES (?, ?, NOW())
@@ -3353,9 +3462,11 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
         // Non-blocking background sync to normalized schedules table so HTTP response returns immediately
         setImmediate(() => {
           if (action === 'delete') {
+            mysqlQuery('DELETE FROM delivery_schedules WHERE schedule_id = ?', [targetId]).catch(() => {});
             mysqlQuery('DELETE FROM schedules WHERE id = ?', [targetId]).catch(() => {});
           } else if ((scheduleData?.id || targetId) && (scheduleData?.departureDate || scheduleData?.areaName)) {
-            upsertScheduleRow({ ...scheduleData, id: scheduleData?.id || targetId }).catch(() => {});
+            const savedItem = existingPayload.schedules.find((s: any) => String(s?.id || '') === String(scheduleData?.id || targetId)) || { ...scheduleData, id: scheduleData?.id || targetId };
+            upsertScheduleRow(savedItem).catch(() => {});
           }
         });
       }
@@ -3709,12 +3820,32 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
         ? { ...raw.fleet, id: fleetId || raw.fleet.id, branchId: cabangId }
         : undefined;
 
+      let existingPayload: any = inMemorySchedulesPayload;
+      if (!existingPayload) {
+        existingPayload = await Promise.race([
+          refreshSchedulesPayloadFromDb(),
+          new Promise<any>(resolve => setTimeout(() => resolve(null), 1200))
+        ]);
+      }
+      if (!existingPayload) {
+        existingPayload = readPersistentAppState('schedules_payload') || {};
+      }
+      const existingList = Array.isArray(existingPayload?.schedules) ? existingPayload.schedules : [];
+      const existingIdsSet = new Set(existingList.map((s: any) => String(s?.id || '').trim()).filter(Boolean));
+      const existingTrackingSet = new Set(existingList.map((s: any) => String(s?.trackingNumber || '').trim()).filter(Boolean));
+
+      const requestedId = String(raw.id || raw.schedule_id || '').trim();
       const scheduleId =
-        String(raw.id || raw.schedule_id || '').trim() ||
-        `sch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        requestedId && !existingIdsSet.has(requestedId) && !requestedId.startsWith('batch-')
+          ? requestedId
+          : `sch-${crypto.randomUUID()}`;
+
+      const requestedTracking = String(raw.trackingNumber || raw.po_code || '').trim();
       const trackingNumber =
-        String(raw.trackingNumber || raw.po_code || '').trim() ||
-        `PO-AKK-${scheduleDate.replace(/-/g, '')}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+        requestedTracking && !existingTrackingSet.has(requestedTracking)
+          ? requestedTracking
+          : `PO-AKK-${scheduleDate.replace(/-/g, '')}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+
       const nowIso = new Date().toISOString();
 
       const normalizedSchedule = {
@@ -3739,21 +3870,8 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
         createdAt: String(raw.createdAt || nowIso)
       };
 
-      let existingPayload: any = inMemorySchedulesPayload;
-      if (!existingPayload) {
-        existingPayload = await Promise.race([
-          refreshSchedulesPayloadFromDb(),
-          new Promise<any>(resolve => setTimeout(() => resolve(null), 1200))
-        ]);
-      }
-      if (!existingPayload) {
-        existingPayload = readPersistentAppState('schedules_payload') || {};
-      }
-      const existingList = Array.isArray(existingPayload?.schedules) ? existingPayload.schedules : [];
-      const nextList = [
-        normalizedSchedule,
-        ...existingList.filter((s: any) => String(s?.id || '') !== scheduleId)
-      ];
+      // Always insert a new unique row; never overwrite existing schedules by driver/area/date/fleet
+      const nextList = [normalizedSchedule, ...existingList];
       const deletedIds = (Array.isArray(existingPayload?.deletedIds) ? existingPayload.deletedIds : [])
         .map((x: any) => String(x))
         .filter((x: string) => x !== scheduleId);
@@ -3780,9 +3898,10 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
         await upsertScheduleRow(normalizedSchedule);
       }
 
-      broadcastCrewSyncEvent('schedule_created');
+      broadcastCrewSyncEvent('schedule_created', scheduleId);
       return res.json({
         success: true,
+        id: scheduleId,
         schedule: normalizedSchedule,
         schedule_date: scheduleDate,
         tanggal_berangkat: tanggalBerangkat,
@@ -3987,13 +4106,54 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
     const hNameLower = String(r.helperName || '').trim().toLowerCase();
     const clearSelfHelper = isHelperRole && hNameLower && dNameLower && hNameLower === dNameLower;
     const isRead = Boolean(r.isReadByCrew || r.is_read_by_crew || r.driverAcknowledged);
+    const catLower = String(r.category || r.reportType || r.type || '').toLowerCase().trim();
+    const isFuelReport = catLower === 'isi_bbm' || catLower === 'bbm';
+    const bbmResolution = isFuelReport
+      ? resolveServerFuelStationGps({
+          fuelLocation: r.fuelLocation,
+          gasStation: r.gasStation,
+          areaName: r.areaName || r.area,
+          notes: r.notes || r.note,
+          rawLat: r.rawLatitude ?? r.gpsLatitude ?? r.latitude,
+          rawLng: r.rawLongitude ?? r.gpsLongitude ?? r.longitude,
+          rawGmapsUrl: r.googleMapsUrl || r.gmapsUrl
+        })
+      : null;
+    const gpsAccuracyMeters =
+      r.gpsAccuracyMeters != null
+        ? Number(r.gpsAccuracyMeters)
+        : r.gpsAccuracy != null
+        ? Number(r.gpsAccuracy)
+        : undefined;
     return {
       ...r,
       plateNumber: cleanPlate,
       isReadByCrew: isRead,
       is_read_by_crew: isRead,
       driverAcknowledged: isRead,
-      ...(clearSelfHelper ? { helperName: undefined } : {})
+      ...(clearSelfHelper ? { helperName: undefined } : {}),
+      ...(bbmResolution
+        ? {
+            ...(bbmResolution.latitude !== undefined
+              ? { latitude: bbmResolution.latitude, gpsLatitude: bbmResolution.latitude }
+              : {}),
+            ...(bbmResolution.longitude !== undefined
+              ? { longitude: bbmResolution.longitude, gpsLongitude: bbmResolution.longitude }
+              : {}),
+            ...(bbmResolution.rawLatitude !== undefined ? { rawLatitude: bbmResolution.rawLatitude } : {}),
+            ...(bbmResolution.rawLongitude !== undefined ? { rawLongitude: bbmResolution.rawLongitude } : {}),
+            ...(bbmResolution.googleMapsUrl
+              ? { googleMapsUrl: bbmResolution.googleMapsUrl, gmapsUrl: bbmResolution.googleMapsUrl }
+              : {}),
+            ...(bbmResolution.gpsStatus ? { gpsStatus: bbmResolution.gpsStatus } : {}),
+            ...(bbmResolution.distanceFromStationMeters !== undefined || r.distanceFromStationMeters !== undefined
+              ? { distanceFromStationMeters: r.distanceFromStationMeters ?? bbmResolution.distanceFromStationMeters }
+              : {}),
+            ...(gpsAccuracyMeters !== undefined && Number.isFinite(gpsAccuracyMeters)
+              ? { gpsAccuracyMeters }
+              : {})
+          }
+        : {})
     };
   };
 
@@ -7045,11 +7205,10 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
 
       const existingSchedules = Array.isArray(payload.schedules) ? payload.schedules : [];
       const removedItem = existingSchedules.find(
-        (s: any) => String(s?.id || '') === scheduleId || String(s?.trackingNumber || '') === scheduleId
+        (s: any) => String(s?.id || '').trim() === scheduleId
       );
-      const removedTracking = String(removedItem?.trackingNumber || '').trim();
       const nextSchedules = existingSchedules.filter(
-        (s: any) => String(s?.id || '') !== scheduleId && String(s?.trackingNumber || '') !== scheduleId
+        (s: any) => String(s?.id || '').trim() !== scheduleId
       );
       const deletedSet = new Set<string>(
         Array.isArray(payload.deletedIds) ? payload.deletedIds.map((x: any) => String(x)) : []
@@ -7070,13 +7229,9 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       writePersistentAppState('schedules_payload', nextPayload);
 
       if (Array.isArray(inMemoryAdminCalendarSchedules) && inMemoryAdminCalendarSchedules.length > 0) {
-        const nextAdminCal = inMemoryAdminCalendarSchedules.filter((s: any) => {
-          const sId = String(s?.id || '').trim();
-          const sTrk = String(s?.trackingNumber || '').trim();
-          if (sId === scheduleId || sTrk === scheduleId) return false;
-          if (removedTracking && sTrk === removedTracking) return false;
-          return true;
-        });
+        const nextAdminCal = inMemoryAdminCalendarSchedules.filter(
+          (s: any) => String(s?.id || '').trim() !== scheduleId
+        );
         if (nextAdminCal.length !== inMemoryAdminCalendarSchedules.length) {
           inMemoryAdminCalendarSchedules = nextAdminCal;
           writePersistentAppState('admin_calendar_schedules_payload', nextAdminCal);
@@ -7098,12 +7253,12 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
             ['schedules_payload', JSON.stringify(nextPayload)]
           ).catch(() => {}),
           mysqlQuery(
-            'DELETE FROM delivery_schedules WHERE schedule_id = ? OR po_code = ?',
-            [scheduleId, removedTracking || scheduleId]
+            'DELETE FROM delivery_schedules WHERE schedule_id = ?',
+            [scheduleId]
           ).catch(() => {}),
           mysqlQuery(
-            'DELETE FROM schedules WHERE id = ? OR tracking_number = ?',
-            [scheduleId, removedTracking || scheduleId]
+            'DELETE FROM schedules WHERE id = ?',
+            [scheduleId]
           ).catch(() => {})
         ]);
       }
@@ -8486,6 +8641,7 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
         const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
         const rows = await mysqlQuery<any[]>(
           `SELECT id, fleet_id, driver_name, fuel_liters, cost_rupiah, odometer_km, spbu_location, log_date, cabang_id, logged_at,
+                  latitude, longitude, google_maps_url, gps_status, distance_from_station_meters, gps_accuracy_meters,
                   JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.plateNumber')) AS json_plate,
                   JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.initialCode')) AS json_initial_code,
                   JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.driverId')) AS json_driver_id,
@@ -8504,6 +8660,15 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
                   JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.notes')) AS json_notes,
                   JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.createdAt')) AS json_created_at,
                   JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.distanceSource')) AS json_distance_source,
+                  JSON_EXTRACT(payload_json, '$.latitude') AS json_latitude,
+                  JSON_EXTRACT(payload_json, '$.longitude') AS json_longitude,
+                  JSON_EXTRACT(payload_json, '$.rawLatitude') AS json_raw_latitude,
+                  JSON_EXTRACT(payload_json, '$.rawLongitude') AS json_raw_longitude,
+                  JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.googleMapsUrl')) AS json_google_maps_url,
+                  JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.gmapsUrl')) AS json_gmaps_url,
+                  JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.gpsStatus')) AS json_gps_status,
+                  JSON_EXTRACT(payload_json, '$.distanceFromStationMeters') AS json_distance_station,
+                  JSON_EXTRACT(payload_json, '$.gpsAccuracyMeters') AS json_gps_accuracy,
                   (CASE
                     WHEN JSON_LENGTH(JSON_EXTRACT(payload_json, '$.receiptPhotoUrl')) IS NOT NULL
                       OR JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.receiptPhotoUrl')) LIKE 'data:image/%'
@@ -8522,11 +8687,29 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
           const loggedIso = r.logged_at instanceof Date ? r.logged_at.toISOString() : String(r.logged_at || '');
           const logDateStr = r.log_date instanceof Date ? r.log_date.toISOString().slice(0, 10) : String(r.log_date || '').slice(0, 10);
           const cleanJsonVal = (v: any) => (v === null || v === undefined || v === 'null' ? '' : String(v));
+          const cleanOptNum = (v: any) => {
+            if (v === null || v === undefined || v === '' || v === 'null') return undefined;
+            const n = Number(v);
+            return Number.isFinite(n) ? n : undefined;
+          };
           const liters = Number(r.fuel_liters ?? 0);
           const startOdo = Number(r.json_start_odo ?? 0) || 0;
           const endOdo = Number(r.json_end_odo ?? r.odometer_km ?? 0) || 0;
           const dist = Number(r.json_distance_km ?? Math.max(0, endOdo - startOdo)) || 0;
           const hasPhoto = Boolean(Number(r.has_photo || 0) === 1);
+          const lat = cleanOptNum(r.latitude) ?? cleanOptNum(r.json_latitude);
+          const lng = cleanOptNum(r.longitude) ?? cleanOptNum(r.json_longitude);
+          const rawLat = cleanOptNum(r.json_raw_latitude);
+          const rawLng = cleanOptNum(r.json_raw_longitude);
+          const mapsUrl =
+            cleanJsonVal(r.google_maps_url) ||
+            cleanJsonVal(r.json_google_maps_url) ||
+            cleanJsonVal(r.json_gmaps_url) ||
+            undefined;
+          const gpsStatusVal = cleanJsonVal(r.gps_status) || cleanJsonVal(r.json_gps_status) || undefined;
+          const distStationVal =
+            cleanOptNum(r.distance_from_station_meters) ?? cleanOptNum(r.json_distance_station);
+          const gpsAccVal = cleanOptNum(r.gps_accuracy_meters) ?? cleanOptNum(r.json_gps_accuracy);
           return stripFuelLogPhotos({
             id: r.id,
             fleetId: r.fleet_id,
@@ -8552,6 +8735,14 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
             notes: cleanJsonVal(r.json_notes) || undefined,
             distanceSource: cleanJsonVal(r.json_distance_source) || undefined,
             createdAt: cleanJsonVal(r.json_created_at) || loggedIso || new Date().toISOString(),
+            ...(lat !== undefined ? { latitude: lat } : {}),
+            ...(lng !== undefined ? { longitude: lng } : {}),
+            ...(rawLat !== undefined ? { rawLatitude: rawLat } : {}),
+            ...(rawLng !== undefined ? { rawLongitude: rawLng } : {}),
+            ...(mapsUrl ? { googleMapsUrl: mapsUrl, gmapsUrl: mapsUrl } : {}),
+            ...(gpsStatusVal ? { gpsStatus: gpsStatusVal } : {}),
+            ...(distStationVal !== undefined ? { distanceFromStationMeters: distStationVal } : {}),
+            ...(gpsAccVal !== undefined ? { gpsAccuracyMeters: gpsAccVal } : {}),
             hasPhoto,
             has_photo: hasPhoto
           });
@@ -8626,6 +8817,18 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
     }
     const id = String(item.id || `fuel-${Date.now().toString(36)}`).trim().slice(0, 64);
     const hasPhoto = Boolean(item.receiptPhotoUrl || item.photoUrl || item.odometerPhotoUrl);
+    const bbmGps = resolveServerFuelStationGps({
+      fuelLocation: item.fuelLocation,
+      gasStation: item.gasStation,
+      notes: item.notes,
+      rawLat: item.rawLatitude ?? item.latitude,
+      rawLng: item.rawLongitude ?? item.longitude,
+      rawGmapsUrl: item.googleMapsUrl || item.gmapsUrl
+    });
+    const gpsAcc =
+      item.gpsAccuracyMeters != null && Number.isFinite(Number(item.gpsAccuracyMeters))
+        ? Math.round(Number(item.gpsAccuracyMeters))
+        : null;
     const fullRecord: any = {
       ...item,
       id,
@@ -8636,6 +8839,16 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       endOdometerKm: safeFuelNum(item.endOdometerKm, 0),
       distanceKm: safeFuelNum(item.distanceKm, 0),
       ratioKmPerLiter: safeFuelNum(item.ratioKmPerLiter, 0),
+      ...(bbmGps.latitude !== undefined ? { latitude: bbmGps.latitude } : {}),
+      ...(bbmGps.longitude !== undefined ? { longitude: bbmGps.longitude } : {}),
+      ...(bbmGps.rawLatitude !== undefined ? { rawLatitude: bbmGps.rawLatitude } : {}),
+      ...(bbmGps.rawLongitude !== undefined ? { rawLongitude: bbmGps.rawLongitude } : {}),
+      ...(bbmGps.googleMapsUrl ? { googleMapsUrl: bbmGps.googleMapsUrl, gmapsUrl: bbmGps.googleMapsUrl } : {}),
+      ...(bbmGps.gpsStatus ? { gpsStatus: bbmGps.gpsStatus } : {}),
+      ...(bbmGps.distanceFromStationMeters !== undefined
+        ? { distanceFromStationMeters: bbmGps.distanceFromStationMeters }
+        : {}),
+      ...(gpsAcc !== null ? { gpsAccuracyMeters: gpsAcc } : {}),
       hasPhoto,
       has_photo: hasPhoto,
       createdAt: item.createdAt || new Date().toISOString()
@@ -8662,8 +8875,12 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       fullRecord.branchId = cabangId;
 
       await mysqlQuery(
-        `INSERT INTO fuel_logs (id, fleet_id, driver_name, fuel_liters, cost_rupiah, odometer_km, spbu_location, log_date, cabang_id, payload_json, logged_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO fuel_logs (
+           id, fleet_id, driver_name, fuel_liters, cost_rupiah, odometer_km, spbu_location,
+           log_date, cabang_id, latitude, longitude, google_maps_url, gps_status,
+           distance_from_station_meters, gps_accuracy_meters, payload_json, logged_at
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            fleet_id=VALUES(fleet_id),
            driver_name=VALUES(driver_name),
@@ -8673,6 +8890,12 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
            spbu_location=VALUES(spbu_location),
            log_date=VALUES(log_date),
            cabang_id=VALUES(cabang_id),
+           latitude=VALUES(latitude),
+           longitude=VALUES(longitude),
+           google_maps_url=VALUES(google_maps_url),
+           gps_status=VALUES(gps_status),
+           distance_from_station_meters=VALUES(distance_from_station_meters),
+           gps_accuracy_meters=VALUES(gps_accuracy_meters),
            payload_json=VALUES(payload_json),
            logged_at=VALUES(logged_at)`,
         [
@@ -8685,6 +8908,12 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
           String(fullRecord.gasStation || '-').slice(0, 191),
           logDate,
           cabangId,
+          bbmGps.latitude ?? null,
+          bbmGps.longitude ?? null,
+          bbmGps.googleMapsUrl ? String(bbmGps.googleMapsUrl).slice(0, 512) : null,
+          bbmGps.gpsStatus ? String(bbmGps.gpsStatus).slice(0, 64) : null,
+          bbmGps.distanceFromStationMeters ?? null,
+          gpsAcc,
           JSON.stringify(fullRecord),
           loggedAt
         ]
@@ -8719,12 +8948,32 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
     const cabangId = String(item.branchId || item.cabangId || 'cab-banyuwangi').trim().slice(0, 64);
 
     if (!isDatabaseConfigured()) {
+      const bbmGps = resolveServerFuelStationGps({
+        fuelLocation: item.fuelLocation,
+        gasStation: item.gasStation,
+        notes: item.notes,
+        rawLat: item.rawLatitude ?? item.latitude,
+        rawLng: item.rawLongitude ?? item.longitude,
+        rawGmapsUrl: item.googleMapsUrl || item.gmapsUrl
+      });
+      const updatedItem = {
+        ...item,
+        ...(bbmGps.latitude !== undefined ? { latitude: bbmGps.latitude } : {}),
+        ...(bbmGps.longitude !== undefined ? { longitude: bbmGps.longitude } : {}),
+        ...(bbmGps.rawLatitude !== undefined ? { rawLatitude: bbmGps.rawLatitude } : {}),
+        ...(bbmGps.rawLongitude !== undefined ? { rawLongitude: bbmGps.rawLongitude } : {}),
+        ...(bbmGps.googleMapsUrl ? { googleMapsUrl: bbmGps.googleMapsUrl, gmapsUrl: bbmGps.googleMapsUrl } : {}),
+        ...(bbmGps.gpsStatus ? { gpsStatus: bbmGps.gpsStatus } : {}),
+        ...(bbmGps.distanceFromStationMeters !== undefined
+          ? { distanceFromStationMeters: bbmGps.distanceFromStationMeters }
+          : {})
+      };
       const existsInMem = inMemoryFuelLogs.some((x) => x.id === id);
       inMemoryFuelLogs = existsInMem
-        ? inMemoryFuelLogs.map((x) => (x.id === id ? item : x))
-        : [item, ...inMemoryFuelLogs];
+        ? inMemoryFuelLogs.map((x) => (x.id === id ? updatedItem : x))
+        : [updatedItem, ...inMemoryFuelLogs];
       writePersistentAppState('fuel_logs_v1', inMemoryFuelLogs);
-      return res.json({ success: true, source: 'disk_fallback', data: item });
+      return res.json({ success: true, source: 'disk_fallback', data: updatedItem });
     }
 
     try {
@@ -8738,22 +8987,61 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       item.fleetId = resolvedFleetId;
       item.branchId = cabangId;
 
-      // Preserve existing Base64 photos in MySQL if edit payload didn't re-send them
-      if (!item.receiptPhotoUrl && !item.photoUrl && hasPhoto) {
-        try {
-          const prevRows = await mysqlQuery<any[]>("SELECT payload_json FROM fuel_logs WHERE id = ? LIMIT 1", [id]);
-          const prevExtra = prevRows?.[0]?.payload_json ? parseJsonColumn(prevRows[0].payload_json) : null;
-          if (prevExtra) {
-            if (prevExtra.receiptPhotoUrl) item.receiptPhotoUrl = prevExtra.receiptPhotoUrl;
-            if (prevExtra.photoUrl) item.photoUrl = prevExtra.photoUrl;
-            if (prevExtra.odometerPhotoUrl) item.odometerPhotoUrl = prevExtra.odometerPhotoUrl;
-          }
-        } catch {}
+      // Preserve existing Base64 photos and GPS metadata in MySQL if edit payload didn't re-send them
+      let prevExtra: any = null;
+      let prevRow: any = null;
+      try {
+        const prevRows = await mysqlQuery<any[]>(
+          "SELECT latitude, longitude, google_maps_url, gps_status, distance_from_station_meters, gps_accuracy_meters, payload_json FROM fuel_logs WHERE id = ? LIMIT 1",
+          [id]
+        );
+        prevRow = prevRows?.[0] || null;
+        prevExtra = prevRow?.payload_json ? parseJsonColumn(prevRow.payload_json) : null;
+        if (!item.receiptPhotoUrl && !item.photoUrl && hasPhoto && prevExtra) {
+          if (prevExtra.receiptPhotoUrl) item.receiptPhotoUrl = prevExtra.receiptPhotoUrl;
+          if (prevExtra.photoUrl) item.photoUrl = prevExtra.photoUrl;
+          if (prevExtra.odometerPhotoUrl) item.odometerPhotoUrl = prevExtra.odometerPhotoUrl;
+        }
+      } catch {}
+
+      const bbmGps = resolveServerFuelStationGps({
+        fuelLocation: item.fuelLocation ?? prevExtra?.fuelLocation,
+        gasStation: item.gasStation,
+        notes: item.notes ?? prevExtra?.notes,
+        rawLat: item.rawLatitude ?? item.latitude ?? prevExtra?.rawLatitude ?? prevRow?.latitude ?? prevExtra?.latitude,
+        rawLng: item.rawLongitude ?? item.longitude ?? prevExtra?.rawLongitude ?? prevRow?.longitude ?? prevExtra?.longitude,
+        rawGmapsUrl: item.googleMapsUrl || item.gmapsUrl || prevRow?.google_maps_url || prevExtra?.googleMapsUrl
+      });
+      const gpsAcc =
+        item.gpsAccuracyMeters != null && Number.isFinite(Number(item.gpsAccuracyMeters))
+          ? Math.round(Number(item.gpsAccuracyMeters))
+          : prevRow?.gps_accuracy_meters != null && Number.isFinite(Number(prevRow.gps_accuracy_meters))
+          ? Math.round(Number(prevRow.gps_accuracy_meters))
+          : prevExtra?.gpsAccuracyMeters != null && Number.isFinite(Number(prevExtra.gpsAccuracyMeters))
+          ? Math.round(Number(prevExtra.gpsAccuracyMeters))
+          : null;
+
+      if (bbmGps.latitude !== undefined) item.latitude = bbmGps.latitude;
+      if (bbmGps.longitude !== undefined) item.longitude = bbmGps.longitude;
+      if (bbmGps.rawLatitude !== undefined) item.rawLatitude = bbmGps.rawLatitude;
+      if (bbmGps.rawLongitude !== undefined) item.rawLongitude = bbmGps.rawLongitude;
+      if (bbmGps.googleMapsUrl) {
+        item.googleMapsUrl = bbmGps.googleMapsUrl;
+        item.gmapsUrl = bbmGps.googleMapsUrl;
       }
+      if (bbmGps.gpsStatus) item.gpsStatus = bbmGps.gpsStatus;
+      if (bbmGps.distanceFromStationMeters !== undefined) {
+        item.distanceFromStationMeters = bbmGps.distanceFromStationMeters;
+      }
+      if (gpsAcc !== null) item.gpsAccuracyMeters = gpsAcc;
 
       await mysqlQuery(
-        `INSERT INTO fuel_logs (id, fleet_id, driver_name, fuel_liters, cost_rupiah, odometer_km, spbu_location, log_date, cabang_id, payload_json, logged_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO fuel_logs (
+           id, fleet_id, driver_name, fuel_liters, cost_rupiah, odometer_km, spbu_location,
+           log_date, cabang_id, latitude, longitude, google_maps_url, gps_status,
+           distance_from_station_meters, gps_accuracy_meters, payload_json, logged_at
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            fleet_id=VALUES(fleet_id),
            driver_name=VALUES(driver_name),
@@ -8763,6 +9051,12 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
            spbu_location=VALUES(spbu_location),
            log_date=VALUES(log_date),
            cabang_id=VALUES(cabang_id),
+           latitude=VALUES(latitude),
+           longitude=VALUES(longitude),
+           google_maps_url=VALUES(google_maps_url),
+           gps_status=VALUES(gps_status),
+           distance_from_station_meters=VALUES(distance_from_station_meters),
+           gps_accuracy_meters=VALUES(gps_accuracy_meters),
            payload_json=VALUES(payload_json),
            logged_at=VALUES(logged_at)`,
         [
@@ -8775,6 +9069,12 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
           String(item.gasStation || '-').slice(0, 191),
           logDate,
           cabangId,
+          bbmGps.latitude ?? null,
+          bbmGps.longitude ?? null,
+          bbmGps.googleMapsUrl ? String(bbmGps.googleMapsUrl).slice(0, 512) : null,
+          bbmGps.gpsStatus ? String(bbmGps.gpsStatus).slice(0, 64) : null,
+          bbmGps.distanceFromStationMeters ?? null,
+          gpsAcc,
           JSON.stringify(item),
           loggedAt
         ]
@@ -8806,6 +9106,174 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
     } catch (err: any) {
       console.error('[MySQL fuel_logs DELETE error]:', err?.message || err);
       return res.status(503).json({ success: false, error: err?.message || 'Gagal menghapus log BBM di MySQL' });
+    }
+  });
+
+  app.post("/api/fuel-logs/migrate-official-stations", requireSuperAdmin, async (_req, res) => {
+    let farlyUpdated = 0;
+    let gajahMadaUpdated = 0;
+    let driverReportsUpdated = 0;
+
+    try {
+      if (isDatabaseConfigured()) {
+        for (const st of SERVER_OFFICIAL_FUEL_STATION_LIST) {
+          await mysqlQuery(
+            `INSERT INTO official_fuel_stations (id, station_key, station_name, latitude, longitude, google_maps_url, geofence_radius_meters)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               station_name = VALUES(station_name),
+               latitude = VALUES(latitude),
+               longitude = VALUES(longitude),
+               google_maps_url = VALUES(google_maps_url),
+               geofence_radius_meters = VALUES(geofence_radius_meters)`,
+            [`spbu-${st.key}`, st.key, st.stationName, st.latitude, st.longitude, st.googleMapsUrl, st.geofenceRadiusMeters]
+          );
+        }
+
+        const candidateRows = await mysqlQuery<any[]>(
+          `SELECT id, spbu_location, payload_json
+           FROM fuel_logs
+           WHERE LOWER(COALESCE(spbu_location, '')) LIKE ?
+              OR LOWER(COALESCE(spbu_location, '')) LIKE ?
+              OR LOWER(COALESCE(spbu_location, '')) LIKE ?
+              OR LOWER(COALESCE(payload_json, '')) LIKE ?
+              OR LOWER(COALESCE(payload_json, '')) LIKE ?
+              OR LOWER(COALESCE(payload_json, '')) LIKE ?`,
+          ['%farly%', '%gajah mada%', '%gajahmada%', '%farly%', '%gajah mada%', '%gajahmada%']
+        );
+
+        for (const row of Array.isArray(candidateRows) ? candidateRows : []) {
+          const parsedPayload = parseJsonColumn(row.payload_json) || {};
+          const station =
+            detectServerOfficialStation(row.spbu_location) ||
+            detectServerOfficialStation(parsedPayload.fuelLocation) ||
+            detectServerOfficialStation(parsedPayload.gasStation) ||
+            detectServerOfficialStation(parsedPayload.notes);
+          if (!station) continue;
+
+          const updatedPayload = {
+            ...parsedPayload,
+            latitude: station.latitude,
+            longitude: station.longitude,
+            googleMapsUrl: station.googleMapsUrl,
+            gmapsUrl: station.googleMapsUrl,
+            gpsStatus: 'Sesuai Titik SPBU',
+            distanceFromStationMeters: 0
+          };
+
+          await mysqlQuery(
+            `UPDATE fuel_logs
+             SET latitude = ?,
+                 longitude = ?,
+                 google_maps_url = ?,
+                 gps_status = ?,
+                 distance_from_station_meters = ?,
+                 payload_json = ?
+             WHERE id = ?`,
+            [
+              station.latitude,
+              station.longitude,
+              station.googleMapsUrl,
+              'Sesuai Titik SPBU',
+              0,
+              JSON.stringify(updatedPayload),
+              row.id
+            ]
+          );
+
+          if (station.key === SERVER_OFFICIAL_FUEL_STATIONS.farly.key) {
+            farlyUpdated += 1;
+          } else if (station.key === SERVER_OFFICIAL_FUEL_STATIONS.gajah_mada.key) {
+            gajahMadaUpdated += 1;
+          }
+        }
+
+        inMemoryFuelLogs = inMemoryFuelLogs.map((log: any) => {
+          const st =
+            detectServerOfficialStation(log?.gasStation) ||
+            detectServerOfficialStation(log?.fuelLocation) ||
+            detectServerOfficialStation(log?.notes);
+          if (!st) return log;
+          return {
+            ...log,
+            latitude: st.latitude,
+            longitude: st.longitude,
+            googleMapsUrl: st.googleMapsUrl,
+            gmapsUrl: st.googleMapsUrl,
+            gpsStatus: 'Sesuai Titik SPBU',
+            distanceFromStationMeters: 0
+          };
+        });
+      } else {
+        const diskSaved = readPersistentAppState('fuel_logs_v1');
+        if (inMemoryFuelLogs.length === 0 && Array.isArray(diskSaved)) {
+          inMemoryFuelLogs = diskSaved;
+        }
+        inMemoryFuelLogs = inMemoryFuelLogs.map((log: any) => {
+          const st =
+            detectServerOfficialStation(log?.gasStation) ||
+            detectServerOfficialStation(log?.fuelLocation) ||
+            detectServerOfficialStation(log?.notes);
+          if (!st) return log;
+          if (st.key === SERVER_OFFICIAL_FUEL_STATIONS.farly.key) farlyUpdated += 1;
+          if (st.key === SERVER_OFFICIAL_FUEL_STATIONS.gajah_mada.key) gajahMadaUpdated += 1;
+          return {
+            ...log,
+            latitude: st.latitude,
+            longitude: st.longitude,
+            googleMapsUrl: st.googleMapsUrl,
+            gmapsUrl: st.googleMapsUrl,
+            gpsStatus: 'Sesuai Titik SPBU',
+            distanceFromStationMeters: 0
+          };
+        });
+        writePersistentAppState('fuel_logs_v1', inMemoryFuelLogs);
+      }
+
+      await loadDriverReportsFromDbIfNeeded();
+      inMemoryDriverReports = inMemoryDriverReports.map((rep: any) => {
+        if (!rep || typeof rep !== 'object') return rep;
+        const cat = String(rep.category || rep.reportType || rep.type || '').toLowerCase().trim();
+        if (cat !== 'isi_bbm' && cat !== 'bbm') return rep;
+
+        const st =
+          detectServerOfficialStation(rep.fuelLocation) ||
+          detectServerOfficialStation(rep.gasStation) ||
+          detectServerOfficialStation(rep.areaName || rep.area) ||
+          detectServerOfficialStation(rep.notes || rep.note);
+        if (!st) return rep;
+
+        driverReportsUpdated += 1;
+        return {
+          ...rep,
+          latitude: st.latitude,
+          longitude: st.longitude,
+          gpsLatitude: st.latitude,
+          gpsLongitude: st.longitude,
+          googleMapsUrl: st.googleMapsUrl,
+          gmapsUrl: st.googleMapsUrl,
+          gpsStatus: 'Sesuai Titik SPBU',
+          distanceFromStationMeters: 0
+        };
+      });
+      if (driverReportsUpdated > 0) {
+        await persistDriverReportsToDb(inMemoryDriverReports);
+        broadcastDriverReportEvent('reports_synced', { count: inMemoryDriverReports.length });
+      }
+
+      return res.json({
+        success: true,
+        farlyUpdated,
+        gajahMadaUpdated,
+        driverReportsUpdated,
+        totalUpdated: farlyUpdated + gajahMadaUpdated + driverReportsUpdated
+      });
+    } catch (err: any) {
+      console.error('[Migrate Official Fuel Stations Error]:', err?.message || err);
+      return res.status(503).json({
+        success: false,
+        error: err?.message || 'Gagal menjalankan migrasi koordinat SPBU resmi'
+      });
     }
   });
 
@@ -16345,6 +16813,626 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
   app.get('/api/dev-boot-id', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.json({ bootId: serverBootId });
+  });
+
+  // ========================================================
+  // PEMBELIAN -> KALENDER EVENT & PO
+  // ========================================================
+  let inMemoryPurchaseCalendarEvents: any[] = (() => {
+    if (isDatabaseConfigured()) return [];
+    const saved = readPersistentAppState('purchase_calendar_v1');
+    return Array.isArray(saved) ? saved : [];
+  })();
+
+  const getWibTodayIso = (): string => {
+    try {
+      return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
+    } catch {
+      return new Date().toISOString().slice(0, 10);
+    }
+  };
+
+  const diffPurchaseDaysBetweenIso = (fromIso: string, toIso: string): number => {
+    const [fy, fm, fd] = String(fromIso).slice(0, 10).split('-').map(Number);
+    const [ty, tm, td] = String(toIso).slice(0, 10).split('-').map(Number);
+    if (!Number.isFinite(fy) || !Number.isFinite(ty)) return 9999;
+    const fromUtc = Date.UTC(fy, (fm || 1) - 1, fd || 1);
+    const toUtc = Date.UTC(ty, (tm || 1) - 1, td || 1);
+    return Math.round((toUtc - fromUtc) / 86400000);
+  };
+
+  const computePurchaseEventPoStatus = (items: Array<{ isOrdered?: boolean; is_ordered?: any }>, fallbackStatus?: string) => {
+    if (!Array.isArray(items) || items.length === 0) {
+      if (fallbackStatus === 'sudah_po' || fallbackStatus === 'sebagian_po' || fallbackStatus === 'belum_po') {
+        return fallbackStatus;
+      }
+      return 'belum_po';
+    }
+    const orderedCount = items.filter((i) => Boolean(i.isOrdered ?? Number(i.is_ordered) === 1)).length;
+    if (orderedCount === items.length) return 'sudah_po';
+    if (orderedCount > 0) return 'sebagian_po';
+    return 'belum_po';
+  };
+
+  const enrichPurchaseCalendarEvents = (rawEvents: any[]) => {
+    const todayIso = getWibTodayIso();
+    const events = rawEvents
+      .map((ev) => {
+        const startDate = String(ev.startDate || ev.start_date || '').slice(0, 10);
+        const endDate = String(ev.endDate || ev.end_date || startDate).slice(0, 10);
+        const items = Array.isArray(ev.items)
+          ? ev.items.map((it: any) => ({
+              id: String(it.id),
+              eventId: String(it.eventId || it.event_id || ev.id),
+              itemName: String(it.itemName || it.item_name || ''),
+              specification: it.specification ? String(it.specification) : undefined,
+              targetQty: it.targetQty || it.target_qty ? String(it.targetQty || it.target_qty) : undefined,
+              supplierName: it.supplierName || it.supplier_name ? String(it.supplierName || it.supplier_name) : undefined,
+              isOrdered: Boolean(it.isOrdered ?? Number(it.is_ordered) === 1),
+              orderedAt: it.orderedAt || it.ordered_at || undefined
+            }))
+          : [];
+        const orderedItems = items.filter((i: any) => i.isOrdered).length;
+        const rawStatus = ev.poStatus || ev.po_status;
+        const poStatus = items.length > 0 ? computePurchaseEventPoStatus(items, rawStatus) : (rawStatus || 'belum_po');
+        const daysUntilEvent = diffPurchaseDaysBetweenIso(todayIso, startDate);
+        return {
+          id: String(ev.id),
+          title: String(ev.title || ''),
+          startDate,
+          endDate,
+          category: String(ev.category || 'Moment Tahunan'),
+          notes: ev.notes ? String(ev.notes) : undefined,
+          poStatus,
+          createdBy: ev.createdBy || ev.created_by || undefined,
+          createdAt: ev.createdAt || ev.created_at || undefined,
+          daysUntilEvent,
+          totalItems: items.length,
+          orderedItems,
+          items
+        };
+      })
+      .sort((a, b) => a.startDate.localeCompare(b.startDate));
+
+    const urgentReminders = events
+      .filter((ev) => ev.poStatus !== 'sudah_po' && ev.daysUntilEvent >= 0 && ev.daysUntilEvent <= 90)
+      .sort((a, b) => a.daysUntilEvent - b.daysUntilEvent);
+
+    return { events, urgentReminders, urgentCount: urgentReminders.length };
+  };
+
+  const fetchAllPurchaseCalendarData = async () => {
+    if (!isDatabaseConfigured()) {
+      const diskSaved = readPersistentAppState('purchase_calendar_v1');
+      if (inMemoryPurchaseCalendarEvents.length === 0 && Array.isArray(diskSaved)) {
+        inMemoryPurchaseCalendarEvents = diskSaved;
+      }
+      return enrichPurchaseCalendarEvents(inMemoryPurchaseCalendarEvents);
+    }
+
+    const [eventRows, itemRows] = await Promise.all([
+      mysqlQuery<any[]>(
+        `SELECT id, title, DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date, DATE_FORMAT(end_date, '%Y-%m-%d') AS end_date,
+                category, notes, po_status, created_by, created_at
+         FROM purchase_calendar_events
+         ORDER BY start_date ASC`
+      ),
+      mysqlQuery<any[]>(
+        `SELECT id, event_id, item_name, specification, target_qty, supplier_name, is_ordered, ordered_at, created_at
+         FROM purchase_calendar_items
+         ORDER BY created_at ASC, id ASC`
+      )
+    ]);
+
+    const itemsByEvent = new Map<string, any[]>();
+    for (const row of Array.isArray(itemRows) ? itemRows : []) {
+      const evId = String(row.event_id || '');
+      if (!itemsByEvent.has(evId)) itemsByEvent.set(evId, []);
+      itemsByEvent.get(evId)!.push({
+        id: row.id,
+        eventId: evId,
+        itemName: row.item_name,
+        specification: row.specification || undefined,
+        targetQty: row.target_qty || undefined,
+        supplierName: row.supplier_name || undefined,
+        isOrdered: Number(row.is_ordered) === 1,
+        orderedAt: row.ordered_at instanceof Date ? row.ordered_at.toISOString() : row.ordered_at || undefined
+      });
+    }
+
+    const combined = (Array.isArray(eventRows) ? eventRows : []).map((ev) => ({
+      id: ev.id,
+      title: ev.title,
+      startDate: ev.start_date,
+      endDate: ev.end_date,
+      category: ev.category,
+      notes: ev.notes || undefined,
+      poStatus: ev.po_status,
+      createdBy: ev.created_by || undefined,
+      createdAt: ev.created_at instanceof Date ? ev.created_at.toISOString() : ev.created_at || undefined,
+      items: itemsByEvent.get(String(ev.id)) || []
+    }));
+
+    return enrichPurchaseCalendarEvents(combined);
+  };
+
+  app.get('/api/purchase-calendar', requireAuth, async (req: any, res) => {
+    try {
+      const role = String(req.authUser?.role || '').toLowerCase();
+      const access = resolveServerSubMenuAccess(req.authUser, 'purchasing', [
+        'purchasing_stock_overview',
+        'purchasing_dashboard',
+        'po_vendor',
+        'permintaan_pembelian'
+      ]);
+      if (
+        role !== 'super_admin' &&
+        access === 'none' &&
+        role !== 'purchasing_admin' &&
+        role !== 'spv_purchasing_admin'
+      ) {
+        return res.status(403).json({ success: false, error: 'Akses Kalender Event & PO tidak tersedia.' });
+      }
+      const data = await fetchAllPurchaseCalendarData();
+      return res.json({ success: true, ...data });
+    } catch (err: any) {
+      console.error('[GET /api/purchase-calendar error]:', err?.message || err);
+      return res.status(503).json({ success: false, error: 'Gagal memuat kalender event pembelian.' });
+    }
+  });
+
+  app.post('/api/purchase-calendar/events', requirePurchasingWrite, async (req: any, res) => {
+    const body = req.body || {};
+    const title = String(body.title || '').trim().slice(0, 191);
+    const startDate = String(body.startDate || '').trim().slice(0, 10);
+    const endDate = String(body.endDate || startDate).trim().slice(0, 10);
+    const category = String(body.category || 'Moment Tahunan').trim().slice(0, 64) || 'Moment Tahunan';
+    const notes = String(body.notes || '').trim() || null;
+    if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+      return res.status(400).json({ success: false, error: 'Judul event dan rentang tanggal (YYYY-MM-DD) wajib valid.' });
+    }
+    if (endDate < startDate) {
+      return res.status(400).json({ success: false, error: 'Tanggal selesai tidak boleh lebih awal dari tanggal mulai.' });
+    }
+
+    const eventId = `pce-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 6)}`;
+    const actorName = String(req.authUser?.full_name || req.authUser?.email || 'Tim Pembelian').trim().slice(0, 150);
+    const rawItems = Array.isArray(body.items) ? body.items : [];
+    const preparedItems = rawItems
+      .map((it: any, idx: number) => ({
+        id: `pci-${Date.now().toString(36)}-${idx}-${crypto.randomUUID().slice(0, 5)}`,
+        eventId,
+        itemName: String(it?.itemName || '').trim().slice(0, 255),
+        specification: it?.specification ? String(it.specification).trim().slice(0, 255) : undefined,
+        targetQty: it?.targetQty ? String(it.targetQty).trim().slice(0, 100) : undefined,
+        supplierName: it?.supplierName ? String(it.supplierName).trim().slice(0, 191) : undefined,
+        isOrdered: false
+      }))
+      .filter((it: any) => Boolean(it.itemName));
+
+    try {
+      if (!isDatabaseConfigured()) {
+        inMemoryPurchaseCalendarEvents.push({
+          id: eventId,
+          title,
+          startDate,
+          endDate,
+          category,
+          notes: notes || undefined,
+          poStatus: 'belum_po',
+          createdBy: actorName,
+          createdAt: new Date().toISOString(),
+          items: preparedItems
+        });
+        writePersistentAppState('purchase_calendar_v1', inMemoryPurchaseCalendarEvents);
+        const summary = await fetchAllPurchaseCalendarData();
+        const created = summary.events.find((e) => e.id === eventId);
+        return res.json({ success: true, event: created, urgentCount: summary.urgentCount });
+      }
+
+      await mysqlQuery(
+        `INSERT INTO purchase_calendar_events (id, title, start_date, end_date, category, notes, po_status, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, 'belum_po', ?)`,
+        [eventId, title, startDate, endDate, category, notes, actorName]
+      );
+      for (const it of preparedItems) {
+        await mysqlQuery(
+          `INSERT INTO purchase_calendar_items (id, event_id, item_name, specification, target_qty, supplier_name, is_ordered)
+           VALUES (?, ?, ?, ?, ?, ?, 0)`,
+          [it.id, eventId, it.itemName, it.specification || null, it.targetQty || null, it.supplierName || null]
+        );
+      }
+      const summary = await fetchAllPurchaseCalendarData();
+      const created = summary.events.find((e) => e.id === eventId);
+      return res.json({ success: true, event: created, urgentCount: summary.urgentCount });
+    } catch (err: any) {
+      console.error('[POST /api/purchase-calendar/events error]:', err?.message || err);
+      return res.status(503).json({ success: false, error: 'Gagal menyimpan event pembelian.' });
+    }
+  });
+
+  app.put('/api/purchase-calendar/events/:id', requirePurchasingWrite, async (req: any, res) => {
+    const id = String(req.params.id || '').trim().slice(0, 64);
+    const body = req.body || {};
+    if (!id) return res.status(400).json({ success: false, error: 'ID event wajib diisi.' });
+
+    try {
+      if (!isDatabaseConfigured()) {
+        const idx = inMemoryPurchaseCalendarEvents.findIndex((e) => e.id === id);
+        if (idx < 0) return res.status(404).json({ success: false, error: 'Event tidak ditemukan.' });
+        const cur = inMemoryPurchaseCalendarEvents[idx];
+        const nextItems =
+          body.markAllItemsOrdered && Array.isArray(cur.items)
+            ? cur.items.map((it: any) => ({ ...it, isOrdered: true, orderedAt: it.orderedAt || new Date().toISOString() }))
+            : cur.items;
+        const nextStatus =
+          body.poStatus && ['belum_po', 'sebagian_po', 'sudah_po'].includes(body.poStatus)
+            ? body.poStatus
+            : computePurchaseEventPoStatus(nextItems, cur.poStatus);
+        inMemoryPurchaseCalendarEvents[idx] = {
+          ...cur,
+          ...(body.title ? { title: String(body.title).trim().slice(0, 191) } : {}),
+          ...(body.startDate && /^\d{4}-\d{2}-\d{2}$/.test(body.startDate) ? { startDate: body.startDate } : {}),
+          ...(body.endDate && /^\d{4}-\d{2}-\d{2}$/.test(body.endDate) ? { endDate: body.endDate } : {}),
+          ...(body.category ? { category: String(body.category).trim().slice(0, 64) } : {}),
+          ...(body.notes !== undefined ? { notes: String(body.notes || '').trim() || undefined } : {}),
+          poStatus: nextStatus,
+          items: nextItems
+        };
+        writePersistentAppState('purchase_calendar_v1', inMemoryPurchaseCalendarEvents);
+        const summary = await fetchAllPurchaseCalendarData();
+        const updated = summary.events.find((e) => e.id === id);
+        return res.json({ success: true, event: updated, urgentCount: summary.urgentCount });
+      }
+
+      const existingRows = await mysqlQuery<any[]>(
+        `SELECT id, title, DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date, DATE_FORMAT(end_date, '%Y-%m-%d') AS end_date,
+                category, notes, po_status
+         FROM purchase_calendar_events WHERE id = ? LIMIT 1`,
+        [id]
+      );
+      if (!Array.isArray(existingRows) || existingRows.length === 0) {
+        return res.status(404).json({ success: false, error: 'Event tidak ditemukan.' });
+      }
+      const prev = existingRows[0];
+      const nextTitle = body.title ? String(body.title).trim().slice(0, 191) : prev.title;
+      const nextStart = body.startDate && /^\d{4}-\d{2}-\d{2}$/.test(body.startDate) ? body.startDate : prev.start_date;
+      const nextEnd = body.endDate && /^\d{4}-\d{2}-\d{2}$/.test(body.endDate) ? body.endDate : prev.end_date;
+      if (nextEnd < nextStart) {
+        return res.status(400).json({ success: false, error: 'Tanggal selesai tidak boleh lebih awal dari tanggal mulai.' });
+      }
+      const nextCategory = body.category ? String(body.category).trim().slice(0, 64) : prev.category;
+      const nextNotes = body.notes !== undefined ? (String(body.notes || '').trim() || null) : prev.notes;
+      const nextStatus =
+        body.poStatus && ['belum_po', 'sebagian_po', 'sudah_po'].includes(body.poStatus)
+          ? body.poStatus
+          : prev.po_status;
+
+      await mysqlQuery(
+        `UPDATE purchase_calendar_events
+         SET title = ?, start_date = ?, end_date = ?, category = ?, notes = ?, po_status = ?
+         WHERE id = ?`,
+        [nextTitle, nextStart, nextEnd, nextCategory, nextNotes, nextStatus, id]
+      );
+
+      if (body.markAllItemsOrdered) {
+        await mysqlQuery(
+          `UPDATE purchase_calendar_items
+           SET is_ordered = 1, ordered_at = COALESCE(ordered_at, NOW())
+           WHERE event_id = ?`,
+          [id]
+        );
+      }
+
+      const summary = await fetchAllPurchaseCalendarData();
+      const updated = summary.events.find((e) => e.id === id);
+      return res.json({ success: true, event: updated, urgentCount: summary.urgentCount });
+    } catch (err: any) {
+      console.error('[PUT /api/purchase-calendar/events/:id error]:', err?.message || err);
+      return res.status(503).json({ success: false, error: 'Gagal memperbarui event pembelian.' });
+    }
+  });
+
+  app.delete('/api/purchase-calendar/events/:id', requirePurchasingWrite, async (req: any, res) => {
+    const id = String(req.params.id || '').trim().slice(0, 64);
+    if (!id) return res.status(400).json({ success: false, error: 'ID event wajib diisi.' });
+    try {
+      if (!isDatabaseConfigured()) {
+        inMemoryPurchaseCalendarEvents = inMemoryPurchaseCalendarEvents.filter((e) => e.id !== id);
+        writePersistentAppState('purchase_calendar_v1', inMemoryPurchaseCalendarEvents);
+        const summary = await fetchAllPurchaseCalendarData();
+        return res.json({ success: true, urgentCount: summary.urgentCount });
+      }
+
+      await mysqlQuery('DELETE FROM purchase_calendar_items WHERE event_id = ?', [id]);
+      await mysqlQuery('DELETE FROM purchase_calendar_events WHERE id = ?', [id]);
+      const summary = await fetchAllPurchaseCalendarData();
+      return res.json({ success: true, urgentCount: summary.urgentCount });
+    } catch (err: any) {
+      console.error('[DELETE /api/purchase-calendar/events/:id error]:', err?.message || err);
+      return res.status(503).json({ success: false, error: 'Gagal menghapus event pembelian.' });
+    }
+  });
+
+  app.post('/api/purchase-calendar/events/:id/items', requirePurchasingWrite, async (req: any, res) => {
+    const eventId = String(req.params.id || '').trim().slice(0, 64);
+    const body = req.body || {};
+    const itemName = String(body.itemName || '').trim().slice(0, 255);
+    const specification = body.specification ? String(body.specification).trim().slice(0, 255) : null;
+    const targetQty = body.targetQty ? String(body.targetQty).trim().slice(0, 100) : null;
+    const supplierName = body.supplierName ? String(body.supplierName).trim().slice(0, 191) : null;
+
+    if (!eventId || !itemName) {
+      return res.status(400).json({ success: false, error: 'Nama barang PO wajib diisi.' });
+    }
+    const itemId = `pci-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 6)}`;
+
+    try {
+      if (!isDatabaseConfigured()) {
+        const idx = inMemoryPurchaseCalendarEvents.findIndex((e) => e.id === eventId);
+        if (idx < 0) return res.status(404).json({ success: false, error: 'Event tidak ditemukan.' });
+        const newItem = {
+          id: itemId,
+          eventId,
+          itemName,
+          specification: specification || undefined,
+          targetQty: targetQty || undefined,
+          supplierName: supplierName || undefined,
+          isOrdered: false
+        };
+        const nextItems = [...(inMemoryPurchaseCalendarEvents[idx].items || []), newItem];
+        const nextStatus = computePurchaseEventPoStatus(nextItems);
+        inMemoryPurchaseCalendarEvents[idx] = {
+          ...inMemoryPurchaseCalendarEvents[idx],
+          poStatus: nextStatus,
+          items: nextItems
+        };
+        writePersistentAppState('purchase_calendar_v1', inMemoryPurchaseCalendarEvents);
+        const summary = await fetchAllPurchaseCalendarData();
+        return res.json({ success: true, item: newItem, eventPoStatus: nextStatus, urgentCount: summary.urgentCount });
+      }
+
+      const evRows = await mysqlQuery<any[]>('SELECT id FROM purchase_calendar_events WHERE id = ? LIMIT 1', [eventId]);
+      if (!Array.isArray(evRows) || evRows.length === 0) {
+        return res.status(404).json({ success: false, error: 'Event tidak ditemukan.' });
+      }
+      await mysqlQuery(
+        `INSERT INTO purchase_calendar_items (id, event_id, item_name, specification, target_qty, supplier_name, is_ordered)
+         VALUES (?, ?, ?, ?, ?, ?, 0)`,
+        [itemId, eventId, itemName, specification, targetQty, supplierName]
+      );
+      const siblingItems = await mysqlQuery<any[]>(
+        'SELECT is_ordered FROM purchase_calendar_items WHERE event_id = ?',
+        [eventId]
+      );
+      const nextStatus = computePurchaseEventPoStatus(siblingItems);
+      await mysqlQuery('UPDATE purchase_calendar_events SET po_status = ? WHERE id = ?', [nextStatus, eventId]);
+      const summary = await fetchAllPurchaseCalendarData();
+      return res.json({
+        success: true,
+        item: {
+          id: itemId,
+          eventId,
+          itemName,
+          specification: specification || undefined,
+          targetQty: targetQty || undefined,
+          supplierName: supplierName || undefined,
+          isOrdered: false
+        },
+        eventPoStatus: nextStatus,
+        urgentCount: summary.urgentCount
+      });
+    } catch (err: any) {
+      console.error('[POST /api/purchase-calendar/events/:id/items error]:', err?.message || err);
+      return res.status(503).json({ success: false, error: 'Gagal menambahkan item PO ke event.' });
+    }
+  });
+
+  app.patch('/api/purchase-calendar/items/:id/toggle', requirePurchasingWrite, async (req: any, res) => {
+    const itemId = String(req.params.id || '').trim().slice(0, 64);
+    const hasExplicit = typeof req.body?.isOrdered === 'boolean';
+    if (!itemId) return res.status(400).json({ success: false, error: 'ID item wajib diisi.' });
+
+    try {
+      if (!isDatabaseConfigured()) {
+        let matchedEventIdx = -1;
+        let matchedItemIdx = -1;
+        for (let i = 0; i < inMemoryPurchaseCalendarEvents.length; i++) {
+          const items = inMemoryPurchaseCalendarEvents[i].items || [];
+          const j = items.findIndex((x: any) => x.id === itemId);
+          if (j >= 0) {
+            matchedEventIdx = i;
+            matchedItemIdx = j;
+            break;
+          }
+        }
+        if (matchedEventIdx < 0) return res.status(404).json({ success: false, error: 'Item PO tidak ditemukan.' });
+        const curEv = inMemoryPurchaseCalendarEvents[matchedEventIdx];
+        const curItem = curEv.items[matchedItemIdx];
+        const nextOrdered = hasExplicit ? Boolean(req.body.isOrdered) : !Boolean(curItem.isOrdered);
+        const updatedItem = {
+          ...curItem,
+          isOrdered: nextOrdered,
+          orderedAt: nextOrdered ? new Date().toISOString() : undefined
+        };
+        const nextItems = curEv.items.map((x: any, idx: number) => (idx === matchedItemIdx ? updatedItem : x));
+        const nextStatus = computePurchaseEventPoStatus(nextItems);
+        inMemoryPurchaseCalendarEvents[matchedEventIdx] = {
+          ...curEv,
+          poStatus: nextStatus,
+          items: nextItems
+        };
+        writePersistentAppState('purchase_calendar_v1', inMemoryPurchaseCalendarEvents);
+        const summary = await fetchAllPurchaseCalendarData();
+        return res.json({ success: true, item: updatedItem, eventPoStatus: nextStatus, urgentCount: summary.urgentCount });
+      }
+
+      const rows = await mysqlQuery<any[]>(
+        'SELECT id, event_id, item_name, specification, target_qty, supplier_name, is_ordered FROM purchase_calendar_items WHERE id = ? LIMIT 1',
+        [itemId]
+      );
+      if (!Array.isArray(rows) || rows.length === 0) {
+        return res.status(404).json({ success: false, error: 'Item PO tidak ditemukan.' });
+      }
+      const cur = rows[0];
+      const nextOrdered = hasExplicit ? Boolean(req.body.isOrdered) : Number(cur.is_ordered) !== 1;
+      const orderedAtVal = nextOrdered ? new Date() : null;
+
+      await mysqlQuery(
+        'UPDATE purchase_calendar_items SET is_ordered = ?, ordered_at = ? WHERE id = ?',
+        [nextOrdered ? 1 : 0, orderedAtVal, itemId]
+      );
+
+      const siblingItems = await mysqlQuery<any[]>(
+        'SELECT is_ordered FROM purchase_calendar_items WHERE event_id = ?',
+        [cur.event_id]
+      );
+      const nextStatus = computePurchaseEventPoStatus(siblingItems);
+      await mysqlQuery('UPDATE purchase_calendar_events SET po_status = ? WHERE id = ?', [nextStatus, cur.event_id]);
+
+      const summary = await fetchAllPurchaseCalendarData();
+      return res.json({
+        success: true,
+        item: {
+          id: cur.id,
+          eventId: cur.event_id,
+          itemName: cur.item_name,
+          specification: cur.specification || undefined,
+          targetQty: cur.target_qty || undefined,
+          supplierName: cur.supplier_name || undefined,
+          isOrdered: nextOrdered,
+          orderedAt: orderedAtVal ? orderedAtVal.toISOString() : undefined
+        },
+        eventPoStatus: nextStatus,
+        urgentCount: summary.urgentCount
+      });
+    } catch (err: any) {
+      console.error('[PATCH /api/purchase-calendar/items/:id/toggle error]:', err?.message || err);
+      return res.status(503).json({ success: false, error: 'Gagal memperbarui status PO barang.' });
+    }
+  });
+
+  app.delete('/api/purchase-calendar/items/:id', requirePurchasingWrite, async (req: any, res) => {
+    const itemId = String(req.params.id || '').trim().slice(0, 64);
+    if (!itemId) return res.status(400).json({ success: false, error: 'ID item wajib diisi.' });
+    try {
+      if (!isDatabaseConfigured()) {
+        let targetEvId = '';
+        let nextStatus: 'belum_po' | 'sebagian_po' | 'sudah_po' = 'belum_po';
+        inMemoryPurchaseCalendarEvents = inMemoryPurchaseCalendarEvents.map((ev) => {
+          const items = ev.items || [];
+          if (!items.some((x: any) => x.id === itemId)) return ev;
+          targetEvId = ev.id;
+          const remaining = items.filter((x: any) => x.id !== itemId);
+          nextStatus = computePurchaseEventPoStatus(remaining, ev.poStatus);
+          return { ...ev, poStatus: nextStatus, items: remaining };
+        });
+        if (!targetEvId) return res.status(404).json({ success: false, error: 'Item tidak ditemukan.' });
+        writePersistentAppState('purchase_calendar_v1', inMemoryPurchaseCalendarEvents);
+        const summary = await fetchAllPurchaseCalendarData();
+        return res.json({ success: true, eventPoStatus: nextStatus, urgentCount: summary.urgentCount });
+      }
+
+      const rows = await mysqlQuery<any[]>('SELECT id, event_id FROM purchase_calendar_items WHERE id = ? LIMIT 1', [itemId]);
+      if (!Array.isArray(rows) || rows.length === 0) {
+        return res.status(404).json({ success: false, error: 'Item tidak ditemukan.' });
+      }
+      const eventId = rows[0].event_id;
+      await mysqlQuery('DELETE FROM purchase_calendar_items WHERE id = ?', [itemId]);
+      const siblingItems = await mysqlQuery<any[]>(
+        'SELECT is_ordered FROM purchase_calendar_items WHERE event_id = ?',
+        [eventId]
+      );
+      const nextStatus = computePurchaseEventPoStatus(siblingItems);
+      await mysqlQuery('UPDATE purchase_calendar_events SET po_status = ? WHERE id = ?', [nextStatus, eventId]);
+      const summary = await fetchAllPurchaseCalendarData();
+      return res.json({ success: true, eventPoStatus: nextStatus, urgentCount: summary.urgentCount });
+    } catch (err: any) {
+      console.error('[DELETE /api/purchase-calendar/items/:id error]:', err?.message || err);
+      return res.status(503).json({ success: false, error: 'Gagal menghapus item PO.' });
+    }
+  });
+
+  app.post('/api/purchase-calendar/seed-template', requirePurchasingWrite, async (req: any, res) => {
+    const baseYear = Number(req.body?.year);
+    const templateEvents = buildPurchaseCalendarTemplateEvents(
+      Number.isFinite(baseYear) && baseYear >= 2025 && baseYear <= 2035 ? baseYear : undefined
+    );
+    const actorName = String(req.authUser?.full_name || req.authUser?.email || 'Template Master').trim().slice(0, 150);
+    let insertedEvents = 0;
+    let insertedItems = 0;
+
+    try {
+      if (!isDatabaseConfigured()) {
+        const diskSaved = readPersistentAppState('purchase_calendar_v1');
+        if (inMemoryPurchaseCalendarEvents.length === 0 && Array.isArray(diskSaved)) {
+          inMemoryPurchaseCalendarEvents = diskSaved;
+        }
+        const existingEventIds = new Set(inMemoryPurchaseCalendarEvents.map((e) => e.id));
+        for (const tpl of templateEvents) {
+          if (!existingEventIds.has(tpl.id)) {
+            const items = tpl.items.map((it) => ({
+              id: `${tpl.id}-${it.slug}`.slice(0, 64),
+              eventId: tpl.id,
+              itemName: it.itemName,
+              specification: it.specification,
+              targetQty: it.targetQty,
+              supplierName: it.supplierName,
+              isOrdered: false
+            }));
+            inMemoryPurchaseCalendarEvents.push({
+              id: tpl.id,
+              title: tpl.title,
+              startDate: tpl.startDate,
+              endDate: tpl.endDate,
+              category: tpl.category,
+              notes: tpl.notes,
+              poStatus: 'belum_po',
+              createdBy: actorName,
+              createdAt: new Date().toISOString(),
+              items
+            });
+            insertedEvents += 1;
+            insertedItems += items.length;
+          }
+        }
+        writePersistentAppState('purchase_calendar_v1', inMemoryPurchaseCalendarEvents);
+        const summary = await fetchAllPurchaseCalendarData();
+        return res.json({ success: true, insertedEvents, insertedItems, ...summary });
+      }
+
+      for (const tpl of templateEvents) {
+        const evRes: any = await mysqlQuery(
+          `INSERT IGNORE INTO purchase_calendar_events (id, title, start_date, end_date, category, notes, po_status, created_by)
+           VALUES (?, ?, ?, ?, ?, ?, 'belum_po', ?)`,
+          [tpl.id, tpl.title, tpl.startDate, tpl.endDate, tpl.category, tpl.notes, actorName]
+        );
+        if (Number(evRes?.affectedRows || 0) > 0) insertedEvents += 1;
+
+        for (const it of tpl.items) {
+          const itemId = `${tpl.id}-${it.slug}`.slice(0, 64);
+          const itemRes: any = await mysqlQuery(
+            `INSERT IGNORE INTO purchase_calendar_items (id, event_id, item_name, specification, target_qty, supplier_name, is_ordered)
+             VALUES (?, ?, ?, ?, ?, ?, 0)`,
+            [
+              itemId,
+              tpl.id,
+              it.itemName,
+              it.specification || null,
+              it.targetQty || null,
+              it.supplierName || null
+            ]
+          );
+          if (Number(itemRes?.affectedRows || 0) > 0) insertedItems += 1;
+        }
+      }
+
+      const summary = await fetchAllPurchaseCalendarData();
+      return res.json({ success: true, insertedEvents, insertedItems, ...summary });
+    } catch (err: any) {
+      console.error('[POST /api/purchase-calendar/seed-template error]:', err?.message || err);
+      return res.status(503).json({ success: false, error: 'Gagal memuat template kalender moment.' });
+    }
   });
 
   // In development, always use Vite middleware; in production, serve built dist/ if available

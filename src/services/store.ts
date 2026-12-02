@@ -533,8 +533,36 @@ class LogisticsStore {
   private notificationListeners: Array<(notif: any) => void> = [];
   private middlewares: StoreMiddleware[] = [];
   private offlineScheduleQueue: OfflineScheduleStatusUpdate[] = [];
+  private recentlyDeletedScheduleIds: Map<string, number> = new Map();
+  private scheduleIdSeq = 0;
 
   private previewSessionPromise: Promise<boolean> | null = null;
+
+  private generateUniqueScheduleId(prefix: string = 'sch'): string {
+    const safePrefix = (prefix || 'sch').replace(/[^A-Za-z0-9_-]/g, '');
+    try {
+      if (typeof globalThis !== 'undefined' && globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
+        return `${safePrefix}-${globalThis.crypto.randomUUID()}`;
+      }
+    } catch {}
+    this.scheduleIdSeq = (this.scheduleIdSeq + 1) % 1000000;
+    return `${safePrefix}-${Date.now().toString(36)}-${this.scheduleIdSeq.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+
+  private generateUniqueTrackingNumber(dateYmd?: string): string {
+    const cleanDate = (dateYmd || new Date().toISOString().slice(0, 10)).replace(/[^0-9]/g, '').slice(0, 8) || '20260101';
+    let randPart = '';
+    try {
+      if (typeof globalThis !== 'undefined' && globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
+        randPart = globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase();
+      }
+    } catch {}
+    if (!randPart) {
+      this.scheduleIdSeq = (this.scheduleIdSeq + 1) % 1000000;
+      randPart = `${Date.now().toString(36).slice(-4)}${this.scheduleIdSeq.toString(36).padStart(2, '0')}${Math.random().toString(36).slice(2, 4)}`.toUpperCase();
+    }
+    return `PO-AKK-${cleanDate}-${randPart}`;
+  }
 
   public isPreviewEnvironment(): boolean {
     if (!import.meta?.env?.PROD) return true;
@@ -4371,11 +4399,17 @@ class LogisticsStore {
           for (const loc of this.schedules || []) {
             if (loc?.id && !String(loc.id).startsWith('batch-')) localById.set(loc.id, loc);
           }
+          const nowDelCleanup = Date.now();
+          for (const [delId, delTs] of this.recentlyDeletedScheduleIds.entries()) {
+            if (nowDelCleanup - delTs > 30000) this.recentlyDeletedScheduleIds.delete(delId);
+          }
+
           const mergedIds = new Set<string>();
           const mergedSchedules: Schedule[] = [];
 
           for (const rem of remoteSchedules) {
-            if (!rem?.id || deletedIdsSet.has(String(rem.id))) continue;
+            const remId = String(rem?.id || '').trim();
+            if (!remId || deletedIdsSet.has(remId) || this.recentlyDeletedScheduleIds.has(remId)) continue;
             mergedIds.add(rem.id);
             const loc = localById.get(rem.id);
             const locTime = loc?.updatedAt ? new Date(loc.updatedAt).getTime() : 0;
@@ -4413,9 +4447,16 @@ class LogisticsStore {
           const nowMs = Date.now();
           let recoveredLocalSchedule = false;
           for (const loc of this.schedules || []) {
-            if (loc?.id && !mergedIds.has(loc.id) && !deletedIdsSet.has(String(loc.id)) && !String(loc.id).startsWith('batch-')) {
+            const locId = String(loc?.id || '').trim();
+            if (
+              locId &&
+              !mergedIds.has(locId) &&
+              !deletedIdsSet.has(locId) &&
+              !this.recentlyDeletedScheduleIds.has(locId) &&
+              !locId.startsWith('batch-')
+            ) {
               const createdMs = loc.createdAt ? new Date(loc.createdAt).getTime() : 0;
-              if (String(loc.id).startsWith('PORTAL-') || loc.isManuallyEdited || (createdMs > 0 && nowMs - createdMs < 60000)) {
+              if (locId.startsWith('PORTAL-') || loc.isManuallyEdited || (createdMs > 0 && nowMs - createdMs < 60000)) {
                 mergedSchedules.push(loc);
                 recoveredLocalSchedule = true;
               }
@@ -4855,7 +4896,7 @@ class LogisticsStore {
     return canEdit(u, moduleId, subMenuId);
   }
 
-  public addSchedule(schedule: Omit<Schedule, 'id' | 'createdAt'>): Schedule {
+  private buildAndInsertLocalSchedule(schedule: Omit<Schedule, 'id' | 'createdAt'>): Schedule {
     if (!this.canCurrentUserEditModule('schedules')) {
       console.warn('[RBAC Guard] Aksi addSchedule ditolak: Akun memiliki akses Hanya Lihat (Read Only) pada Jadwal & Penugasan Armada.');
       return {
@@ -4892,7 +4933,21 @@ class LogisticsStore {
       storeCategory: 'Distribution Hub'
     };
 
-    const customId = (schedule as any).id;
+    const existingIds = new Set(this.schedules.map(s => String(s?.id || '').trim()).filter(Boolean));
+    const existingTrackings = new Set(this.schedules.map(s => String(s?.trackingNumber || '').trim()).filter(Boolean));
+    const customId = typeof (schedule as any).id === 'string' ? String((schedule as any).id).trim() : '';
+    const finalScheduleId =
+      customId && !existingIds.has(customId) && !customId.startsWith('batch-')
+        ? customId
+        : this.generateUniqueScheduleId('sch');
+
+    const rawTracking = typeof schedule.trackingNumber === 'string' ? schedule.trackingNumber.trim() : '';
+    const depYmd = String(schedule.deliveryDate || schedule.departureDate || '').slice(0, 10);
+    const finalTracking =
+      rawTracking && !existingTrackings.has(rawTracking)
+        ? rawTracking
+        : this.generateUniqueTrackingNumber(depYmd);
+
     const nowIso = new Date().toISOString();
     const resolvedFleet =
       this.findFleetByCodeOrPlate(
@@ -4911,7 +4966,8 @@ class LogisticsStore {
 
     const hydratedNewSchedule: Schedule = {
       ...schedule,
-      id: customId && typeof customId === 'string' && customId.trim() ? customId.trim() : 'sch-' + Math.random().toString(36).substring(2, 9),
+      id: finalScheduleId,
+      trackingNumber: finalTracking,
       areaName,
       store: areaStore,
       fleetId: resolvedFleet?.id || schedule.fleetId || 'flt-01',
@@ -4930,8 +4986,9 @@ class LogisticsStore {
       this.updateCrewStatus(hydratedNewSchedule.crewId, 'on-duty');
     }
 
+    this.recentlyDeletedScheduleIds.delete(finalScheduleId);
     this.schedules = [hydratedNewSchedule, ...this.schedules.filter(s => s.id !== hydratedNewSchedule.id)];
-    this.saveToStorage(STORAGE_KEYS.SCHEDULES, this.schedules);
+    this.saveToStorage(STORAGE_KEYS.SCHEDULES, this.schedules, true);
     this.syncSchedulesToCrewHistory(this.schedules);
 
     const isAutoGenerated = String(hydratedNewSchedule.notes || '').includes('Jadwal: Berangkat') && String(hydratedNewSchedule.trackingNumber || '').startsWith('PO-AKK-');
@@ -4946,23 +5003,94 @@ class LogisticsStore {
       );
     }
 
-    // Trigger auto-write middleware
-    this.dispatchMiddleware({
-      entityType: 'schedule',
-      action: 'create',
-      id: hydratedNewSchedule.id,
-      data: hydratedNewSchedule,
-      timestamp: nowIso
-    });
-
     // Publish real-time assignment notification via Supabase Realtime (filtered to assigned driver)
     try {
       supabaseRealtimeSync.publishScheduleChange('INSERT', hydratedNewSchedule, null).catch(() => {});
     } catch {}
 
-    this.persistSchedulesSnapshotToBackend('add_schedule');
-
+    this.notify();
     return hydratedNewSchedule;
+  }
+
+  private async persistSingleScheduleToServer(localSchedule: Schedule): Promise<{ success: boolean; schedule: Schedule; error?: string }> {
+    if (typeof fetch === 'undefined') {
+      return { success: true, schedule: localSchedule };
+    }
+    const bodyStr = JSON.stringify({ schedule: localSchedule });
+    try {
+      if (this.isPreviewEnvironment()) {
+        await this.ensurePreviewServerSession(false);
+      }
+      let res = await fetch('/api/schedules', {
+        method: 'POST',
+        headers: this.buildSessionAuthHeaders({ 'Content-Type': 'application/json' }),
+        credentials: 'same-origin',
+        body: bodyStr
+      });
+      if (res.status === 401 && this.isPreviewEnvironment()) {
+        const recovered = await this.ensurePreviewServerSession(true);
+        if (recovered) {
+          res = await fetch('/api/schedules', {
+            method: 'POST',
+            headers: this.buildSessionAuthHeaders({ 'Content-Type': 'application/json' }),
+            credentials: 'same-origin',
+            body: bodyStr
+          });
+        }
+      }
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return {
+          success: false,
+          schedule: localSchedule,
+          error: payload?.error || `Gagal menyimpan jadwal (HTTP ${res.status})`
+        };
+      }
+      const canonical: Schedule = payload?.schedule && payload.schedule.id
+        ? { ...localSchedule, ...payload.schedule }
+        : localSchedule;
+
+      this.schedules = [
+        canonical,
+        ...this.schedules.filter(s => s.id !== localSchedule.id && s.id !== canonical.id)
+      ];
+      this.saveToStorage(STORAGE_KEYS.SCHEDULES, this.schedules, true);
+      this.syncSchedulesToCrewHistory(this.schedules);
+      this.notify();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('akk-portal-schedule-updated'));
+      }
+      return { success: true, schedule: canonical };
+    } catch (err: any) {
+      return {
+        success: false,
+        schedule: localSchedule,
+        error: err?.message || 'Koneksi ke server terputus saat menyimpan jadwal'
+      };
+    }
+  }
+
+  public addSchedule(schedule: Omit<Schedule, 'id' | 'createdAt'>): Schedule {
+    const created = this.buildAndInsertLocalSchedule(schedule);
+    if (created.id === 'sch-readonly-blocked') return created;
+    void this.persistSingleScheduleToServer(created);
+    return created;
+  }
+
+  public async addScheduleAsync(schedule: Omit<Schedule, 'id' | 'createdAt'>): Promise<{ success: boolean; schedule: Schedule; error?: string }> {
+    const created = this.buildAndInsertLocalSchedule(schedule);
+    if (created.id === 'sch-readonly-blocked') {
+      return { success: false, schedule: created, error: 'Akun hanya memiliki izin lihat (Read Only).' };
+    }
+    const serverRes = await this.persistSingleScheduleToServer(created);
+    if (!serverRes.success) {
+      // Roll back optimistic insert if server rejected creation (e.g., 403/400)
+      this.schedules = this.schedules.filter(s => s.id !== created.id);
+      this.saveToStorage(STORAGE_KEYS.SCHEDULES, this.schedules, true);
+      this.syncSchedulesToCrewHistory(this.schedules);
+      this.notify();
+    }
+    return serverRes;
   }
 
   private persistSchedulesTimer: any = null;
@@ -5163,21 +5291,59 @@ class LogisticsStore {
     return true;
   }
 
+  private async deleteScheduleOnServer(id: string): Promise<{ success: boolean; error?: string }> {
+    if (typeof fetch === 'undefined') return { success: true };
+    const cleanId = String(id || '').trim();
+    if (!cleanId) return { success: false, error: 'ID jadwal tidak valid' };
+    try {
+      if (this.isPreviewEnvironment()) {
+        await this.ensurePreviewServerSession(false);
+      }
+      let res = await fetch(`/api/schedules/${encodeURIComponent(cleanId)}`, {
+        method: 'DELETE',
+        headers: this.buildSessionAuthHeaders(),
+        credentials: 'same-origin'
+      });
+      if (res.status === 401 && this.isPreviewEnvironment()) {
+        const recovered = await this.ensurePreviewServerSession(true);
+        if (recovered) {
+          res = await fetch(`/api/schedules/${encodeURIComponent(cleanId)}`, {
+            method: 'DELETE',
+            headers: this.buildSessionAuthHeaders(),
+            credentials: 'same-origin'
+          });
+        }
+      }
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, error: payload?.error || `Gagal menghapus jadwal (HTTP ${res.status})` };
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('akk-portal-schedule-updated'));
+      }
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Gagal menghubungi server saat menghapus jadwal' };
+    }
+  }
+
   public deleteSchedule(id: string) {
+    const cleanId = String(id || '').trim();
     const u = this.getCurrentUser();
     const isSuperOrAdmin = !u || u.role === 'super_admin' || (u.role as string) === 'admin_penjualan' || (u.role as string) === 'admin_nusantara' || (u.role as string) === 'admin_sidoarjo';
     if (!isSuperOrAdmin && !this.canCurrentUserEditModule('schedules')) {
       console.warn('[RBAC Guard] Aksi deleteSchedule ditolak: Akun memiliki akses Hanya Lihat (Read Only) pada Jadwal & Penugasan Armada.');
       return;
     }
-    const target = this.schedules.find(sch => sch.id === id || sch.id === String(id));
-    this.schedules = this.schedules.filter(sch => sch.id !== id && sch.id !== String(id));
-    this.saveToStorage(STORAGE_KEYS.SCHEDULES, this.schedules);
+    const target = this.schedules.find(sch => String(sch.id) === cleanId);
+    this.recentlyDeletedScheduleIds.set(cleanId, Date.now());
+    this.schedules = this.schedules.filter(sch => String(sch.id) !== cleanId);
+    this.saveToStorage(STORAGE_KEYS.SCHEDULES, this.schedules, true);
     this.syncSchedulesToCrewHistory(this.schedules);
     this.reconcileFleetAndScheduleStatuses(true);
 
     if (target) {
-      const areaLabel = target.areaName || target.store?.storeName || target.trackingNumber || id;
+      const areaLabel = target.areaName || target.store?.storeName || target.trackingNumber || cleanId;
       const plateLabel = target.fleet?.plateNumber || target.armada || '-';
       this.logActivity(
         'Hapus Data Jadwal Pengiriman',
@@ -5187,16 +5353,53 @@ class LogisticsStore {
       );
     }
 
-    this.dispatchMiddleware({
-      entityType: 'schedule',
-      action: 'delete',
-      id,
-      data: target || { id },
-      timestamp: new Date().toISOString()
-    });
-
-    this.persistSchedulesSnapshotToBackend('delete_schedule', [String(id)]);
     this.notify();
+    void this.deleteScheduleOnServer(cleanId);
+  }
+
+  public async deleteScheduleAsync(id: string): Promise<{ success: boolean; error?: string }> {
+    const cleanId = String(id || '').trim();
+    const u = this.getCurrentUser();
+    const isSuperOrAdmin = !u || u.role === 'super_admin' || (u.role as string) === 'admin_penjualan' || (u.role as string) === 'admin_nusantara' || (u.role as string) === 'admin_sidoarjo';
+    if (!isSuperOrAdmin && !this.canCurrentUserEditModule('schedules')) {
+      return { success: false, error: 'Akun Anda tidak memiliki izin menghapus jadwal.' };
+    }
+    const target = this.schedules.find(sch => String(sch.id) === cleanId);
+    const prevIndex = target ? this.schedules.indexOf(target) : -1;
+    this.recentlyDeletedScheduleIds.set(cleanId, Date.now());
+    this.schedules = this.schedules.filter(sch => String(sch.id) !== cleanId);
+    this.saveToStorage(STORAGE_KEYS.SCHEDULES, this.schedules, true);
+    this.syncSchedulesToCrewHistory(this.schedules);
+    this.reconcileFleetAndScheduleStatuses(true);
+    this.notify();
+
+    const serverRes = await this.deleteScheduleOnServer(cleanId);
+    if (!serverRes.success) {
+      this.recentlyDeletedScheduleIds.delete(cleanId);
+      if (target && !this.schedules.some(s => String(s.id) === cleanId)) {
+        const next = [...this.schedules];
+        if (prevIndex >= 0 && prevIndex <= next.length) next.splice(prevIndex, 0, target);
+        else next.unshift(target);
+        this.schedules = next;
+        this.saveToStorage(STORAGE_KEYS.SCHEDULES, this.schedules, true);
+        this.syncSchedulesToCrewHistory(this.schedules);
+        this.reconcileFleetAndScheduleStatuses(true);
+        this.notify();
+      }
+      return serverRes;
+    }
+
+    if (target) {
+      const areaLabel = target.areaName || target.store?.storeName || target.trackingNumber || cleanId;
+      const plateLabel = target.fleet?.plateNumber || target.armada || '-';
+      this.logActivity(
+        'Hapus Data Jadwal Pengiriman',
+        `Area ${areaLabel} (${plateLabel})`,
+        `Menghapus jadwal pengiriman area ${areaLabel} • Armada: ${plateLabel} • Driver: ${target.crew?.name || '-'}`,
+        'kurangi'
+      );
+    }
+    return { success: true };
   }
 
   public clearAllSchedules() {
@@ -7799,6 +8002,33 @@ class LogisticsStore {
       this.notify();
       throw err;
     }
+  }
+
+  public async migrateOfficialFuelStationsAsync(): Promise<{
+    success: boolean;
+    farlyUpdated: number;
+    gajahMadaUpdated: number;
+    driverReportsUpdated: number;
+    totalUpdated: number;
+  }> {
+    const res = await fetchWithTimeout('/api/fuel-logs/migrate-official-stations', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: this.buildSessionAuthHeaders({ 'Content-Type': 'application/json' }),
+      timeoutMs: 15000
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json?.success === false) {
+      throw new Error(json?.error || `Gagal menyinkronkan koordinat resmi SPBU (${res.status})`);
+    }
+    await this.refreshFuelLogsFromServer().catch(() => {});
+    return {
+      success: true,
+      farlyUpdated: Number(json?.farlyUpdated || 0),
+      gajahMadaUpdated: Number(json?.gajahMadaUpdated || 0),
+      driverReportsUpdated: Number(json?.driverReportsUpdated || 0),
+      totalUpdated: Number(json?.totalUpdated || 0)
+    };
   }
 
   public addFuelLog(data: Omit<FuelLog, 'id' | 'createdAt' | 'ratioKmPerLiter' | 'costPerKm' | 'efficiencyStatus' | 'totalCost' | 'distanceKm' | 'targetRatio'>): FuelLog {

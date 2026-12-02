@@ -14,9 +14,12 @@ import {
   ChevronRight,
   Download,
   Edit,
+  ExternalLink,
   FileSpreadsheet,
   FileText,
   Loader2,
+  MapPin,
+  Navigation,
   Plus,
   Printer,
   RefreshCw,
@@ -58,6 +61,7 @@ import { OFFICIAL_DESTINATION_AREAS } from '../utils/areaNormalizer';
 import { FuelConsumptionReportModal } from './FuelConsumptionReportModal';
 import { FuelWeeklyReportView } from './FuelWeeklyReportView';
 import { compressImageForUpload, formatBytesKb } from '../utils/imageCompressor';
+import { buildSafeGoogleMapsLink, resolveFuelStationGps } from '../utils/officialFuelStations';
 
 interface FuelEfficiencyManagementProps {
   onNavigateToFleets?: () => void;
@@ -176,6 +180,17 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
   const [formError, setFormError] = useState<string>('');
   const [isSavingFuelLog, setIsSavingFuelLog] = useState<boolean>(false);
   const [hoveredChartFleetId, setHoveredChartFleetId] = useState<string | null>(null);
+  const [isMigratingStations, setIsMigratingStations] = useState<boolean>(false);
+  const [stationMigrationNotice, setStationMigrationNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  const isSuperAdmin = useMemo(() => {
+    const u = logisticsStore.getCurrentUser();
+    const roleNorm = String(u?.role || '').toLowerCase().trim().replace(/[\s_-]+/g, '');
+    return roleNorm === 'superadmin';
+  }, [users]);
 
   // Dropdown popovers inside modal / overview
   const [activeModalDropdown, setActiveModalDropdown] = useState<
@@ -1147,6 +1162,14 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
       return;
     }
 
+    const spbuGps = resolveFuelStationGps({
+      gasStation: formGasStation,
+      areaName: formRouteTrip,
+      rawLat: editingLogObj?.rawLatitude ?? editingLogObj?.latitude,
+      rawLng: editingLogObj?.rawLongitude ?? editingLogObj?.longitude,
+      rawGmapsUrl: editingLogObj?.googleMapsUrl || editingLogObj?.gmapsUrl
+    });
+
     const payload = {
       fleetId: flt.id,
       plateNumber: flt.plateNumber,
@@ -1169,7 +1192,14 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
       photoUrl: formReceiptPhotoUrl || undefined,
       hasPhoto: Boolean(formReceiptPhotoUrl || editingLogObj?.hasPhoto || editingLogObj?.has_photo),
       cargoLoadTon: editingLogObj?.cargoLoadTon,
-      notes: editingLogObj?.notes
+      notes: editingLogObj?.notes,
+      ...(spbuGps.latitude !== undefined ? { latitude: spbuGps.latitude } : {}),
+      ...(spbuGps.longitude !== undefined ? { longitude: spbuGps.longitude } : {}),
+      ...(spbuGps.googleMapsUrl ? { googleMapsUrl: spbuGps.googleMapsUrl, gmapsUrl: spbuGps.googleMapsUrl } : {}),
+      ...(spbuGps.gpsStatus ? { gpsStatus: spbuGps.gpsStatus } : {}),
+      ...(spbuGps.distanceFromStationMeters !== undefined
+        ? { distanceFromStationMeters: spbuGps.distanceFromStationMeters }
+        : {})
     };
 
     setIsSavingFuelLog(true);
@@ -1187,6 +1217,26 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
       setFormError(msg);
     } finally {
       setIsSavingFuelLog(false);
+    }
+  };
+
+  const handleMigrateOfficialStations = async () => {
+    if (isMigratingStations) return;
+    setIsMigratingStations(true);
+    setStationMigrationNotice(null);
+    try {
+      const result = await logisticsStore.migrateOfficialFuelStationsAsync();
+      setStationMigrationNotice({
+        type: 'success',
+        text: `Sinkronisasi titik resmi selesai: ${result.farlyUpdated} log SPBU Farly, ${result.gajahMadaUpdated} log SPBU Gajah Mada, dan ${result.driverReportsUpdated} laporan Portal Driver diperbarui.`
+      });
+    } catch (err: unknown) {
+      setStationMigrationNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menyinkronkan titik resmi SPBU.'
+      });
+    } finally {
+      setIsMigratingStations(false);
     }
   };
 
@@ -2197,15 +2247,51 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                   Baris bertanda <span className="font-semibold text-blue-600">Portal KM</span> memakai jarak otomatis dari KM Awal &amp; KM Akhir driver.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={openAddFuelModal}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition cursor-pointer self-start lg:self-auto"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Tambah Log BBM</span>
-              </button>
+              <div className="flex items-center gap-2 flex-wrap">
+                {isSuperAdmin && (
+                  <button
+                    type="button"
+                    disabled={isMigratingStations}
+                    onClick={() => void handleMigrateOfficialStations()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition cursor-pointer disabled:opacity-60"
+                  >
+                    {isMigratingStations ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                    ) : (
+                      <MapPin className="w-3.5 h-3.5 text-blue-600" />
+                    )}
+                    <span>{isMigratingStations ? 'Menyinkronkan...' : 'Sinkron Titik SPBU Resmi'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={openAddFuelModal}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition cursor-pointer self-start lg:self-auto"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Tambah Log BBM</span>
+                </button>
+              </div>
             </div>
+
+            {stationMigrationNotice && (
+              <div
+                className={`rounded-lg border px-3.5 py-2.5 text-xs font-medium flex items-center justify-between gap-2 ${
+                  stationMigrationNotice.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}
+              >
+                <span>{stationMigrationNotice.text}</span>
+                <button
+                  type="button"
+                  onClick={() => setStationMigrationNotice(null)}
+                  className="p-0.5 rounded hover:bg-white/60 cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
               <div className="relative lg:col-span-2">
@@ -2340,12 +2426,64 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                         >
                           {log.driverName}
                         </td>
-                        <td className="py-3.5 px-4 max-w-[210px]">
-                          <div className="text-xs text-slate-800 truncate">
-                            <span className="font-medium">{log.routeTrip || '-'}</span>
-                            <span className="text-slate-400 mx-1">·</span>
-                            <span className="text-slate-500">{log.gasStation}</span>
-                          </div>
+                        <td className="py-3.5 px-4 max-w-[250px]">
+                          {(() => {
+                            const spbuResolved = resolveFuelStationGps({
+                              gasStation: log.gasStation,
+                              areaName: log.routeTrip,
+                              rawLat: log.rawLatitude ?? log.latitude,
+                              rawLng: log.rawLongitude ?? log.longitude,
+                              rawGmapsUrl: log.googleMapsUrl || log.gmapsUrl
+                            });
+                            const gpsBadgeText = log.gpsStatus || spbuResolved.gpsStatus;
+                            const isMismatch = String(gpsBadgeText || '').startsWith('Selisih');
+                            const safeMapsHref = buildSafeGoogleMapsLink({
+                              googleMapsUrl: log.googleMapsUrl,
+                              gmapsUrl: log.gmapsUrl,
+                              gasStation: log.gasStation,
+                              areaName: log.routeTrip,
+                              gpsStatus: gpsBadgeText,
+                              latitude: log.latitude,
+                              longitude: log.longitude
+                            });
+                            return (
+                              <div className="space-y-1">
+                                <div className="text-xs text-slate-800 truncate">
+                                  <span className="font-medium">{log.routeTrip || '-'}</span>
+                                  <span className="text-slate-400 mx-1">·</span>
+                                  <span className="text-slate-600 font-medium">{log.gasStation}</span>
+                                </div>
+                                {(gpsBadgeText || safeMapsHref) && (
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    {gpsBadgeText && (
+                                      <span
+                                        className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold ${
+                                          isMismatch
+                                            ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                            : gpsBadgeText === 'Sesuai Titik SPBU'
+                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                            : 'bg-slate-100 text-slate-600 border-slate-200'
+                                        }`}
+                                      >
+                                        {gpsBadgeText}
+                                      </span>
+                                    )}
+                                    {safeMapsHref && (
+                                      <a
+                                        href={safeMapsHref}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:underline"
+                                      >
+                                        <Navigation className="w-3 h-3" />
+                                        <span>Buka Google Maps</span>
+                                      </a>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="py-3.5 px-4 text-right font-mono tabular-nums whitespace-nowrap text-xs">
                           <span className="font-semibold text-slate-900">{Number(log.liters || 0).toFixed(2)} L</span>
@@ -3215,6 +3353,65 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                   <span className="text-xs font-semibold text-slate-900 text-right">{row.value}</span>
                 </div>
               ))}
+
+              {(() => {
+                const spbuResolved = resolveFuelStationGps({
+                  gasStation: selectedLogForDetail.gasStation,
+                  areaName: selectedLogForDetail.routeTrip,
+                  rawLat: selectedLogForDetail.rawLatitude ?? selectedLogForDetail.latitude,
+                  rawLng: selectedLogForDetail.rawLongitude ?? selectedLogForDetail.longitude,
+                  rawGmapsUrl: selectedLogForDetail.googleMapsUrl || selectedLogForDetail.gmapsUrl
+                });
+                const gpsBadgeText = selectedLogForDetail.gpsStatus || spbuResolved.gpsStatus;
+                const isMismatch = String(gpsBadgeText || '').startsWith('Selisih');
+                const safeMapsHref = buildSafeGoogleMapsLink({
+                  googleMapsUrl: selectedLogForDetail.googleMapsUrl,
+                  gmapsUrl: selectedLogForDetail.gmapsUrl,
+                  gasStation: selectedLogForDetail.gasStation,
+                  areaName: selectedLogForDetail.routeTrip,
+                  gpsStatus: gpsBadgeText,
+                  latitude: selectedLogForDetail.latitude,
+                  longitude: selectedLogForDetail.longitude
+                });
+                if (!gpsBadgeText && !safeMapsHref) return null;
+                return (
+                  <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2 mt-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      {gpsBadgeText && (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${
+                            isMismatch
+                              ? 'bg-amber-50 text-amber-700 border-amber-200'
+                              : gpsBadgeText === 'Sesuai Titik SPBU'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-white text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          <MapPin className="w-3 h-3" />
+                          <span>{gpsBadgeText}</span>
+                        </span>
+                      )}
+                      {safeMapsHref && (
+                        <a
+                          href={safeMapsHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold"
+                        >
+                          <Navigation className="w-3 h-3" />
+                          <span>Buka Google Maps</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
+                    </div>
+                    {(selectedLogForDetail.latitude !== undefined && selectedLogForDetail.longitude !== undefined) && (
+                      <div className="text-[11px] font-mono text-slate-500">
+                        Koordinat: {Number(selectedLogForDetail.latitude).toFixed(7)}, {Number(selectedLogForDetail.longitude).toFixed(7)}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {selectedLogForDetail.notes && (
                 <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 mt-2">

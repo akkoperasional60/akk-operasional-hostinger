@@ -56,7 +56,9 @@ import {
   convertParsedTripsToWeeks, 
   buildMonthSpecificSchedule,
   convertSchedulesToAdminWeeks,
-  getScheduleCalendarDateObj
+  getScheduleCalendarDateObj,
+  createUniqueScheduleId,
+  createUniqueTrackingNumber
 } from '../data/adminSchedule';
 import { logisticsStore, ScheduleChangeLogEntry } from '../services/store';
 import { Schedule, ShipmentStatus, RetailStore, Fleet, Crew } from '../types';
@@ -1616,20 +1618,26 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
   const [activeSubPage, setActiveSubPage] = useState<'schedule' | 'upload_excel' | 'upload_process'>('schedule');
   const [deleteConfirmModal, setDeleteConfirmModal] = useState<{ p: DeliveryAssignment; dayNumber: number; tripIndex: number; dateString: string } | null>(null);
   const [bypassConfirmModal, setBypassConfirmModal] = useState<{ schId: string; p: DeliveryAssignment; matchedSch?: Schedule } | null>(null);
+  const [isSavingManualSchedule, setIsSavingManualSchedule] = useState<boolean>(false);
+  const [isSavingTripModal, setIsSavingTripModal] = useState<boolean>(false);
+  const [isDeletingTrip, setIsDeletingTrip] = useState<boolean>(false);
 
   useEffect(() => {
     if (!deleteConfirmModal) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (isDeletingTrip) return;
       const target = e.target as HTMLElement | null;
       const isInteractiveTarget = Boolean(target?.closest('button, input, textarea, select, [contenteditable="true"]'));
       if (e.key === 'Enter' && !isInteractiveTarget) {
         e.preventDefault();
-        handleDeleteTrip(
-          deleteConfirmModal.p,
-          deleteConfirmModal.dayNumber,
-          deleteConfirmModal.tripIndex
-        );
-        setDeleteConfirmModal(null);
+        const modalSnapshot = deleteConfirmModal;
+        void handleDeleteTrip(
+          modalSnapshot.p,
+          modalSnapshot.dayNumber,
+          modalSnapshot.tripIndex
+        ).then((deletedOk) => {
+          if (deletedOk) setDeleteConfirmModal(null);
+        });
       } else if (e.key === 'Escape') {
         e.preventDefault();
         setDeleteConfirmModal(null);
@@ -1637,7 +1645,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [deleteConfirmModal]);
+  }, [deleteConfirmModal, isDeletingTrip]);
   const [importMonth, setImportMonth] = useState<string>('Januari');
   const [importYear, setImportYear] = useState<string>('2026');
   const [importMode, setImportMode] = useState<'tambahkan' | 'ganti'>('tambahkan');
@@ -2439,7 +2447,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
         stores[0];
 
       logisticsStore.addSchedule({
-        trackingNumber: `SJ-${Date.now().toString().slice(-6)}`,
+        trackingNumber: createUniqueTrackingNumber(dateIsoStr),
         areaName: standardizeAreaName(targetTrip.area),
         originName: 'Gudang Utama AKK Banyuwangi (Rogojampi)',
         originCoords: [-8.3168, 114.2908],
@@ -2751,8 +2759,8 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
           const isBali = areaStd.includes('DENPASAR') || areaStd.includes('SINGARAJA') || areaStd.includes('NEGARA') || areaStd.includes('BALI');
 
           const newSch: Schedule = {
-            id: p.id || `sch-${year}${monthPadded}${dayPadded}-${p.armada}-${pIdx + 1}`,
-            trackingNumber: `PO-AKK-${year}${monthPadded}${dayPadded}-${p.armada}-${pIdx + 1}`,
+            id: p.id || createUniqueScheduleId('sch'),
+            trackingNumber: createUniqueTrackingNumber(`${year}${monthPadded}${dayPadded}`),
             originName: 'Gudang Pusat AKK Banyuwangi DC',
             originCoords: [-8.1906, 114.3708],
             storeId: `area-${areaStd.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
@@ -2966,11 +2974,11 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
   };
 
   // Merge new parsed trips (from Excel upload and/or manual schedule creation) into existing weeks & store
-  const mergeAndSaveCombinedTrips = (
+  const mergeAndSaveCombinedTrips = async (
     incomingTrips: Array<ParsedSheetTrip & { source?: 'excel' | 'manual'; bypassChecklistDirectComplete?: boolean }>,
     mode: 'tambahkan' | 'ganti' = 'tambahkan',
     sourceLabel: string = 'Kombinasi Tambah & Unggah Jadwal'
-  ): boolean => {
+  ): Promise<boolean> => {
     if (!canEditSchedules) return false;
     if (!incomingTrips || incomingTrips.length === 0) return false;
 
@@ -3007,7 +3015,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
     let addedExcelCount = 0;
     let addedManualCount = 0;
 
-    incomingTrips.forEach((t, idx) => {
+    incomingTrips.forEach((t) => {
       const tripBranchId = (t as any).branchId || effectiveActiveBranchId;
       const tripBranchInfo = branchStore.getBranchById(tripBranchId);
       const branchFleets = fleets.filter(
@@ -3049,8 +3057,6 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
       const helperName = t.helper && t.helper.trim() && t.helper.trim() !== '-' ? t.helper.trim() : '-';
       const helper2Name = t.helper2 && t.helper2.trim() && t.helper2.trim() !== '-' ? t.helper2.trim() : '-';
 
-      const monthPadded = String(mo + 1).padStart(2, '0');
-      const dayPadded = String(dayNum).padStart(2, '0');
       const departureIso = `${depDateIso}T${depTime}:00+07:00`;
       const estArrivalIso = `${retDateIso}T${retTime}:00+07:00`;
 
@@ -3086,8 +3092,8 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
       ) || crews.find(c => c.name.toLowerCase().includes(helper2Name.toLowerCase()))) : undefined;
 
       const isBali = tripBranchId !== 'cab-sidoarjo' && (stdArea.includes('DENPASAR') || stdArea.includes('SINGARAJA') || stdArea.includes('NEGARA') || stdArea.includes('BALI'));
-      const uniqSuffix = `${Date.now().toString(36).slice(-4).toUpperCase()}${idx + 1}`;
-      const newSchId = `sch-comb-${yr}${monthPadded}${dayPadded}-${armadaCode}-${uniqSuffix}`;
+      const newSchId = createUniqueScheduleId('sch-comb');
+      const uniqueTrackingNo = createUniqueTrackingNumber(effectiveCalendarIso);
       const nowIso = new Date().toISOString();
       const originWarehouseName =
         tripBranchInfo?.warehouseName ||
@@ -3100,9 +3106,11 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
 
       const newSch: Schedule = {
         id: newSchId,
-        trackingNumber: `PO-AKK-${yr}${monthPadded}${dayPadded}-${armadaCode}-${uniqSuffix}`,
+        trackingNumber: uniqueTrackingNo,
         originName: originWarehouseName,
         originCoords: originCoordinates,
+        branchId: tripBranchId,
+        originBranchId: tripBranchId,
         storeId: `area-${stdArea.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
         store: {
           id: `area-${stdArea.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
@@ -3221,11 +3229,29 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
       return false;
     }
 
-    logisticsStore.batchSyncSchedules(newSchedulesToBatch, [], {
-      isImport: mode === 'ganti',
-      replaceMonth: mode === 'ganti',
-      skipBackendPersist: true
-    });
+    const isSingleManualInsert =
+      mode === 'tambahkan' &&
+      newSchedulesToBatch.length === 1 &&
+      incomingTrips[0]?.source === 'manual';
+
+    if (isSingleManualInsert) {
+      const targetSchedule = newSchedulesToBatch[0];
+      const addRes = await logisticsStore.addScheduleAsync(targetSchedule);
+      if (!addRes.success) {
+        const errMsg = addRes.error || 'Gagal menyimpan jadwal ke database server.';
+        setUploadToast({ type: 'error', message: errMsg });
+        setManualScheduleFormError(errMsg);
+        return false;
+      }
+      const canonicalBranch = targetSchedule.branchId || effectiveActiveBranchId;
+      branchStore.setScheduleBranchId(addRes.schedule.id, canonicalBranch);
+    } else {
+      logisticsStore.batchSyncSchedules(newSchedulesToBatch, [], {
+        isImport: mode === 'ganti',
+        replaceMonth: mode === 'ganti',
+        skipBackendPersist: true
+      });
+    }
 
     const mergedWeeks = convertSchedulesToAdminWeeks(logisticsStore.getSchedules(), targetYear, targetMonth);
 
@@ -3254,11 +3280,17 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
     });
     setScheduleChangeLogs(logisticsStore.getScheduleChangeLogs());
 
-    persistSchedulesToDatabase(logisticsStore.getSchedules(), mergedWeeks, {
-      month: String(targetMonth + 1),
-      year: Number(targetYear),
-      source: 'combined_excel_and_manual_schedule'
-    }).catch(() => {});
+    if (!isSingleManualInsert) {
+      const persistRes = await persistSchedulesToDatabase(logisticsStore.getSchedules(), mergedWeeks, {
+        month: String(targetMonth + 1),
+        year: Number(targetYear),
+        source: 'combined_excel_and_manual_schedule'
+      });
+      if (!persistRes.success) {
+        setUploadToast({ type: 'error', message: persistRes.message || 'Gagal menyimpan batch jadwal ke server.' });
+        return false;
+      }
+    }
 
     const msg = skippedDuplicateArmadaList.length > 0
       ? `✅ ${newSchedulesToBatch.length} jadwal tersimpan, dan ${skippedDuplicateArmadaList.length} baris armada ganda di tanggal sama otomatis dilewati.`
@@ -3272,11 +3304,11 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
     return true;
   };
 
-  const handleSaveTripModal = () => {
+  const handleSaveTripModal = async () => {
     if (!canEditSchedules) return;
-    if (!editingTripModal) return;
+    if (!editingTripModal || isSavingTripModal) return;
     setEditTripModalError(null);
-    const { dayNumber, dateString, tripIndex, scheduleId, driver, driverId, helper, helper2, area, armada, target, departureDateIso, returnDateIso, departureTime, targetReturnTime, isNew } = editingTripModal;
+    const { dayNumber, tripIndex, scheduleId, driver, driverId, helper, helper2, area, armada, target, departureDateIso, returnDateIso, departureTime, targetReturnTime, isNew } = editingTripModal;
 
     const effectiveMonth = selectedMonth === -1 ? 0 : selectedMonth;
     const defaultMonthPadded = String(effectiveMonth + 1).padStart(2, '0');
@@ -3292,7 +3324,6 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
     }
 
     const stdArea = standardizeAreaName(area, modalBranchId);
-    const isLuarKota = modalBranchId === 'cab-sidoarjo' ? false : isLuarKotaArea(stdArea);
     const depTime = (departureTime || '07:30').trim();
     const retTime = (targetReturnTime || '17:00').trim();
 
@@ -3314,9 +3345,6 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
     const targetDayNum = calParts[2] || dayNumber;
     const monthPadded = String(targetMo + 1).padStart(2, '0');
     const dayPadded = String(targetDayNum).padStart(2, '0');
-    const DAY_NAMES_ID = ['MINGGU', 'SENIN', 'SELASA', 'RABU', 'KAMIS', 'JUMAT', 'SABTU'];
-    const targetDObj = new Date(targetYr, targetMo, targetDayNum);
-    const targetDayName = DAY_NAMES_ID[targetDObj.getDay()] || 'SENIN';
     const targetDateString = `${dayPadded} ${MONTH_NAMES[targetMo] || 'Oktober'} ${targetYr}`;
 
     const departureIso = `${depIsoDate}T${depTime}:00+07:00`;
@@ -3345,10 +3373,6 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
     }
     const resolvedArmadaCode = matchedFleet?.initialCode || armada;
 
-    // Validasi ketat: 1 Armada hanya boleh memiliki 1 penugasan pada tanggal yang sama
-    const excludeSchId = isNew ? undefined : scheduleId;
-    void excludeSchId;
-
     const normalizeCrewName = (value: string) => value
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
@@ -3371,8 +3395,6 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
       );
       if (matchedUser) {
         if (!logisticsStore.isActiveDeliveryCrewUser(matchedUser, modalBranchId)) return undefined;
-        // Rebuild account-linked crew records using exact account identity. Do not reuse
-        // a similarly named legacy crew merely because its name contains the short name.
         const syncedCrews = logisticsStore.syncUsersWithCrews();
         const exactNameCrew = syncedCrews.find(c => normalizeCrewName(c.name) === normalizeCrewName(matchedUser.fullName || cleanName));
         const accountCrew = syncedCrews.find(c => c.id === `crw-${matchedUser.id}`);
@@ -3381,17 +3403,12 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
         if (fromStore) {
           return {
             ...fromStore,
-            // The option is selected from User Management, so its account ID is the
-            // authoritative identity. Never persist an old legacy crew ID just because
-            // a crew cache entry has the same display name.
             id: `crw-${matchedUser.id}`,
             name: (matchedUser.fullName || cleanName).trim(),
             phone: matchedUser.phone || fromStore.phone || '',
             role: matchedUser.role === 'crew_helper' ? 'Kernet / Helper' : (fromStore.role || 'Driver Utama')
           };
         }
-        // User Management is the source of truth for eligible portal users; create a schedule snapshot
-        // when the legacy crew cache has not caught up with the user record yet.
         return {
           id: `crw-${matchedUser.id}`,
           name: (matchedUser.fullName || cleanName).trim(),
@@ -3404,8 +3421,6 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
           rating: 0
         };
       }
-      // Akun dengan nama yang sama tetapi tanpa akses cabang yang sesuai tidak boleh
-      // diubah menjadi kru legacy untuk melewati validasi hak akses.
       if (allUsers.length > 0) return undefined;
       return crews.find(c =>
         normalizeCrewName(c.name) === normalizedName &&
@@ -3451,209 +3466,15 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
     const modalOriginCoords: [number, number] =
       modalBranchId === 'cab-sidoarjo' ? [-7.4478, 112.7183] : [-8.1906, 114.3708];
 
-    if (isNew) {
-      const newSchId = `sch-man-${Date.now()}-${Math.floor(Math.random() * 9000 + 1000)}`;
-      branchStore.setScheduleBranchId(newSchId, modalBranchId);
-      const newSch: Schedule = {
-        id: newSchId,
-        trackingNumber: `PO-AKK-${targetYr}${monthPadded}${dayPadded}-${resolvedArmadaCode}-${Date.now().toString().slice(-4)}`,
-        originName: modalOriginWarehouse,
-        originCoords: modalOriginCoords,
-        branchId: modalBranchId,
-        originBranchId: modalBranchId,
-        storeId: `area-${stdArea.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
-        store: {
-          id: `area-${stdArea.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
-          storeCode: `AREA-${stdArea.substring(0, 4).toUpperCase().replace(/[^A-Z0-9]/g, '')}`,
-          storeName: stdArea,
-          island: isBali ? 'Bali & Nusa Tenggara' : 'Jawa',
-          province: isBali ? 'Bali' : 'Jawa Timur',
-          city: isBali ? 'Denpasar' : (modalBranchInfo?.city || 'Banyuwangi'),
-          address: `Area Pengiriman ${stdArea}`,
-          latitude: isBali ? -8.6705 : modalOriginCoords[0],
-          longitude: isBali ? 115.2126 : modalOriginCoords[1],
-          contactPerson: 'PIC Distribusi Area',
-          phone: '-',
-          deliveryWindow: `${depTime} - ${retTime}`,
-          storeCategory: 'Distribution Hub'
-        },
-        areaName: stdArea,
-        fleetId: matchedFleet ? matchedFleet.id : 'flt-01',
-        fleet: matchedFleet,
-        armada: resolvedArmadaCode,
-        crewId: matchedDriver ? matchedDriver.id : 'crw-01',
-        crew: matchedDriver,
-        crewHelperId: matchedHelper ? matchedHelper.id : undefined,
-        crewHelper: matchedHelper,
-        crewHelper2Id: matchedHelper2 ? matchedHelper2.id : undefined,
-        crewHelper2: matchedHelper2,
-        status: 'scheduled',
-        departureDate: departureIso,
-        estimatedArrival: estArrivalIso,
-        departureTime: depTime,
-        targetReturnTime: retTime,
-        deliveryDate: depIsoDate,
-        returnDate: retIsoDate,
-        cargoDescription: `Karton Box & Sheet Kemasan - Area ${stdArea}`,
-        cargoWeightTon: isBali ? 4.5 : 2.5,
-        isInterIsland: isBali,
-        ferryBookingCode: isBali ? `ASDP-KTP-GLM-${Math.floor(Math.random() * 9000 + 1000)}` : undefined,
-        transitPort: isBali ? 'Pelabuhan Ketapang Banyuwangi -> Gilimanuk Bali' : undefined,
-        notes: target || `Rute ${stdArea} (Berangkat ${depIsoDate} ${depTime} • Target Pulang ${retIsoDate} ${retTime})`,
-        createdAt: new Date().toISOString(),
-        isManuallyEdited: true
-      };
-
-      logisticsStore.addSchedule(newSch);
-      logisticsStore.syncSchedulesToCrewHistory();
-      logisticsStore.addScheduleChangeLog({
-        fileName: `Tambah Ritase (${targetDateString})`,
-        actionType: 'manual_create',
-        summary: `Penambahan ritase baru pada ${targetDateString}: ${driver} menuju ${stdArea} (${depTime} - ${retTime})`,
-        rowCount: 1,
-        changes: [
-          `Tanggal Jadwal: ${targetDateString} | Berangkat: ${depIsoDate} ${depTime} - Pulang: ${retIsoDate} ${retTime}`,
-          `Driver: ${driver} | Helper 1: ${helper || '-'} | Helper 2: ${helper2 || '-'}`,
-          `Area Kirim: ${stdArea} | Armada: ${resolvedArmadaCode}`
-        ]
-      });
-
-      const newTripObj: DeliveryAssignment = {
-        id: newSchId,
-        branchId: modalBranchId,
-        driver,
-        helper: helper || '-',
-        helper2: helper2 || '-',
-        area: stdArea,
-        armada: resolvedArmadaCode,
-        target,
-        departureTime: depTime,
-        targetReturnTime: retTime,
-        departureDateIso: depIsoDate,
-        returnDateIso: retIsoDate,
-        isManuallyEdited: true
-      };
-
-      let dayFound = false;
-      const newWeeks = weeks.map((w, wIdx) => {
-        const existsInWeek = w.days.some(d => d.dayNumber === targetDayNum);
-        if (existsInWeek) {
-          dayFound = true;
-          return {
-            ...w,
-            days: w.days.map(d => {
-              if (d.dayNumber === targetDayNum) {
-                return {
-                  ...d,
-                  pengiriman: [...d.pengiriman, newTripObj]
-                };
-              }
-              return d;
-            })
-          };
-        }
-        if (wIdx === weeks.length - 1 && !dayFound) {
-          dayFound = true;
-          const updatedDays = [
-            ...w.days,
-            {
-              dayNumber: targetDayNum,
-              dayName: targetDayName,
-              dateString: targetDateString,
-              pengiriman: [newTripObj],
-              gudang: [],
-              pengirimanOff: [],
-              karyawanIzin: []
-            }
-          ].sort((a, b) => a.dayNumber - b.dayNumber);
-          return {
-            ...w,
-            days: updatedDays
-          };
-        }
-        return w;
-      });
-      updateWeeks(newWeeks);
-      setSelectedCalendarDate(targetDateString);
-      setSelectedDayFilter(targetDateString);
-      setSyncSuccessMessage(`✅ Berhasil menambahkan ritase pengiriman baru pada ${targetDateString}! Data disimpan permanen.`);
-    } else {
-      // Editing existing
-      let targetId = scheduleId;
-      const storeSchedules = logisticsStore.getSchedules();
-      const prevTrip = weeks
-        .flatMap(w => w.days)
-        .find(d => d.dayNumber === dayNumber)?.pengiriman[tripIndex];
-
-      // Never fall back to an arbitrary schedule from the same date. Use the selected
-      // schedule ID, or a unique legacy identity (date + fleet + old driver/area).
-      if (!targetId || !storeSchedules.some(s => s.id === targetId)) {
-        const normalizeKey = (value?: string) => (value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-        const oldDriverKey = normalizeKey(prevTrip?.driver || driver);
-        const oldAreaKey = normalizeKey(prevTrip?.area || area);
-        const oldFleetKey = normalizeKey(prevTrip?.armada || armada);
-        const candidates = storeSchedules.filter(s => {
-          if (!s.departureDate && !s.deliveryDate) return false;
-          const d = new Date(s.departureDate || s.deliveryDate || '');
-          const sameDay = !Number.isNaN(d.getTime()) &&
-            d.getFullYear() === selectedYear && d.getMonth() === effectiveMonth && d.getDate() === dayNumber;
-          if (!sameDay) return false;
-          const scheduleFleetKeys = [s.armada, s.fleet?.initialCode, s.fleet?.plateNumber]
-            .map(normalizeKey)
-            .filter(Boolean);
-          const fleetMatches = Boolean(oldFleetKey) && scheduleFleetKeys.includes(oldFleetKey);
-          if (!fleetMatches) return false;
-          const driverMatches = Boolean(oldDriverKey) && normalizeKey(s.crew?.name) === oldDriverKey;
-          const areaMatches = Boolean(oldAreaKey) && normalizeKey(s.areaName || s.store?.storeName) === oldAreaKey;
-          return driverMatches || areaMatches;
-        });
-        if (candidates.length === 1) {
-          targetId = candidates[0].id;
-        } else {
-          const identityError = candidates.length > 1
-            ? 'Ada lebih dari satu jadwal yang cocok dengan tanggal dan armada ini.'
-            : 'ID jadwal tidak ditemukan dan identitas jadwal lama tidak cocok.';
-          const message = `${identityError} Data tidak diubah untuk mencegah laporan atau ritase area lain ikut berubah. Muat ulang jadwal, lalu buka kembali rincian ritase yang benar.`;
-          setEditTripModalError(message);
-          setUploadToast({ type: 'error', message });
-          return;
-        }
-      }
-
-      if (targetId && storeSchedules.some(s => s.id === targetId)) {
-        const existingSch = storeSchedules.find(s => s.id === targetId);
-        logisticsStore.updateSchedule(targetId, {
-          fleetId: matchedFleet ? matchedFleet.id : undefined,
-          fleet: matchedFleet,
-          armada: resolvedArmadaCode,
-          crewId: matchedDriver ? matchedDriver.id : undefined,
-          crew: matchedDriver,
-          crewHelperId: matchedHelper ? matchedHelper.id : undefined,
-          crewHelper: matchedHelper,
-          crewHelper2Id: matchedHelper2 ? matchedHelper2.id : undefined,
-          crewHelper2: matchedHelper2,
-          areaName: stdArea,
-          departureDate: departureIso,
-          estimatedArrival: estArrivalIso,
-          departureTime: depTime,
-          targetReturnTime: retTime,
-          deliveryDate: depIsoDate,
-          returnDate: retIsoDate,
-          store: existingSch?.store
-            ? {
-                ...existingSch.store,
-                storeName: stdArea,
-                deliveryWindow: `${depTime} - ${retTime}`
-              }
-            : undefined,
-          notes: target || `Rute ${stdArea} (Berangkat ${depIsoDate} ${depTime} • Target Pulang ${retIsoDate} ${retTime})`,
-          isManuallyEdited: true
-        });
-      } else {
-        const generatedId = targetId || `sch-man-${Date.now()}-${Math.floor(Math.random() * 9000 + 1000)}`;
+    setIsSavingTripModal(true);
+    try {
+      if (isNew) {
+        const newSchId = createUniqueScheduleId('sch-man');
+        const uniqueTrackingNo = createUniqueTrackingNumber(effectiveCalendarIso);
+        branchStore.setScheduleBranchId(newSchId, modalBranchId);
         const newSch: Schedule = {
-          id: generatedId,
-          trackingNumber: `PO-AKK-${targetYr}${monthPadded}${dayPadded}-${resolvedArmadaCode}-${Date.now().toString().slice(-4)}`,
+          id: newSchId,
+          trackingNumber: uniqueTrackingNo,
           originName: modalOriginWarehouse,
           originCoords: modalOriginCoords,
           branchId: modalBranchId,
@@ -3665,10 +3486,10 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
             storeName: stdArea,
             island: isBali ? 'Bali & Nusa Tenggara' : 'Jawa',
             province: isBali ? 'Bali' : 'Jawa Timur',
-            city: isBali ? 'Denpasar' : 'Banyuwangi',
+            city: isBali ? 'Denpasar' : (modalBranchInfo?.city || 'Banyuwangi'),
             address: `Area Pengiriman ${stdArea}`,
-            latitude: isBali ? -8.6705 : -8.219,
-            longitude: isBali ? 115.2126 : 114.369,
+            latitude: isBali ? -8.6705 : modalOriginCoords[0],
+            longitude: isBali ? 115.2126 : modalOriginCoords[1],
             contactPerson: 'PIC Distribusi Area',
             phone: '-',
             deliveryWindow: `${depTime} - ${retTime}`,
@@ -3700,157 +3521,300 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
           createdAt: new Date().toISOString(),
           isManuallyEdited: true
         };
-        logisticsStore.addSchedule(newSch);
-        targetId = generatedId;
-      }
-      logisticsStore.syncSchedulesToCrewHistory();
 
-      const editDiffs: string[] = [];
-      if (prevTrip) {
-        if (prevTrip.driver !== driver) editDiffs.push(`Driver: ${prevTrip.driver} → ${driver}`);
-        if ((prevTrip.helper || '-') !== (helper || '-')) editDiffs.push(`Helper 1: ${prevTrip.helper || '-'} → ${helper || '-'}`);
-        if ((prevTrip.helper2 || '-') !== (helper2 || '-')) editDiffs.push(`Helper 2: ${prevTrip.helper2 || '-'} → ${helper2 || '-'}`);
-        if (standardizeAreaName(prevTrip.area) !== stdArea) editDiffs.push(`Area Kirim: ${prevTrip.area} → ${stdArea}`);
-        if (prevTrip.armada !== resolvedArmadaCode) editDiffs.push(`Armada: ${prevTrip.armada} → ${resolvedArmadaCode}`);
-      }
-      if (editDiffs.length === 0) {
-        editDiffs.push(`Pembaruan ritase ${targetDateString}: Driver ${driver}, Area ${stdArea}, Armada ${resolvedArmadaCode} (${depTime}-${retTime})`);
+        const addRes = await logisticsStore.addScheduleAsync(newSch);
+        if (!addRes.success) {
+          const errMsg = addRes.error || 'Gagal menyimpan jadwal baru ke server.';
+          setEditTripModalError(errMsg);
+          setUploadToast({ type: 'error', message: errMsg });
+          return;
+        }
+        branchStore.setScheduleBranchId(addRes.schedule.id, modalBranchId);
+        logisticsStore.syncSchedulesToCrewHistory();
+        logisticsStore.addScheduleChangeLog({
+          fileName: `Tambah Ritase (${targetDateString})`,
+          actionType: 'manual_create',
+          summary: `Penambahan ritase baru pada ${targetDateString}: ${driver} menuju ${stdArea} (${depTime} - ${retTime})`,
+          rowCount: 1,
+          changes: [
+            `Tanggal Jadwal: ${targetDateString} | Berangkat: ${depIsoDate} ${depTime} - Pulang: ${retIsoDate} ${retTime}`,
+            `Driver: ${driver} | Helper 1: ${helper || '-'} | Helper 2: ${helper2 || '-'}`,
+            `Area Kirim: ${stdArea} | Armada: ${resolvedArmadaCode}`
+          ]
+        });
+
+        const newWeeks = convertSchedulesToAdminWeeks(logisticsStore.getSchedules(), targetYr, targetMo);
+        if (selectedYear !== targetYr) setSelectedYear(targetYr);
+        if (selectedMonth !== -1 && selectedMonth !== targetMo) setSelectedMonth(targetMo);
+        updateWeeks(newWeeks);
+        setSelectedCalendarDate(targetDateString);
+        setSelectedDayFilter(targetDateString);
+        setSyncSuccessMessage(`✅ Berhasil menambahkan ritase pengiriman baru pada ${targetDateString}! Data disimpan permanen.`);
+      } else {
+        let targetId = scheduleId;
+        const storeSchedules = logisticsStore.getSchedules();
+        const dayTrips = weeks.flatMap(w => w.days).find(d => d.dayNumber === dayNumber)?.pengiriman || [];
+        const prevTrip =
+          (targetId ? dayTrips.find(item => item.id === targetId) : undefined) ||
+          (tripIndex >= 0 ? dayTrips[tripIndex] : undefined);
+
+        if (!targetId || !storeSchedules.some(s => s.id === targetId)) {
+          const normalizeKey = (value?: string) => (value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          const oldDriverKey = normalizeKey(prevTrip?.driver || driver);
+          const oldAreaKey = normalizeKey(prevTrip?.area || area);
+          const oldFleetKey = normalizeKey(prevTrip?.armada || armada);
+          const candidates = storeSchedules.filter(s => {
+            if (!s.departureDate && !s.deliveryDate) return false;
+            const d = new Date(s.departureDate || s.deliveryDate || '');
+            const sameDay = !Number.isNaN(d.getTime()) &&
+              d.getFullYear() === selectedYear && d.getMonth() === effectiveMonth && d.getDate() === dayNumber;
+            if (!sameDay) return false;
+            const scheduleFleetKeys = [s.armada, s.fleet?.initialCode, s.fleet?.plateNumber]
+              .map(normalizeKey)
+              .filter(Boolean);
+            const fleetMatches = Boolean(oldFleetKey) && scheduleFleetKeys.includes(oldFleetKey);
+            if (!fleetMatches) return false;
+            const driverMatches = Boolean(oldDriverKey) && normalizeKey(s.crew?.name) === oldDriverKey;
+            const areaMatches = Boolean(oldAreaKey) && normalizeKey(s.areaName || s.store?.storeName) === oldAreaKey;
+            return driverMatches && areaMatches;
+          });
+          if (candidates.length === 1) {
+            targetId = candidates[0].id;
+          } else {
+            const identityError = candidates.length > 1
+              ? 'Ada lebih dari satu jadwal yang cocok dengan tanggal dan armada ini.'
+              : 'ID jadwal tidak ditemukan dan identitas jadwal lama tidak cocok.';
+            const message = `${identityError} Data tidak diubah untuk mencegah laporan atau ritase area lain ikut berubah. Muat ulang jadwal, lalu buka kembali rincian ritase yang benar.`;
+            setEditTripModalError(message);
+            setUploadToast({ type: 'error', message });
+            return;
+          }
+        }
+
+        if (targetId && storeSchedules.some(s => s.id === targetId)) {
+          const existingSch = storeSchedules.find(s => s.id === targetId);
+          logisticsStore.updateSchedule(targetId, {
+            branchId: modalBranchId,
+            originBranchId: modalBranchId,
+            fleetId: matchedFleet ? matchedFleet.id : undefined,
+            fleet: matchedFleet,
+            armada: resolvedArmadaCode,
+            crewId: matchedDriver ? matchedDriver.id : undefined,
+            crew: matchedDriver,
+            crewHelperId: matchedHelper ? matchedHelper.id : undefined,
+            crewHelper: matchedHelper,
+            crewHelper2Id: matchedHelper2 ? matchedHelper2.id : undefined,
+            crewHelper2: matchedHelper2,
+            areaName: stdArea,
+            departureDate: departureIso,
+            estimatedArrival: estArrivalIso,
+            departureTime: depTime,
+            targetReturnTime: retTime,
+            deliveryDate: depIsoDate,
+            returnDate: retIsoDate,
+            store: existingSch?.store
+              ? {
+                  ...existingSch.store,
+                  storeName: stdArea,
+                  deliveryWindow: `${depTime} - ${retTime}`
+                }
+              : undefined,
+            notes: target || `Rute ${stdArea} (Berangkat ${depIsoDate} ${depTime} • Target Pulang ${retIsoDate} ${retTime})`,
+            isManuallyEdited: true
+          });
+          const editPersistWeeks = convertSchedulesToAdminWeeks(logisticsStore.getSchedules(), targetYr, targetMo);
+          const editPersistRes = await persistSchedulesToDatabase(logisticsStore.getSchedules(), editPersistWeeks, {
+            month: String(targetMo + 1),
+            year: Number(targetYr),
+            source: 'edit_trip_modal'
+          });
+          if (!editPersistRes.success) {
+            const errMsg = editPersistRes.message || 'Gagal menyimpan perubahan jadwal ke server.';
+            setEditTripModalError(errMsg);
+            setUploadToast({ type: 'error', message: errMsg });
+            return;
+          }
+        } else {
+          const generatedId = targetId || createUniqueScheduleId('sch-man');
+          const uniqueTrackingNo = createUniqueTrackingNumber(effectiveCalendarIso);
+          const newSch: Schedule = {
+            id: generatedId,
+            trackingNumber: uniqueTrackingNo,
+            originName: modalOriginWarehouse,
+            originCoords: modalOriginCoords,
+            branchId: modalBranchId,
+            originBranchId: modalBranchId,
+            storeId: `area-${stdArea.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
+            store: {
+              id: `area-${stdArea.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
+              storeCode: `AREA-${stdArea.substring(0, 4).toUpperCase().replace(/[^A-Z0-9]/g, '')}`,
+              storeName: stdArea,
+              island: isBali ? 'Bali & Nusa Tenggara' : 'Jawa',
+              province: isBali ? 'Bali' : 'Jawa Timur',
+              city: isBali ? 'Denpasar' : 'Banyuwangi',
+              address: `Area Pengiriman ${stdArea}`,
+              latitude: isBali ? -8.6705 : -8.219,
+              longitude: isBali ? 115.2126 : 114.369,
+              contactPerson: 'PIC Distribusi Area',
+              phone: '-',
+              deliveryWindow: `${depTime} - ${retTime}`,
+              storeCategory: 'Distribution Hub'
+            },
+            areaName: stdArea,
+            fleetId: matchedFleet ? matchedFleet.id : 'flt-01',
+            fleet: matchedFleet,
+            armada: resolvedArmadaCode,
+            crewId: matchedDriver ? matchedDriver.id : 'crw-01',
+            crew: matchedDriver,
+            crewHelperId: matchedHelper ? matchedHelper.id : undefined,
+            crewHelper: matchedHelper,
+            crewHelper2Id: matchedHelper2 ? matchedHelper2.id : undefined,
+            crewHelper2: matchedHelper2,
+            status: 'scheduled',
+            departureDate: departureIso,
+            estimatedArrival: estArrivalIso,
+            departureTime: depTime,
+            targetReturnTime: retTime,
+            deliveryDate: depIsoDate,
+            returnDate: retIsoDate,
+            cargoDescription: `Karton Box & Sheet Kemasan - Area ${stdArea}`,
+            cargoWeightTon: isBali ? 4.5 : 2.5,
+            isInterIsland: isBali,
+            ferryBookingCode: isBali ? `ASDP-KTP-GLM-${Math.floor(Math.random() * 9000 + 1000)}` : undefined,
+            transitPort: isBali ? 'Pelabuhan Ketapang Banyuwangi -> Gilimanuk Bali' : undefined,
+            notes: target || `Rute ${stdArea} (Berangkat ${depIsoDate} ${depTime} • Target Pulang ${retIsoDate} ${retTime})`,
+            createdAt: new Date().toISOString(),
+            isManuallyEdited: true
+          };
+          const addRes = await logisticsStore.addScheduleAsync(newSch);
+          if (!addRes.success) {
+            const errMsg = addRes.error || 'Gagal menyimpan jadwal ke server.';
+            setEditTripModalError(errMsg);
+            setUploadToast({ type: 'error', message: errMsg });
+            return;
+          }
+          targetId = addRes.schedule.id;
+        }
+        logisticsStore.syncSchedulesToCrewHistory();
+
+        const editDiffs: string[] = [];
+        if (prevTrip) {
+          if (prevTrip.driver !== driver) editDiffs.push(`Driver: ${prevTrip.driver} → ${driver}`);
+          if ((prevTrip.helper || '-') !== (helper || '-')) editDiffs.push(`Helper 1: ${prevTrip.helper || '-'} → ${helper || '-'}`);
+          if ((prevTrip.helper2 || '-') !== (helper2 || '-')) editDiffs.push(`Helper 2: ${prevTrip.helper2 || '-'} → ${helper2 || '-'}`);
+          if (standardizeAreaName(prevTrip.area) !== stdArea) editDiffs.push(`Area Kirim: ${prevTrip.area} → ${stdArea}`);
+          if (prevTrip.armada !== resolvedArmadaCode) editDiffs.push(`Armada: ${prevTrip.armada} → ${resolvedArmadaCode}`);
+        }
+        if (editDiffs.length === 0) {
+          editDiffs.push(`Pembaruan ritase ${targetDateString}: Driver ${driver}, Area ${stdArea}, Armada ${resolvedArmadaCode} (${depTime}-${retTime})`);
+        }
+
+        logisticsStore.addScheduleChangeLog({
+          fileName: `Edit Ritase (${targetDateString})`,
+          actionType: 'manual_edit',
+          summary: `Perubahan jadwal pengiriman pada ${targetDateString} (${stdArea})`,
+          rowCount: 1,
+          changes: editDiffs
+        });
+
+        if (editingTripModal.branchId && (targetId || prevTrip?.id)) {
+          branchStore.setScheduleBranchId(targetId || prevTrip!.id!, editingTripModal.branchId);
+        }
+
+        const newWeeks = convertSchedulesToAdminWeeks(logisticsStore.getSchedules(), targetYr, targetMo);
+        if (selectedYear !== targetYr) setSelectedYear(targetYr);
+        if (selectedMonth !== -1 && selectedMonth !== targetMo) setSelectedMonth(targetMo);
+        updateWeeks(newWeeks);
+        setSelectedCalendarDate(targetDateString);
+        setSelectedDayFilter(targetDateString);
+        setSyncSuccessMessage(`✅ Perubahan jadwal pengiriman ${targetDateString} berhasil disimpan permanen!`);
       }
 
-      logisticsStore.addScheduleChangeLog({
-        fileName: `Edit Ritase (${targetDateString})`,
-        actionType: 'manual_edit',
-        summary: `Perubahan jadwal pengiriman pada ${targetDateString} (${stdArea})`,
-        rowCount: 1,
-        changes: editDiffs
+      setScheduleChangeLogs(logisticsStore.getScheduleChangeLogs());
+      setEditingTripModal(null);
+      setTimeout(() => setSyncSuccessMessage(null), 6000);
+    } finally {
+      setIsSavingTripModal(false);
+    }
+  };
+
+  const handleDeleteTrip = async (p: DeliveryAssignment, dayNumber: number, tripIndex: number): Promise<boolean> => {
+    if (!canEditSchedules || isDeletingTrip) return false;
+
+    let targetId = String(p.id || '').trim();
+    if (!targetId) {
+      const storeSchedules = logisticsStore.getSchedules();
+      const effectiveMonth = selectedMonth === -1 ? 0 : selectedMonth;
+      const normalizeKey = (val?: string) => String(val || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const targetArmada = normalizeKey(p.armada);
+      const targetDriver = normalizeKey(p.driver);
+      const targetArea = normalizeKey(p.area);
+      const candidates = storeSchedules.filter(s => {
+        const d = getScheduleCalendarDateObj(s);
+        if (!d || d.getFullYear() !== selectedYear || d.getMonth() !== effectiveMonth || d.getDate() !== dayNumber) {
+          return false;
+        }
+        const sArmada = normalizeKey(s.armada || s.fleet?.initialCode || s.fleet?.plateNumber);
+        const sDriver = normalizeKey(s.crew?.name);
+        const sArea = normalizeKey(s.areaName || s.store?.storeName);
+        return sArmada === targetArmada && sDriver === targetDriver && sArea === targetArea;
       });
+      if (candidates.length === 1) {
+        targetId = candidates[0].id;
+      } else {
+        setUploadToast({
+          type: 'error',
+          message: 'ID jadwal tidak unik atau tidak ditemukan. Muat ulang halaman sebelum menghapus jadwal ini.'
+        });
+        return false;
+      }
+    }
 
-      if (editingTripModal.branchId && (targetId || prevTrip?.id)) {
-        branchStore.setScheduleBranchId(targetId || prevTrip!.id!, editingTripModal.branchId);
+    setIsDeletingTrip(true);
+    try {
+      const delRes = await logisticsStore.deleteScheduleAsync(targetId);
+      if (!delRes.success) {
+        setUploadToast({
+          type: 'error',
+          message: delRes.error || 'Gagal menghapus jadwal dari server.'
+        });
+        return false;
       }
 
-      const updatedTripItem: DeliveryAssignment = {
-        ...(prevTrip || {}),
-        id: targetId || prevTrip?.id,
-        branchId: editingTripModal.branchId || branchStore.getScheduleBranchId(targetId || prevTrip?.id || '', stdArea, resolvedArmadaCode),
-        driver,
-        helper: helper || '-',
-        helper2: helper2 || '-',
-        area: stdArea,
-        armada: resolvedArmadaCode,
-        target,
-        departureTime: depTime,
-        targetReturnTime: retTime,
-        departureDateIso: depIsoDate,
-        returnDateIso: retIsoDate,
-        isManuallyEdited: true
-      };
+      logisticsStore.syncSchedulesToCrewHistory();
+      logisticsStore.addScheduleChangeLog({
+        fileName: `Hapus Ritase (Tgl ${dayNumber})`,
+        actionType: 'delete_schedule',
+        summary: `Penghapusan ritase pengiriman ${p.driver} (${p.area} - ${p.armada})`,
+        rowCount: 1,
+        changes: [
+          `Dihapus: Driver ${p.driver}, Helper ${p.helper || '-'}, Area ${p.area}, Armada ${p.armada}`
+        ]
+      });
+      setScheduleChangeLogs(logisticsStore.getScheduleChangeLogs());
 
-      // Update weeks state directly (and move trip if targetDayNum changed due to returnDateIso change)
-      let placedInTargetDay = false;
-      const newWeeks = weeks.map((w, wIdx) => {
-        let nextDays = w.days.map(d => {
-          if (d.dayNumber === dayNumber && targetDayNum === dayNumber) {
-            placedInTargetDay = true;
-            const newPengiriman = [...d.pengiriman];
-            if (tripIndex >= 0 && tripIndex < newPengiriman.length) {
-              newPengiriman[tripIndex] = updatedTripItem;
-            }
-            return { ...d, pengiriman: newPengiriman };
-          }
-          if (d.dayNumber === dayNumber && targetDayNum !== dayNumber) {
+      const newWeeks = weeks.map(w => ({
+        ...w,
+        days: w.days.map(d => {
+          if (d.dayNumber === dayNumber) {
+            const newPengiriman = d.pengiriman.filter((item, idx) =>
+              targetId && item.id ? String(item.id) !== targetId : idx !== tripIndex
+            );
             return {
               ...d,
-              pengiriman: d.pengiriman.filter((_, idx) => idx !== tripIndex)
-            };
-          }
-          if (d.dayNumber === targetDayNum && targetDayNum !== dayNumber) {
-            placedInTargetDay = true;
-            return {
-              ...d,
-              pengiriman: [...d.pengiriman.filter(x => x.id !== updatedTripItem.id), updatedTripItem]
+              pengiriman: newPengiriman
             };
           }
           return d;
-        });
-
-        if (wIdx === weeks.length - 1 && !placedInTargetDay) {
-          placedInTargetDay = true;
-          nextDays = [
-            ...nextDays,
-            {
-              dayNumber: targetDayNum,
-              dayName: targetDayName,
-              dateString: targetDateString,
-              pengiriman: [updatedTripItem],
-              gudang: [],
-              pengirimanOff: [],
-              karyawanIzin: []
-            }
-          ].sort((a, b) => a.dayNumber - b.dayNumber);
-        }
-
-        return {
-          ...w,
-          days: nextDays
-        };
-      });
+        })
+      }));
       updateWeeks(newWeeks);
-      setSelectedCalendarDate(targetDateString);
-      setSelectedDayFilter(targetDateString);
-      setSyncSuccessMessage(`✅ Perubahan jadwal pengiriman ${targetDateString} berhasil disimpan permanen!`);
+      setSyncSuccessMessage('✅ Ritase berhasil dihapus dari jadwal operasional aktif.');
+      setTimeout(() => setSyncSuccessMessage(null), 5000);
+      return true;
+    } finally {
+      setIsDeletingTrip(false);
     }
-
-    setScheduleChangeLogs(logisticsStore.getScheduleChangeLogs());
-    setEditingTripModal(null);
-    setTimeout(() => setSyncSuccessMessage(null), 6000);
-  };
-
-  const handleDeleteTrip = (p: DeliveryAssignment, dayNumber: number, tripIndex: number) => {
-    if (!canEditSchedules) return;
-    if (p.id) {
-      logisticsStore.deleteSchedule(p.id);
-    } else {
-      const storeSchedules = logisticsStore.getSchedules();
-      const effectiveMonth = selectedMonth === -1 ? 0 : selectedMonth;
-      const found = storeSchedules.find(s => {
-        if (!s.departureDate) return false;
-        const d = new Date(s.departureDate);
-        return d.getFullYear() === selectedYear && d.getMonth() === effectiveMonth && d.getDate() === dayNumber &&
-          (s.fleet?.initialCode === p.armada || s.crew?.name === p.driver || s.areaName === p.area);
-      });
-      if (found) {
-        logisticsStore.deleteSchedule(found.id);
-      }
-    }
-    logisticsStore.syncSchedulesToCrewHistory();
-    logisticsStore.addScheduleChangeLog({
-      fileName: `Hapus Ritase (Tgl ${dayNumber})`,
-      actionType: 'delete_schedule',
-      summary: `Penghapusan ritase pengiriman ${p.driver} (${p.area} - ${p.armada})`,
-      rowCount: 1,
-      changes: [
-        `Dihapus: Driver ${p.driver}, Helper ${p.helper || '-'}, Area ${p.area}, Armada ${p.armada}`
-      ]
-    });
-    setScheduleChangeLogs(logisticsStore.getScheduleChangeLogs());
-
-    const newWeeks = weeks.map(w => ({
-      ...w,
-      days: w.days.map(d => {
-        if (d.dayNumber === dayNumber) {
-          const newPengiriman = d.pengiriman.filter((_, idx) => idx !== tripIndex);
-          return {
-            ...d,
-            pengiriman: newPengiriman
-          };
-        }
-        return d;
-      })
-    }));
-    updateWeeks(newWeeks);
-    setSyncSuccessMessage('✅ Ritase berhasil dihapus dari jadwal operasional aktif.');
-    setTimeout(() => setSyncSuccessMessage(null), 5000);
   };
 
   // Extract all unique drivers present across weeks for dropdown filter
@@ -4682,7 +4646,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
       setParsedUploadedTrips(parsedTrips);
 
       if (parsedTrips.length > 0) {
-        mergeAndSaveCombinedTrips(
+        await mergeAndSaveCombinedTrips(
           parsedTrips.map(t => ({ ...t, source: 'excel' as const })),
           importMode,
           file.name
@@ -5929,10 +5893,14 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
                               const cfg = statusBadgeConfig[currentStatus] || statusBadgeConfig.scheduled;
                               const hasHelper1 = Boolean(p.helper && p.helper !== '-');
                               const hasHelper2 = Boolean(p.helper2 && p.helper2 !== '-');
+                              const matchedRawIdx = activeDayObj.pengiriman.findIndex(item =>
+                                p.id ? item.id === p.id : item === p
+                              );
+                              const realTripIdx = matchedRawIdx >= 0 ? matchedRawIdx : pIdx;
 
                               return (
                                 <tr
-                                  key={`cal-detail-${pIdx}-${displayDriver}-${p.armada}`}
+                                  key={p.id || `cal-detail-${pIdx}-${displayDriver}-${p.armada}`}
                                   className="hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
                                 >
                                   <td className="py-3 px-2.5 text-center font-semibold text-slate-500 dark:text-slate-400 text-xs tabular-nums">
@@ -6062,7 +6030,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
                                         <>
                                           <button
                                             type="button"
-                                            onClick={() => handleOpenEditTripModal(p, activeDayObj.dayNumber, activeDayObj.dateString, pIdx)}
+                                            onClick={() => handleOpenEditTripModal(p, activeDayObj.dayNumber, activeDayObj.dateString, realTripIdx)}
                                             className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400 transition-colors cursor-pointer"
                                             title="Edit Rincian Pengiriman Ini"
                                           >
@@ -6070,7 +6038,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
                                           </button>
                                           <button
                                             type="button"
-                                            onClick={() => setDeleteConfirmModal({ p, dayNumber: activeDayObj.dayNumber, tripIndex: pIdx, dateString: activeDayObj.dateString })}
+                                            onClick={() => setDeleteConfirmModal({ p, dayNumber: activeDayObj.dayNumber, tripIndex: realTripIdx, dateString: activeDayObj.dateString })}
                                             className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 dark:bg-rose-950/50 dark:text-rose-300 transition-colors cursor-pointer"
                                             title="Hapus Rincian Pengiriman Ini"
                                           >
@@ -6996,7 +6964,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
 
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   const excelQueue = stagedCombinedTrips.filter(x => x.source === 'excel');
                   if (excelQueue.length === 0 || !selectedUploadFile) return;
                   const monthIndex = MONTH_NAMES.findIndex(m => m.toLowerCase() === importMonth.toLowerCase());
@@ -7006,11 +6974,12 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
                   if (!isNaN(Number(importYear))) {
                     setSelectedYear(Number(importYear));
                   }
-                  mergeAndSaveCombinedTrips(
+                  const saved = await mergeAndSaveCombinedTrips(
                     excelQueue,
                     importMode,
                     selectedUploadFile.name
                   );
+                  if (!saved) return;
                   setStagedCombinedTrips([]);
                   setSelectedUploadFile(null);
                   setActiveSubPage('schedule');
@@ -7287,11 +7256,12 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
               </button>
               <button
                 type="button"
-                onClick={handleSaveTripModal}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-[#2563EB] hover:bg-[#1D4ED8] text-white transition cursor-pointer"
+                disabled={isSavingTripModal}
+                onClick={() => void handleSaveTripModal()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 disabled:cursor-not-allowed text-white transition cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" />
-                <span>Simpan Perubahan Permanen</span>
+                <span>{isSavingTripModal ? 'Menyimpan...' : 'Simpan Perubahan Permanen'}</span>
               </button>
             </div>
           </div>
@@ -7718,7 +7688,9 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
               </button>
               <button
                 type="button"
-                onClick={() => {
+                disabled={isSavingManualSchedule}
+                onClick={async () => {
+                  if (isSavingManualSchedule) return;
                   setManualScheduleFormError(null);
                   const targetBranchId = effectiveActiveBranchId;
                   if (!canEditSchedules || !branchStore.canUserAccessBranch(currentUserProfile, targetBranchId)) {
@@ -7766,7 +7738,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
                     (targetBranchId === 'cab-sidoarjo' ? 'Gudang Sidoarjo' : 'Gudang Pusat AKK Banyuwangi DC');
 
                   const manualEntry: ParsedSheetTrip & { source: 'manual'; tempId: string; branchId: string; bypassChecklistDirectComplete?: boolean } = {
-                    tempId: `man-direct-${Date.now()}`,
+                    tempId: createUniqueScheduleId('man-direct'),
                     source: 'manual',
                     branchId: targetBranchId,
                     dateStr: effectiveDateStr,
@@ -7782,38 +7754,43 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
                     targetReturnTime: manualScheduleForm.targetReturnTime || '17:00',
                     bypassChecklistDirectComplete: manualScheduleForm.bypassChecklistDirectComplete
                   };
-                  const savedOk = mergeAndSaveCombinedTrips(
-                    [manualEntry],
-                    'tambahkan',
-                    `Form Tambah Jadwal Baru (Cabang ${activeBranchRecord?.name || 'Nusantara'})`
-                  );
-                  if (!savedOk) return;
-                  const initDrivers = getIntegratedDrivers(targetBranchId);
-                  const initHelpers = getIntegratedHelpers(targetBranchId);
-                  const today = getTodayIso();
-                  setManualScheduleForm({
-                    dateIso: today,
-                    departureDateIso: today,
-                    returnDateIso: today,
-                    driver: initDrivers[0]?.name || '',
-                    helper: initHelpers[0]?.name || '',
-                    helper2: '',
-                    area: '',
-                    armada: '',
-                    target: '',
-                    departureTime: '07:30',
-                    targetReturnTime: '17:00',
-                    branchId: targetBranchId,
-                    bypassChecklistDirectComplete: false
-                  });
-                  setAreaSearchFilter('');
-                  setIsAreaPickerExpanded(false);
-                  setIsUploadConfigModalOpen(false);
+                  setIsSavingManualSchedule(true);
+                  try {
+                    const savedOk = await mergeAndSaveCombinedTrips(
+                      [manualEntry],
+                      'tambahkan',
+                      `Form Tambah Jadwal Baru (Cabang ${activeBranchRecord?.name || 'Nusantara'})`
+                    );
+                    if (!savedOk) return;
+                    const initDrivers = getIntegratedDrivers(targetBranchId);
+                    const initHelpers = getIntegratedHelpers(targetBranchId);
+                    const today = getTodayIso();
+                    setManualScheduleForm({
+                      dateIso: today,
+                      departureDateIso: today,
+                      returnDateIso: today,
+                      driver: initDrivers[0]?.name || '',
+                      helper: initHelpers[0]?.name || '',
+                      helper2: '',
+                      area: '',
+                      armada: '',
+                      target: '',
+                      departureTime: '07:30',
+                      targetReturnTime: '17:00',
+                      branchId: targetBranchId,
+                      bypassChecklistDirectComplete: false
+                    });
+                    setAreaSearchFilter('');
+                    setIsAreaPickerExpanded(false);
+                    setIsUploadConfigModalOpen(false);
+                  } finally {
+                    setIsSavingManualSchedule(false);
+                  }
                 }}
-                className="px-5 py-2.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold transition flex items-center gap-2 cursor-pointer"
+                className="px-5 py-2.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs font-bold transition flex items-center gap-2 cursor-pointer"
               >
                 <Save className="w-4 h-4" />
-                <span>Simpan Jadwal Baru</span>
+                <span>{isSavingManualSchedule ? 'Menyimpan...' : 'Simpan Jadwal Baru'}</span>
               </button>
             </div>
           </div>
@@ -8714,17 +8691,19 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
               <button
                 type="button"
                 autoFocus
-                onClick={() => {
-                  handleDeleteTrip(
-                    deleteConfirmModal.p,
-                    deleteConfirmModal.dayNumber,
-                    deleteConfirmModal.tripIndex
+                disabled={isDeletingTrip}
+                onClick={async () => {
+                  const modalSnapshot = deleteConfirmModal;
+                  const deletedOk = await handleDeleteTrip(
+                    modalSnapshot.p,
+                    modalSnapshot.dayNumber,
+                    modalSnapshot.tripIndex
                   );
-                  setDeleteConfirmModal(null);
+                  if (deletedOk) setDeleteConfirmModal(null);
                 }}
-                className="flex-1 py-2.5 px-4 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs transition cursor-pointer"
+                className="flex-1 py-2.5 px-4 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold text-xs transition cursor-pointer"
               >
-                Ya, Hapus Jadwal
+                {isDeletingTrip ? 'Menghapus...' : 'Ya, Hapus Jadwal'}
               </button>
             </div>
           </div>

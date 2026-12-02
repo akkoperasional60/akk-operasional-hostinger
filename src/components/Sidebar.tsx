@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BarChart3, ClipboardCheck, ChevronDown, House, LogOut, Menu,
+  BarChart3, Calendar, ClipboardCheck, ChevronDown, House, LogOut, Menu,
   Package, PanelLeftClose, PanelLeftOpen, Pin, Search, Settings2,
   ShoppingBag, Truck, Users, WalletCards, X,
 } from 'lucide-react';
@@ -8,6 +8,7 @@ import { AkkLogo } from './AkkLogo';
 import { ThemeSwitcher } from './ThemeSwitcher';
 import { ShipmentScheduleWorkbench } from './ShipmentScheduleWorkbench';
 import { logisticsStore } from '../services/store';
+import { getCachedPurchaseCalendarUrgentCount, purchaseCalendarService } from '../services/purchaseCalendarService';
 import type { UserProfile } from '../types';
 import { canAccess } from '../utils/rbac';
 import { preloadTabModule } from '../utils/tabLoaders';
@@ -123,7 +124,7 @@ const SECTIONS: MenuSection[] = [
   ] },
   { id: 'purchasing', label: 'Pembelian', icon: ShoppingBag, access: u => canAccess(u, 'purchasing'), items: [
     { tab: 'purchasing_dashboard', label: 'Dashboard' },
-    { tab: 'purchasing_stock_overview', label: 'Stok Bahan' },
+    { tab: 'purchasing_stock_overview', label: 'Kalender Event & PO', keywords: 'kalender event po moment supplier h-3 bulan stok' },
     { tab: 'purchasing_stock_forecast', label: 'Prediksi Stok' },
     { tab: 'purchasing_stok_opname', label: 'Stok Opname' },
     { tab: 'purchasing_kartu_stok', label: 'Kartu Stok' },
@@ -191,6 +192,7 @@ const SidebarComponent: React.FC<SidebarProps> = ({ currentTab, onSelectTab, onO
   const [search, setSearch] = useState('');
   const [favorites, setFavorites] = useState<NavTab[]>(() => readStoredTabs(FAVORITE_KEY));
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [urgentPurchaseCount, setUrgentPurchaseCount] = useState<number>(() => getCachedPurchaseCalendarUrgentCount());
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => logisticsStore.subscribe(() => {
@@ -198,6 +200,22 @@ const SidebarComponent: React.FC<SidebarProps> = ({ currentTab, onSelectTab, onO
     setUser(previous => previous.id === next.id && previous.role === next.role && previous.status === next.status &&
       previous.fullName === next.fullName && JSON.stringify(previous.permissions) === JSON.stringify(next.permissions) ? previous : next);
   }), []);
+
+  useEffect(() => {
+    const onCalendarUpdated = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ urgentCount?: number }>).detail;
+      if (typeof detail?.urgentCount === 'number') {
+        setUrgentPurchaseCount(detail.urgentCount);
+      }
+    };
+    window.addEventListener('purchase-calendar-updated', onCalendarUpdated);
+    if (user.status === 'approved' && canAccess(user, 'purchasing_stock_overview')) {
+      void purchaseCalendarService.fetchCalendar().then((res) => {
+        setUrgentPurchaseCount(Number(res.urgentCount || 0));
+      }).catch(() => {});
+    }
+    return () => window.removeEventListener('purchase-calendar-updated', onCalendarUpdated);
+  }, [user.id, user.role, user.status, user.permissions]);
 
   const visible = useMemo(() => SECTIONS.filter(s => s.access(user)).map(section => ({
     ...section,
@@ -279,8 +297,20 @@ const SidebarComponent: React.FC<SidebarProps> = ({ currentTab, onSelectTab, onO
           onMouseEnter={() => preloadTabModule(item.tab)} onFocus={() => preloadTabModule(item.tab)}
           onClick={() => navigate(item.tab)} aria-current={active ? 'page' : undefined}
           title={`${sectionLabel ? `${sectionLabel} / ` : ''}${item.label}`}>
-          <span className="akk-nav-item-dot" aria-hidden="true" />
+          {item.tab === 'purchasing_stock_overview' ? (
+            <Calendar size={14} className="shrink-0 opacity-85" aria-hidden="true" />
+          ) : (
+            <span className="akk-nav-item-dot" aria-hidden="true" />
+          )}
           <span className="akk-nav-link-text">{item.label}</span>
+          {item.tab === 'purchasing_stock_overview' && urgentPurchaseCount > 0 && (
+            <span
+              className="ml-1 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-md bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold font-mono shrink-0"
+              title={`${urgentPurchaseCount} event memasuki pengingat PO H-3 bulan`}
+            >
+              {urgentPurchaseCount}
+            </span>
+          )}
         </button>
         <button type="button" className={`akk-nav-pin ${starred ? 'is-starred' : ''}`}
           onClick={() => toggleFavorite(item.tab)}

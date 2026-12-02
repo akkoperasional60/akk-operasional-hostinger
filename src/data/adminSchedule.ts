@@ -1,6 +1,34 @@
 import { scheduleImportValidator } from '../services/scheduleImportValidator';
 import { branchStore } from '../services/branchStore';
 
+let scheduleIdFallbackSeq = 0;
+
+export function createUniqueScheduleId(prefix: string = 'sch'): string {
+  const safePrefix = (prefix || 'sch').replace(/[^A-Za-z0-9_-]/g, '');
+  try {
+    if (typeof globalThis !== 'undefined' && globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
+      return `${safePrefix}-${globalThis.crypto.randomUUID()}`;
+    }
+  } catch {}
+  scheduleIdFallbackSeq = (scheduleIdFallbackSeq + 1) % 1000000;
+  return `${safePrefix}-${Date.now().toString(36)}-${scheduleIdFallbackSeq.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function createUniqueTrackingNumber(dateYmd?: string): string {
+  const cleanDate = (dateYmd || new Date().toISOString().slice(0, 10)).replace(/[^0-9]/g, '').slice(0, 8) || '20260101';
+  let randPart = '';
+  try {
+    if (typeof globalThis !== 'undefined' && globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
+      randPart = globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase();
+    }
+  } catch {}
+  if (!randPart) {
+    scheduleIdFallbackSeq = (scheduleIdFallbackSeq + 1) % 1000000;
+    randPart = `${Date.now().toString(36).slice(-4)}${scheduleIdFallbackSeq.toString(36).padStart(2, '0')}${Math.random().toString(36).slice(2, 4)}`.toUpperCase();
+  }
+  return `PO-AKK-${cleanDate}-${randPart}`;
+}
+
 export interface DeliveryAssignment {
   id?: string;
   driver: string;
@@ -414,7 +442,7 @@ export function convertParsedTripsToWeeks(trips: Array<{
 
     const targetDay = dayMap.get(dateKey)!;
     targetDay.pengiriman.push({
-      id: (t as any).id || `sch-trip-${dateKey}-${(t.armada || 'FLT').replace(/[^A-Za-z0-9]/g, '')}-${targetDay.pengiriman.length + 1}`,
+      id: (t as any).id || createUniqueScheduleId('sch-trip'),
       driver: t.driver,
       helper: t.helper && t.helper !== '-' ? t.helper : '-',
       helper2: t.helper2 && t.helper2 !== '-' ? t.helper2 : (t as any).helper2Name || '-',

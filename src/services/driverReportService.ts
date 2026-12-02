@@ -1,4 +1,5 @@
 import { resolvePreciseCustomerGps } from '../utils/preciseCustomerGps';
+import { resolveFuelStationGps } from '../utils/officialFuelStations';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout';
 import { shouldIsolateLogisticsStartup } from '../utils/navigationRoutes';
 
@@ -42,7 +43,13 @@ export interface DriverHelperReport {
   photoCount?: number;
   latitude?: number;
   longitude?: number;
+  rawLatitude?: number;
+  rawLongitude?: number;
   gmapsUrl?: string;
+  googleMapsUrl?: string;
+  gpsStatus?: string;
+  distanceFromStationMeters?: number;
+  gpsAccuracyMeters?: number;
   status: 'pending' | 'verified' | 'follow_up' | 'resolved';
   verifiedBy?: string;
   verifiedAt?: string;
@@ -79,6 +86,11 @@ export interface DriverHelperReport {
     OffsetTime: string;
     SubSecTimeOriginal: string;
     source?: 'EXIF_BINARY' | 'CAMERA_CAPTURE_SENSOR';
+    gps?: {
+      latitude: number;
+      longitude: number;
+      source: 'EXIF_BINARY';
+    };
   };
   // Data Presensi Check-In & Check-Out Terpadu + PIN Keamanan
   shiftId?: string;
@@ -482,11 +494,31 @@ class DriverReportService {
 
       let finalLat = r.latitude;
       let finalLng = r.longitude;
-      let finalGmapsUrl = r.gmapsUrl;
+      let finalGmapsUrl = r.googleMapsUrl || r.gmapsUrl;
+      let finalGpsStatus = r.gpsStatus;
+      let finalDistanceMeters = r.distanceFromStationMeters;
 
-      if (
+      if (r.category === 'isi_bbm') {
+        const spbuResolved = resolveFuelStationGps({
+          fuelLocation: r.fuelLocation,
+          gasStation: r.fuelLocation,
+          areaName: r.areaName,
+          rawLat: r.rawLatitude ?? r.latitude,
+          rawLng: r.rawLongitude ?? r.longitude,
+          rawGmapsUrl: r.googleMapsUrl || r.gmapsUrl
+        });
+        if (spbuResolved.latitude !== undefined && spbuResolved.longitude !== undefined) {
+          finalLat = spbuResolved.latitude;
+          finalLng = spbuResolved.longitude;
+        }
+        finalGmapsUrl = spbuResolved.googleMapsUrl || finalGmapsUrl;
+        finalGpsStatus = r.gpsStatus || spbuResolved.gpsStatus;
+        finalDistanceMeters =
+          r.distanceFromStationMeters !== undefined
+            ? r.distanceFromStationMeters
+            : spbuResolved.distanceFromStationMeters;
+      } else if (
         r.category === 'istirahat' ||
-        r.category === 'isi_bbm' ||
         r.category === 'retur' ||
         r.category === 'kurang_muat' ||
         r.category === 'lebih_muat' ||
@@ -495,7 +527,6 @@ class DriverReportService {
         const customerName =
           r.customerOutletName ||
           (r.notes?.match(/\[ABSEN KIRIMAN PELANGGAN:\s*([^\]]+)\]/i)?.[1] ?? '') ||
-          (r.category === 'isi_bbm' && r.fuelLocation ? `SPBU ${r.fuelLocation}` : '') ||
           r.issueItemName ||
           '';
         const coordKey =
@@ -537,6 +568,9 @@ class DriverReportService {
         latitude: finalLat,
         longitude: finalLng,
         gmapsUrl: finalGmapsUrl,
+        ...(finalGmapsUrl ? { googleMapsUrl: finalGmapsUrl } : {}),
+        ...(finalGpsStatus ? { gpsStatus: finalGpsStatus } : {}),
+        ...(finalDistanceMeters !== undefined ? { distanceFromStationMeters: finalDistanceMeters } : {}),
         status: resolvedStatus,
         date: r.timestamp ? getLocalDateStr(new Date(r.timestamp)) : (r.date || getLocalDateStr())
       };
@@ -776,8 +810,13 @@ class DriverReportService {
           hasPhoto,
           has_photo: hasPhoto,
           photoCount: Number(r.photoCount || (hasPhoto ? 1 : 0)),
-          latitude: r.gps?.latitude !== undefined ? Number(r.gps.latitude) : undefined,
-          longitude: r.gps?.longitude !== undefined ? Number(r.gps.longitude) : undefined,
+          latitude: r.gps?.latitude !== undefined ? Number(r.gps.latitude) : (r.latitude !== undefined ? Number(r.latitude) : undefined),
+          longitude: r.gps?.longitude !== undefined ? Number(r.gps.longitude) : (r.longitude !== undefined ? Number(r.longitude) : undefined),
+          gmapsUrl: r.googleMapsUrl || r.gmapsUrl ? String(r.googleMapsUrl || r.gmapsUrl) : undefined,
+          googleMapsUrl: r.googleMapsUrl ? String(r.googleMapsUrl) : undefined,
+          gpsStatus: r.gpsStatus ? String(r.gpsStatus) : undefined,
+          distanceFromStationMeters: r.distanceFromStationMeters !== undefined ? Number(r.distanceFromStationMeters) : undefined,
+          gpsAccuracyMeters: r.gps?.accuracy !== undefined ? Number(r.gps.accuracy) : (r.gpsAccuracyMeters !== undefined ? Number(r.gpsAccuracyMeters) : undefined),
           status: (r.status || 'pending') as DriverHelperReport['status'],
           customerOutletName: r.customerOutletName ? String(r.customerOutletName) : undefined,
           customerQueueStatus: r.customerQueueStatus || undefined,

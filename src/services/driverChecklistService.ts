@@ -397,7 +397,7 @@ class DriverChecklistService {
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || json?.success === false) {
-        throw new Error(json?.error || `Gagal menyimpan checklist armada ke MySQL (${res.status})`);
+        throw new Error(json?.error || `Gagal menyimpan checklist armada ke server (${res.status})`);
       }
       return normalizedChecklist;
     } catch (err) {
@@ -483,6 +483,30 @@ class DriverChecklistService {
     }
 
     return { overallStatus, passedCount, issueCount };
+  }
+
+  public async deleteChecklistAsync(id: string): Promise<boolean> {
+    const cleanId = String(id || '').trim();
+    if (!cleanId) return false;
+    try {
+      const res = await fetchWithTimeout(`/api/fleet-checklists/${encodeURIComponent(cleanId)}`, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: this.getAuthHeaders(),
+        timeoutMs: 8000
+      });
+      if (!res.ok) {
+        return false;
+      }
+      const list = this.loadAllChecklists();
+      this.memoryChecklists = list.filter(c => c.id !== cleanId);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('driver-checklist-updated'));
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   public deleteChecklist(id: string): boolean {
