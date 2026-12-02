@@ -215,6 +215,37 @@ function sameDayClaimed(all: FieldTrip[], user: UserProfile, date?: string): boo
   return all.some(t => t.date === date && Boolean(slotForUser(t, user)));
 }
 
+
+export async function getCrewOverrideState(scheduleId: string): Promise<{status: string; requestId?: number} | null> {
+  try {
+    const response = await fetch(`/api/crew-assignments/${encodeURIComponent(scheduleId)}/override-request`, {
+      headers: getAuthHeaders(), credentials: 'same-origin', cache: 'no-store'
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    return data?.success ? { status: String(data.status || ''), requestId: data.requestId } : null;
+  } catch { return null; }
+}
+
+export async function requestCrewOverride(scheduleId: string, reason: string): Promise<void> {
+  await jsonRequest(`/api/crew-assignments/${encodeURIComponent(scheduleId)}/override-request`, 'POST', { reason });
+  notifyCrewChanged();
+}
+
+export async function getOverrideRequests(): Promise<any[]> {
+  const response = await fetch('/api/crew-assignments/override-requests', {
+    headers: getAuthHeaders(), credentials: 'same-origin', cache: 'no-store'
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data?.success) throw new Error(data?.error || 'Gagal memuat permintaan izin.');
+  return Array.isArray(data.requests) ? data.requests : [];
+}
+
+export async function decideOverrideRequest(requestId: number, decision: 'approved' | 'rejected'): Promise<void> {
+  await jsonRequest(`/api/crew-assignments/override-requests/${encodeURIComponent(String(requestId))}/decision`, 'POST', { decision });
+  notifyCrewChanged();
+}
+
 async function claimLiveTrip(user: UserProfile, tripId: string, slot: CrewSlot): Promise<void> {
   // Existing server /api/schedules/persist is a merge writer, NOT an atomic claim endpoint.
   // Never silently substitute it: concurrent phones could overwrite each other.
@@ -222,7 +253,10 @@ async function claimLiveTrip(user: UserProfile, tripId: string, slot: CrewSlot):
     throw new Error('Ambil Kiriman nyata belum aktif. Penguncian slot di server harus dipasang sebelum digunakan.');
   }
   const all = await fetchLiveTrips();
-  if (all.some(t => !isCompleted(t) && slotForUser(t,user))) throw new Error('Selesaikan kiriman aktif sebelum mengambil kiriman lain.');
+  const overrideState = await getCrewOverrideState(tripId);
+  if (all.some(t => !isCompleted(t) && slotForUser(t,user)) && overrideState?.status !== 'approved') {
+    throw new Error('Selesaikan kiriman aktif sebelum mengambil kiriman lain.');
+  }
   const live = all.find(t => t.id === tripId);
   if (!live?.schedule || !assertTripVisible(user, live)) throw new Error('Kiriman tidak tersedia untuk akun ini.');
   if (sameDayClaimed(all, user, live.date)) {

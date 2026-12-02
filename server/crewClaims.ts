@@ -687,6 +687,42 @@ function validateAndNormalizeDepartureForm(raw: unknown, trip: any, actor: any, 
 }
 
 export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): void {
+
+  const ensureOverrideTable = async (conn: any) => {
+    await conn.execute(`CREATE TABLE IF NOT EXISTS schedule_override_requests (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      schedule_id VARCHAR(128) NOT NULL,
+      crew_id VARCHAR(128) NOT NULL,
+      crew_name VARCHAR(190) NOT NULL,
+      crew_role VARCHAR(64) NOT NULL,
+      active_schedule_id VARCHAR(128) NULL,
+      reason VARCHAR(500) NOT NULL,
+      status ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+      approved_by_id VARCHAR(128) NULL,
+      approved_by_name VARCHAR(190) NULL,
+      approved_by_role VARCHAR(64) NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      approved_at TIMESTAMP NULL DEFAULT NULL,
+      INDEX idx_override_lookup (schedule_id, crew_id, status),
+      INDEX idx_override_status (status, created_at),
+      INDEX idx_override_crew (crew_id, status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    await conn.execute(`CREATE TABLE IF NOT EXISTS schedule_override_audit_logs (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      request_id BIGINT UNSIGNED NOT NULL,
+      action ENUM('requested','approved','rejected') NOT NULL,
+      actor_id VARCHAR(128) NOT NULL,
+      actor_name VARCHAR(190) NOT NULL,
+      actor_role VARCHAR(64) NOT NULL,
+      details VARCHAR(500) NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_override_audit_request (request_id, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  };
+  const isOverrideApprover = (actor: any) =>
+    ['super_admin', 'spv_logistik'].includes(String(actor?.role || '').toLowerCase()) &&
+    String(actor?.status || '').toLowerCase() === 'approved';
+  const actorRoleLabel = (actor: any) => String(actor?.role || '').toUpperCase();
   const readBranchStateUserPerms = async (userId: string): Promise<Record<string, any> | null> => {
     if (!userId) return null;
     let conn: any = null;
@@ -1491,6 +1527,136 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
     }
   });
 
+
+  // Crew request for a one-time V71 exception. The active assignment is still
+  // enforced unless an approved request exists for this exact crew + schedule.
+  app.get('/api/crew-assignments/:id/override-request', opts.requireAuth, async (req: any, res: any) => {
+    const actor = requiredActor(req, res);
+    if (!actor) return;
+    if (!isDatabaseConfigured()) return res.status(503).json({ success:false,error:'Database belum siap.' });
+    let conn: any;
+    try {
+      conn = await getDbPool().getConnection();
+      await ensureOverrideTable(conn);
+      const [rows]: any = await conn.execute(
+        `SELECT id,status FROM schedule_override_requests WHERE schedule_id=? AND crew_id=? ORDER BY id DESC LIMIT 1`,
+        [clean(req.params.id), clean(actor.id)]
+      );
+      return res.json({ success:true,status:rows?.[0]?.status || 'none',requestId:rows?.[0]?.id });
+    } catch { return res.status(500).json({success:false,error:'Gagal memeriksa status izin.'}); }
+    finally { conn?.release?.(); }
+  });
+
+  app.post('/api/crew-assignments/:id/override-request', opts.requireAuth, async (req: any, res: any) => {
+    const actor = requiredActor(req, res);
+    if (!actor) return;
+    const reason = clean(req.body?.reason).slice(0, 500);
+    if (reason.length < 5) return res.status(400).json({ success: false, error: 'Alasan minimal 5 karakter.' });
+    if (!isDatabaseConfigured()) return res.status(503).json({ success: false, error: 'Database belum siap.' });
+    let conn: any;
+    try {
+      conn = await getDbPool().getConnection();
+      await ensureOverrideTable(conn);
+      const [scheduleRows]: any = await conn.execute('SELECT id, payload_json FROM schedules WHERE id=? LIMIT 1', [clean(req.params.id)]);
+      const target = jsonValue(scheduleRows?.[0]?.payload_json);
+      if (!target) return res.status(404).json({ success: false, error: 'Jadwal tujuan tidak ditemukan.' });
+      const branchId = scheduleBranch(target);
+      const branchPerms = await readBranchStateUserPerms(clean(actor.id));
+      if (!branchId || !branchAllowed(actor, branchId, true, branchPerms)) return res.status(403).json({ success: false, error: 'Akses cabang kiriman ditolak.' });
+      const [activeRows]: any = await conn.execute(
+        `SELECT id, payload_json FROM schedules WHERE LOWER(COALESCE(status,'')) NOT IN ('delivered','completed','returned')`
+      );
+      const active = (activeRows || []).map((r: any) => jsonValue(r.payload_json)).find((s: any) =>
+        s && clean(s.id) !== clean(target.id) && clean(s.status).toLowerCase() !== 'delivered' && currentCrewPosition(s, actor));
+      const [existing]: any = await conn.execute(
+        `SELECT id,status FROM schedule_override_requests WHERE schedule_id=? AND crew_id=? AND status='pending' ORDER BY id DESC LIMIT 1`,
+        [clean(target.id), clean(actor.id)]
+      );
+      if (existing?.length) return res.json({ success: true, requestId: existing[0].id, status: 'pending' });
+      const [result]: any = await conn.execute(
+        `INSERT INTO schedule_override_requests (schedule_id,crew_id,crew_name,crew_role,active_schedule_id,reason,status)
+         VALUES (?,?,?,?,?,?,'pending')`,
+        [clean(target.id), clean(actor.id), clean(actor.full_name || actor.fullName), actorRoleLabel(actor), active?.id || null, reason]
+      );
+      await conn.execute(
+        `INSERT INTO schedule_override_audit_logs (request_id,action,actor_id,actor_name,actor_role,details) VALUES (?,'requested',?,?,?,?)`,
+        [result.insertId, clean(actor.id), clean(actor.full_name || actor.fullName), actorRoleLabel(actor), reason]
+      );
+      return res.json({ success: true, requestId: result.insertId, status: 'pending' });
+    } catch (error: any) {
+      return res.status(500).json({ success: false, error: 'Gagal mengajukan izin override.' });
+    } finally { conn?.release?.(); }
+  });
+
+  app.get('/api/crew-assignments/override-requests', opts.requireAuth, async (req: any, res: any) => {
+    const actor = req.authUser;
+    if (!isOverrideApprover(actor)) return res.status(403).json({ success: false, error: 'Hanya Super Admin atau SPV Logistik yang dapat melihat permintaan izin.' });
+    if (!isDatabaseConfigured()) return res.status(503).json({ success: false, error: 'Database belum siap.' });
+    let conn: any;
+    try {
+      conn = await getDbPool().getConnection();
+      await ensureOverrideTable(conn);
+      const [rows]: any = await conn.execute(
+        `SELECT r.*, s.payload_json AS target_payload, a.payload_json AS active_payload FROM schedule_override_requests r
+         LEFT JOIN schedules s ON s.id=r.schedule_id LEFT JOIN schedules a ON a.id=r.active_schedule_id
+         WHERE r.status='pending' ORDER BY r.created_at ASC`
+      );
+      const branchPerms = await readBranchStateUserPerms(clean(actor.id));
+      const visible = (rows || []).filter((r: any) => {
+        const target = jsonValue(r.target_payload);
+        const branch = scheduleBranch(target);
+        return String(actor.role).toLowerCase() === 'super_admin' || (branch && branchAllowed(actor, branch, false, branchPerms));
+      }).map((r: any) => {
+        const target = jsonValue(r.target_payload);
+        return { id: r.id, scheduleId: r.schedule_id, crewId: r.crew_id, crewName: r.crew_name,
+          crewRole: r.crew_role, activeScheduleId: r.active_schedule_id, reason: r.reason,
+          status: r.status, createdAt: r.created_at, targetArea: target?.areaName || target?.store?.storeName || '-', activeArea: jsonValue(r.active_payload)?.areaName || jsonValue(r.active_payload)?.store?.storeName || '-' };
+      });
+      return res.json({ success: true, requests: visible });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Gagal memuat permintaan izin.' });
+    } finally { conn?.release?.(); }
+  });
+
+  app.post('/api/crew-assignments/override-requests/:requestId/decision', opts.requireAuth, async (req: any, res: any) => {
+    const actor = req.authUser;
+    if (!isOverrideApprover(actor)) return res.status(403).json({ success: false, error: 'Hanya Super Admin atau SPV Logistik yang dapat menyetujui izin.' });
+    const decision = clean(req.body?.decision);
+    if (!['approved','rejected'].includes(decision)) return res.status(400).json({ success: false, error: 'Keputusan tidak valid.' });
+    if (!isDatabaseConfigured()) return res.status(503).json({ success: false, error: 'Database belum siap.' });
+    let conn: any;
+    try {
+      conn = await getDbPool().getConnection();
+      await conn.beginTransaction();
+      await ensureOverrideTable(conn);
+      const [rows]: any = await conn.execute(
+        `SELECT r.*,s.payload_json AS target_payload FROM schedule_override_requests r
+         LEFT JOIN schedules s ON s.id=r.schedule_id WHERE r.id=? FOR UPDATE`, [req.params.requestId]
+      );
+      const row = rows?.[0];
+      if (!row || row.status !== 'pending') { await conn.rollback(); return res.status(409).json({ success:false,error:'Permintaan sudah diproses atau tidak ditemukan.' }); }
+      const target = jsonValue(row.target_payload);
+      const branch = scheduleBranch(target);
+      const branchPerms = await readBranchStateUserPerms(clean(actor.id));
+      if (String(actor.role).toLowerCase() !== 'super_admin' && (!branch || !branchAllowed(actor, branch, true, branchPerms))) {
+        await conn.rollback(); return res.status(403).json({ success:false,error:'Permintaan berada di luar cabang yang diizinkan.' });
+      }
+      await conn.execute(
+        `UPDATE schedule_override_requests SET status=?,approved_by_id=?,approved_by_name=?,approved_by_role=?,approved_at=NOW() WHERE id=? AND status='pending'`,
+        [decision, clean(actor.id), clean(actor.full_name || actor.fullName), actorRoleLabel(actor), req.params.requestId]
+      );
+      await conn.execute(
+        `INSERT INTO schedule_override_audit_logs (request_id,action,actor_id,actor_name,actor_role,details) VALUES (?,?,?,?,?,?)`,
+        [req.params.requestId, decision, clean(actor.id), clean(actor.full_name || actor.fullName), actorRoleLabel(actor), row.reason]
+      );
+      await conn.commit();
+      return res.json({ success:true,status:decision });
+    } catch {
+      try { await conn?.rollback?.(); } catch {}
+      return res.status(500).json({ success:false,error:'Gagal menyimpan keputusan izin.' });
+    } finally { conn?.release?.(); }
+  });
+
   app.post('/api/crew-assignments/:id/claim', opts.requireAuth, async (req: any, res: any) => {
     const actor = requiredActor(req, res);
     if (!actor) return;
@@ -1514,9 +1680,30 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
         other && clean(other.id) !== clean(trip.id) &&
         clean(other.status).toLowerCase() !== 'delivered' &&
         Boolean(currentCrewPosition(other, actor)));
-      if (activeElsewhere) throw Object.assign(new Error('Selesaikan kiriman aktif sebelum mengambil kiriman lain.'), { status: 409 });
+      let approvedOverride = false;
+      if (conn) {
+        await conn.execute(`CREATE TABLE IF NOT EXISTS schedule_override_requests (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+          schedule_id VARCHAR(128) NOT NULL, crew_id VARCHAR(128) NOT NULL,
+          crew_name VARCHAR(190) NOT NULL, crew_role VARCHAR(64) NOT NULL,
+          active_schedule_id VARCHAR(128) NULL, reason VARCHAR(500) NOT NULL,
+          status ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+          approved_by_id VARCHAR(128) NULL, approved_by_name VARCHAR(190) NULL,
+          approved_by_role VARCHAR(64) NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          approved_at TIMESTAMP NULL DEFAULT NULL,
+          INDEX idx_override_lookup (schedule_id, crew_id, status),
+          INDEX idx_override_status (status, created_at),
+          INDEX idx_override_crew (crew_id, status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+        const [overrideRows]: any = await conn.execute(
+          `SELECT id FROM schedule_override_requests WHERE schedule_id=? AND crew_id=? AND status='approved' ORDER BY approved_at DESC LIMIT 1`,
+          [clean(trip.id), clean(actor.id)]
+        );
+        approvedOverride = Boolean(overrideRows?.length);
+      }
+      if (activeElsewhere && !approvedOverride) throw Object.assign(new Error('Selesaikan kiriman aktif sebelum mengambil kiriman lain.'), { status: 409 });
         const tripDay = tripDayKey(trip);
-        if (tripDay) {
+        if (tripDay && !approvedOverride) {
           const sameDayClaimed = payload.schedules.some((other: any) =>
             other && clean(other.id) !== clean(trip.id) &&
             tripDayKey(other) === tripDay &&

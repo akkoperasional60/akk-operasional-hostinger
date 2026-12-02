@@ -17,7 +17,7 @@ import {
   type InspectionChecklistEntry, type VehicleChecklistKey, type WorkAction
 } from './crewModel';
 import { acknowledgeSolution, canClaimLive, claimTrip, freshGps, getTripsForUser, listenCrewChanged, markTask,
-  moveTrip, recordEndKm, recordKm, submitWorkReport } from './crewApi';
+  moveTrip, recordEndKm, recordKm, submitWorkReport, requestCrewOverride, getCrewOverrideState } from './crewApi';
 import { TABS, shortDate, initials, roleName, Button, IconTile, Heading,
   Panel, Empty, TripCard, ActiveTrip, TaskRow, Journey, Dialog, BackButton, ActionGrid, TAB_ART, type Screen } from './CrewFieldUI';
 import { CrewLiveCamera, EvidencePreview } from './CrewLiveCamera';
@@ -127,6 +127,10 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
   const loadedOnce = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [overrideReason, setOverrideReason] = useState('');
+  const [overrideTargetId, setOverrideTargetId] = useState('');
+  const [overrideStatus, setOverrideStatus] = useState('');
+  const [overrideBusy, setOverrideBusy] = useState(false);
   const [fault, setFault] = useState('');
   const [message, setMessage] = useState('');
   const [claimId, setClaimId] = useState<string | null>(null);
@@ -1241,6 +1245,26 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
               {screen === 'kiriman' && <>
                 <Heading title={hasActiveAssignment ? "Kiriman Aktif" : "Kiriman"}/>
                 {hasActiveAssignment && <p className="cv66-meta">Selesaikan kiriman ini untuk mengambil kiriman berikutnya.</p>}
+                {hasActiveAssignment && (() => {
+                  const candidates = trips.filter(t => !isCompleted(t) && t.phase === 'waiting' && !slotForUser(t, user) && (!t.driver || !t.helper));
+                  const targetId = overrideTargetId || candidates[0]?.id || '';
+                  return <section className="cv66-panel" style={{background:'#fff',border:'1px solid #e2e8f0',padding:14,borderRadius:14,marginBottom:12}}>
+                    <strong>Perlu mengambil kiriman lain?</strong>
+                    <p className="cv66-meta">Ajukan izin kepada SPV Logistik atau Super Admin. Pengambilan tetap diblokir sampai disetujui.</p>
+                    {candidates.length > 0 ? <>
+                      <label className="cv66-meta" htmlFor="crew-override-target">Jadwal yang diminta</label>
+                      <select id="crew-override-target" value={targetId} onChange={e=>setOverrideTargetId(e.target.value)} style={{width:'100%',padding:10,border:'1px solid #e2e8f0',borderRadius:10,background:'#fff'}}>
+                        {candidates.map(t=><option key={t.id} value={t.id}>{t.area} • {t.date}</option>)}
+                      </select>
+                      <label className="cv66-meta" htmlFor="crew-override-reason">Alasan singkat</label>
+                      <textarea id="crew-override-reason" value={overrideReason} onChange={e=>setOverrideReason(e.target.value)} maxLength={500} placeholder="Tuliskan alasan pengambilan kiriman berikutnya..." style={{width:'100%',minHeight:76,padding:10,border:'1px solid #e2e8f0',borderRadius:10}}/>
+                      {overrideStatus === 'pending' ? <button type="button" disabled className="cv66-button" style={{width:'100%',background:'#fff',border:'1px solid #e2e8f0',color:'#2563eb'}}>Menunggu Izin SPV Logistik / Super Admin</button> :
+                        <button type="button" disabled={overrideBusy || overrideReason.trim().length < 5} onClick={async()=>{setOverrideBusy(true);try{await requestCrewOverride(targetId,overrideReason);setOverrideStatus('pending');setOverrideReason('');}catch(e:any){setFault(e?.message||'Gagal mengajukan izin.');}finally{setOverrideBusy(false);}}} style={{width:'100%',padding:11,border:'1px solid #e2e8f0',borderRadius:10,background:'#fff',color:'#2563eb',fontWeight:600}}>Ajukan Izin Ambil Kiriman</button>}
+                      <button type="button" onClick={async()=>{const s=await getCrewOverrideState(targetId);setOverrideStatus(s?.status==='approved'?'approved':s?.status==='pending'?'pending':'');}} style={{marginTop:8,color:'#475569',fontSize:12}}>Periksa status izin</button>
+                      {overrideStatus === 'approved' && <p style={{color:'#2563eb',fontWeight:600}}>Izin disetujui. Silakan ambil jadwal yang diminta.</p>}
+                    </> : <p className="cv66-meta">Belum ada jadwal lain yang tersedia untuk diajukan.</p>}
+                  </section>;
+                })()}
                 {renderSolutionAlertsPanel(ongoingSolutionAlerts, 'Notifikasi Solusi Kendala dari SPV')}
                 {!hasActiveAssignment && (openTrips.length > 0 || search) && <label className="cv66-search"><Search size={20}/><input aria-label="Cari kiriman" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Cari area atau armada"/>{search && <button type="button" aria-label="Hapus pencarian" onClick={()=>setSearch('')}><X size={18}/></button>}</label>}
                 {!claimEnabled && visibleTrips.some(t=>t.phase==='waiting' && (!t.driver || !t.helper) && !slotForUser(t,user)) && <div className="cv66-required">Pengambilan kiriman belum aktif di server.</div>}
