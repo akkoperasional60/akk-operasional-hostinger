@@ -544,9 +544,30 @@ export function convertSchedulesToAdminWeeks(
     }
 
     const dayObj = dayMap.get(dayNum)!;
-    let driverName = sch.crew?.name || (sch.crewId ? (typeof sch.crewId === 'string' && !sch.crewId.startsWith('crw-') ? sch.crewId : 'Driver ' + String(sch.crewId).replace('crw-', '')) : '-');
-    let helperName = sch.crewHelper?.name || (sch.crewHelperId ? (typeof sch.crewHelperId === 'string' && !sch.crewHelperId.startsWith('crw-') ? sch.crewHelperId : 'Helper ' + sch.crewHelperId.replace('crw-', '')) : (sch.helper && sch.helper !== '-' ? sch.helper : '-'));
-    let helper2Name = sch.crewHelper2?.name || (sch.crewHelper2Id ? (typeof sch.crewHelper2Id ? (!sch.crewHelper2Id.startsWith('crw-') ? sch.crewHelper2Id : 'Helper ' + sch.crewHelper2Id.replace('crw-', '')) : '-') : (sch.helper2 && sch.helper2 !== '-' ? sch.helper2 : '-'));
+    const rawCrewName = String(sch.crew?.name || '').trim();
+    const rawCrewId = String(sch.crewId || '').trim();
+    const rawDirectDriver = String(sch.driver || '').trim();
+    let driverName =
+      (rawCrewName && rawCrewName !== '-' ? rawCrewName : '') ||
+      (rawCrewId ? (!rawCrewId.startsWith('crw-') ? rawCrewId : 'Driver ' + rawCrewId.replace('crw-', '')) : '') ||
+      (rawDirectDriver && rawDirectDriver !== '-' ? rawDirectDriver : '') ||
+      '-';
+    const rawHelper1Name = String(sch.crewHelper?.name || '').trim();
+    const rawHelper1Id = String(sch.crewHelperId || '').trim();
+    const rawDirectHelper = String(sch.helper || '').trim();
+    let helperName =
+      (rawHelper1Name && rawHelper1Name !== '-' ? rawHelper1Name : '') ||
+      (rawHelper1Id ? (!rawHelper1Id.startsWith('crw-') ? rawHelper1Id : 'Helper ' + rawHelper1Id.replace('crw-', '')) : '') ||
+      (rawDirectHelper && rawDirectHelper !== '-' ? rawDirectHelper : '') ||
+      '-';
+    const rawHelper2Name = String(sch.crewHelper2?.name || '').trim();
+    const rawHelper2Id = String(sch.crewHelper2Id || '').trim();
+    const rawDirectHelper2 = String(sch.helper2 || '').trim();
+    let helper2Name =
+      (rawHelper2Name && rawHelper2Name !== '-' ? rawHelper2Name : '') ||
+      (rawHelper2Id ? (!rawHelper2Id.startsWith('crw-') ? rawHelper2Id : 'Helper ' + rawHelper2Id.replace('crw-', '')) : '') ||
+      (rawDirectHelper2 && rawDirectHelper2 !== '-' ? rawDirectHelper2 : '') ||
+      '-';
     const areaName = sch.areaName || sch.store?.storeName || 'Area Kirim';
     const explicitArmada = sch.armada && sch.armada !== '-' ? String(sch.armada).trim() : '';
     const armadaName =

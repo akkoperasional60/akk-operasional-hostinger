@@ -115,12 +115,13 @@ const DRIVER_AVATAR_COLORS: Record<string, { bg: string; text: string; ring: str
 };
 
 function getDriverInitials(name: string): string {
-  if (!name) return 'DR';
-  const parts = name.trim().split(/\s+/);
+  const clean = (name || '').trim();
+  if (!clean || clean === '-' || clean === '—') return '—';
+  const parts = clean.split(/\s+/);
   if (parts.length >= 2) {
     return (parts[0][0] + parts[1][0]).toUpperCase();
   }
-  return name.substring(0, 2).toUpperCase();
+  return clean.substring(0, 2).toUpperCase();
 }
 
 function getAreaCorridor(standardArea: string): string {
@@ -1619,7 +1620,9 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
   const [deleteConfirmModal, setDeleteConfirmModal] = useState<{ p: DeliveryAssignment; dayNumber: number; tripIndex: number; dateString: string } | null>(null);
   const [bypassConfirmModal, setBypassConfirmModal] = useState<{ schId: string; p: DeliveryAssignment; matchedSch?: Schedule } | null>(null);
   const [isSavingManualSchedule, setIsSavingManualSchedule] = useState<boolean>(false);
+  const isSavingManualScheduleRef = useRef<boolean>(false);
   const [isSavingTripModal, setIsSavingTripModal] = useState<boolean>(false);
+  const isSavingTripModalRef = useRef<boolean>(false);
   const [isDeletingTrip, setIsDeletingTrip] = useState<boolean>(false);
 
   useEffect(() => {
@@ -2676,9 +2679,6 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
 
   const handleOpenAddTripModal = (dayNumber: number, dateString: string) => {
     setEditTripModalError(null);
-    const defaultDriverOption = getIntegratedDrivers()[0];
-    const defaultDriver = defaultDriverOption?.name || 'Budiono';
-    const defaultHelper = getIntegratedHelpers()[0]?.name || 'Saifur Rizal';
     const effectiveMo = selectedMonth === -1 ? 0 : selectedMonth;
     const defaultDayIso = `${selectedYear}-${String(effectiveMo + 1).padStart(2, '0')}-${String(dayNumber).padStart(2, '0')}`;
     const currentBranch = branchStore.getSelectedOriginBranchId() !== 'ALL' ? branchStore.getSelectedOriginBranchId() : 'cab-banyuwangi';
@@ -2688,9 +2688,9 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
       dateString,
       tripIndex: -1,
       scheduleId: undefined,
-      driver: defaultDriver,
-      driverId: defaultDriverOption?.id || '',
-      helper: defaultHelper,
+      driver: '',
+      driverId: '',
+      helper: '',
       helper2: '',
       area: '',
       armada: '',
@@ -2745,15 +2745,20 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
             fleets[pIdx % fleets.length] ||
             fleets[0];
 
-          const matchedDriver = driverCrews.find(c => 
-            c.name.toLowerCase().includes(p.driver.toLowerCase()) || 
-            p.driver.toLowerCase().includes(c.name.toLowerCase())
-          ) || driverCrews[0] || crews[0];
+          const hasExplicitDriver = Boolean(p.driver && p.driver.trim() && p.driver.trim() !== '-');
+          const matchedDriver = hasExplicitDriver
+            ? driverCrews.find(c =>
+                c.name.toLowerCase().includes(p.driver.toLowerCase()) ||
+                p.driver.toLowerCase().includes(c.name.toLowerCase())
+              )
+            : undefined;
 
-          const matchedHelper = p.helper && p.helper !== '-' ? (helperCrews.find(c =>
-            c.name.toLowerCase().includes(p.helper.toLowerCase()) ||
-            p.helper.toLowerCase().includes(c.name.toLowerCase())
-          ) || helperCrews[0]) : undefined;
+          const matchedHelper = p.helper && p.helper !== '-'
+            ? helperCrews.find(c =>
+                c.name.toLowerCase().includes(p.helper.toLowerCase()) ||
+                p.helper.toLowerCase().includes(c.name.toLowerCase())
+              )
+            : undefined;
 
           const areaStd = standardizeAreaName(p.area);
           const isBali = areaStd.includes('DENPASAR') || areaStd.includes('SINGARAJA') || areaStd.includes('NEGARA') || areaStd.includes('BALI');
@@ -2783,7 +2788,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
             fleetId: matchedFleet ? matchedFleet.id : 'flt-01',
             fleet: matchedFleet,
             armada: matchedFleet?.initialCode || p.armada,
-            crewId: matchedDriver ? matchedDriver.id : 'crw-10',
+            crewId: matchedDriver ? matchedDriver.id : '',
             crew: matchedDriver,
             crewHelperId: matchedHelper ? matchedHelper.id : undefined,
             crewHelper: matchedHelper,
@@ -3076,10 +3081,17 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
         : [effectiveCalendarIso];
       datesToCheck.forEach(dk => batchFleetDateKeys.add(`${canonicalFleetKey}__${dk}`));
 
-      const matchedDriver = driverCrews.find(c =>
-        c.name.toLowerCase().includes(driverName.toLowerCase()) ||
-        driverName.toLowerCase().includes(c.name.toLowerCase())
-      ) || crews.find(c => c.name.toLowerCase().includes(driverName.toLowerCase())) || driverCrews[0] || crews[0];
+      const hasExplicitDriverName = Boolean(
+        driverName &&
+          driverName !== '-' &&
+          driverName.toLowerCase() !== 'belum terisi'
+      );
+      const matchedDriver = hasExplicitDriverName
+        ? (driverCrews.find(c =>
+            c.name.toLowerCase().includes(driverName.toLowerCase()) ||
+            driverName.toLowerCase().includes(c.name.toLowerCase())
+          ) || crews.find(c => c.name.toLowerCase().includes(driverName.toLowerCase())))
+        : undefined;
 
       const matchedHelper = helperName !== '-' ? (helperCrews.find(c =>
         c.name.toLowerCase().includes(helperName.toLowerCase()) ||
@@ -3131,7 +3143,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
         fleetId: matchedFleet ? matchedFleet.id : 'flt-01',
         fleet: matchedFleet,
         armada: resolvedArmadaDisplay,
-        crewId: matchedDriver ? matchedDriver.id : 'crw-01',
+        crewId: matchedDriver ? matchedDriver.id : '',
         crew: matchedDriver,
         crewHelperId: matchedHelper ? matchedHelper.id : undefined,
         crewHelper: matchedHelper,
@@ -3197,7 +3209,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
       dayEntry.pengiriman.push({
         id: newSchId,
         branchId: tripBranchId,
-        driver: driverName,
+        driver: matchedDriver ? matchedDriver.name : (hasExplicitDriverName ? driverName : '-'),
         helper: helperName,
         helper2: helper2Name,
         area: stdArea,
@@ -3306,7 +3318,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
 
   const handleSaveTripModal = async () => {
     if (!canEditSchedules) return;
-    if (!editingTripModal || isSavingTripModal) return;
+    if (!editingTripModal || isSavingTripModalRef.current || isSavingTripModal) return;
     setEditTripModalError(null);
     const { dayNumber, tripIndex, scheduleId, driver, driverId, helper, helper2, area, armada, target, departureDateIso, returnDateIso, departureTime, targetReturnTime, isNew } = editingTripModal;
 
@@ -3429,12 +3441,20 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
       );
     };
 
-    const selectedDriverIsAvailable = getIntegratedDrivers(modalBranchId)
-      .some(option => (driverId && option.id === driverId) || normalizeCrewName(option.name) === normalizeCrewName(driver));
-    const matchedDriver = selectedDriverIsAvailable ? resolveSelectedCrew(driver, 'Driver', driverId) : undefined;
-    if (!matchedDriver) {
+    const cleanDriverInput = (driver || '').trim();
+    const isDriverSelected = Boolean(
+      cleanDriverInput &&
+        cleanDriverInput !== '-' &&
+        cleanDriverInput.toLowerCase() !== 'belum terisi'
+    );
+    const selectedDriverIsAvailable = !isDriverSelected || getIntegratedDrivers(modalBranchId)
+      .some(option => (driverId && option.id === driverId) || normalizeCrewName(option.name) === normalizeCrewName(cleanDriverInput));
+    const matchedDriver = isDriverSelected && selectedDriverIsAvailable
+      ? resolveSelectedCrew(cleanDriverInput, 'Driver', driverId)
+      : undefined;
+    if (isDriverSelected && !matchedDriver) {
       const branchName = branchStore.getBranchById(modalBranchId)?.name || modalBranchId;
-      const driverErr = `Driver "${driver || '-'}" tidak ditemukan sebagai kru aktif dengan akses Portal Driver cabang ${branchName}. Periksa Hak Akses Cabang dan akses Portal Driver di Manajemen User.`;
+      const driverErr = `Driver "${cleanDriverInput || '-'}" tidak ditemukan sebagai kru aktif dengan akses Portal Driver cabang ${branchName}. Periksa Hak Akses Cabang dan akses Portal Driver di Manajemen User.`;
       setEditTripModalError(driverErr);
       setUploadToast({ type: 'error', message: driverErr });
       return;
@@ -3466,6 +3486,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
     const modalOriginCoords: [number, number] =
       modalBranchId === 'cab-sidoarjo' ? [-7.4478, 112.7183] : [-8.1906, 114.3708];
 
+    isSavingTripModalRef.current = true;
     setIsSavingTripModal(true);
     try {
       if (isNew) {
@@ -3499,7 +3520,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
           fleetId: matchedFleet ? matchedFleet.id : 'flt-01',
           fleet: matchedFleet,
           armada: resolvedArmadaCode,
-          crewId: matchedDriver ? matchedDriver.id : 'crw-01',
+          crewId: matchedDriver ? matchedDriver.id : '',
           crew: matchedDriver,
           crewHelperId: matchedHelper ? matchedHelper.id : undefined,
           crewHelper: matchedHelper,
@@ -3531,14 +3552,15 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
         }
         branchStore.setScheduleBranchId(addRes.schedule.id, modalBranchId);
         logisticsStore.syncSchedulesToCrewHistory();
+        const savedDriverLabel = matchedDriver ? matchedDriver.name : '-';
         logisticsStore.addScheduleChangeLog({
           fileName: `Tambah Ritase (${targetDateString})`,
           actionType: 'manual_create',
-          summary: `Penambahan ritase baru pada ${targetDateString}: ${driver} menuju ${stdArea} (${depTime} - ${retTime})`,
+          summary: `Penambahan ritase baru pada ${targetDateString}: ${savedDriverLabel} menuju ${stdArea} (${depTime} - ${retTime})`,
           rowCount: 1,
           changes: [
             `Tanggal Jadwal: ${targetDateString} | Berangkat: ${depIsoDate} ${depTime} - Pulang: ${retIsoDate} ${retTime}`,
-            `Driver: ${driver} | Helper 1: ${helper || '-'} | Helper 2: ${helper2 || '-'}`,
+            `Driver: ${savedDriverLabel} | Helper 1: ${helper || '-'} | Helper 2: ${helper2 || '-'}`,
             `Area Kirim: ${stdArea} | Armada: ${resolvedArmadaCode}`
           ]
         });
@@ -3599,7 +3621,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
             fleetId: matchedFleet ? matchedFleet.id : undefined,
             fleet: matchedFleet,
             armada: resolvedArmadaCode,
-            crewId: matchedDriver ? matchedDriver.id : undefined,
+            crewId: matchedDriver ? matchedDriver.id : '',
             crew: matchedDriver,
             crewHelperId: matchedHelper ? matchedHelper.id : undefined,
             crewHelper: matchedHelper,
@@ -3664,7 +3686,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
             fleetId: matchedFleet ? matchedFleet.id : 'flt-01',
             fleet: matchedFleet,
             armada: resolvedArmadaCode,
-            crewId: matchedDriver ? matchedDriver.id : 'crw-01',
+            crewId: matchedDriver ? matchedDriver.id : '',
             crew: matchedDriver,
             crewHelperId: matchedHelper ? matchedHelper.id : undefined,
             crewHelper: matchedHelper,
@@ -3697,16 +3719,17 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
         }
         logisticsStore.syncSchedulesToCrewHistory();
 
+        const finalDriverLabel = matchedDriver ? matchedDriver.name : '-';
         const editDiffs: string[] = [];
         if (prevTrip) {
-          if (prevTrip.driver !== driver) editDiffs.push(`Driver: ${prevTrip.driver} → ${driver}`);
+          if ((prevTrip.driver || '-') !== finalDriverLabel) editDiffs.push(`Driver: ${prevTrip.driver || '-'} → ${finalDriverLabel}`);
           if ((prevTrip.helper || '-') !== (helper || '-')) editDiffs.push(`Helper 1: ${prevTrip.helper || '-'} → ${helper || '-'}`);
           if ((prevTrip.helper2 || '-') !== (helper2 || '-')) editDiffs.push(`Helper 2: ${prevTrip.helper2 || '-'} → ${helper2 || '-'}`);
           if (standardizeAreaName(prevTrip.area) !== stdArea) editDiffs.push(`Area Kirim: ${prevTrip.area} → ${stdArea}`);
           if (prevTrip.armada !== resolvedArmadaCode) editDiffs.push(`Armada: ${prevTrip.armada} → ${resolvedArmadaCode}`);
         }
         if (editDiffs.length === 0) {
-          editDiffs.push(`Pembaruan ritase ${targetDateString}: Driver ${driver}, Area ${stdArea}, Armada ${resolvedArmadaCode} (${depTime}-${retTime})`);
+          editDiffs.push(`Pembaruan ritase ${targetDateString}: Driver ${finalDriverLabel}, Area ${stdArea}, Armada ${resolvedArmadaCode} (${depTime}-${retTime})`);
         }
 
         logisticsStore.addScheduleChangeLog({
@@ -3734,6 +3757,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
       setEditingTripModal(null);
       setTimeout(() => setSyncSuccessMessage(null), 6000);
     } finally {
+      isSavingTripModalRef.current = false;
       setIsSavingTripModal(false);
     }
   };
@@ -4889,8 +4913,6 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
                 <button
                   onClick={() => {
                     const today = getTodayIso();
-                    const branchDrivers = getIntegratedDrivers(effectiveActiveBranchId);
-                    const branchHelpers = getIntegratedHelpers(effectiveActiveBranchId);
                     setManualScheduleFormError(null);
                     setAreaSearchFilter('');
                     setAreaCategoryFilter('all');
@@ -4899,8 +4921,9 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
                       dateIso: today,
                       departureDateIso: today,
                       returnDateIso: today,
-                      driver: branchDrivers[0]?.name || '',
-                      helper: branchHelpers[0]?.name || '',
+                      driver: '',
+                      driverId: '',
+                      helper: '',
                       helper2: '',
                       area: '',
                       armada: '',
@@ -5909,14 +5932,18 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
 
                                   {/* Driver */}
                                   <td className="py-3 px-3">
-                                    <div className="flex items-center gap-2.5">
-                                      <div className="w-7 h-7 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-300 flex items-center justify-center font-bold text-[11px] shrink-0">
-                                        {driverInitials}
+                                    {displayDriver && displayDriver !== '-' ? (
+                                      <div className="flex items-center gap-2.5">
+                                        <div className="w-7 h-7 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-300 flex items-center justify-center font-bold text-[11px] shrink-0">
+                                          {driverInitials}
+                                        </div>
+                                        <span className="font-semibold text-slate-900 dark:text-white text-[13.5px] leading-snug">
+                                          {displayDriver}
+                                        </span>
                                       </div>
-                                      <span className="font-semibold text-slate-900 dark:text-white text-[13.5px] leading-snug">
-                                        {displayDriver}
-                                      </span>
-                                    </div>
+                                    ) : (
+                                      <span className="text-slate-400 dark:text-slate-500 text-xs font-medium">-</span>
+                                    )}
                                   </td>
 
                                   {/* Helper / Back Up */}
@@ -7107,10 +7134,12 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
                 <div className="space-y-3.5 min-w-0 lg:sticky lg:top-0 self-start">
                   <CrewCustomSelectDropdown
-                label="Driver / Pengemudi *"
+                label="Driver / Pengemudi (Opsional)"
                 value={editingTripModal.driver}
                 options={getIntegratedDrivers(editingTripModal.branchId || effectiveActiveBranchId)}
                 onChange={(val, option) => setEditingTripModal({ ...editingTripModal, driver: val, driverId: option?.id || '' })}
+                emptyLabel="- Belum Terisi (Diisi Kru di Portal) -"
+                emptyValue=""
                 roleBadgeText="Kru Supir"
                 accentColor="blue"
                 scheduledCrewMap={editingScheduledCrewMap}
@@ -7419,11 +7448,12 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
 
               <div className="space-y-3">
                 <CrewCustomSelectDropdown
-                  label="Pilih Driver / Supir *"
+                  label="Pilih Driver / Supir (Opsional)"
                   value={manualScheduleForm.driver}
                   options={getIntegratedDrivers()}
-                  onChange={(val) => setManualScheduleForm({ ...manualScheduleForm, driver: val })}
-                  emptyLabel="Pilih Driver..."
+                  onChange={(val, option) => setManualScheduleForm({ ...manualScheduleForm, driver: val, driverId: option?.id || '' })}
+                  emptyLabel="- Belum Terisi (Diisi Kru di Portal) -"
+                  emptyValue=""
                   roleBadgeText="Kru Supir"
                   accentColor="blue"
                   scheduledCrewMap={manualScheduledCrewMap}
@@ -7432,12 +7462,12 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start">
                   <div className="w-full">
                     <CrewCustomSelectDropdown
-                      label="Pilih Helper 1 *"
+                      label="Pilih Helper 1 (Opsional)"
                       value={manualScheduleForm.helper}
                       options={getIntegratedHelpers()}
                       onChange={(val) => setManualScheduleForm({ ...manualScheduleForm, helper: val })}
-                      emptyLabel="Pilih Helper 1..."
-                      emptyValue="-"
+                      emptyLabel="- Tanpa Helper 1 -"
+                      emptyValue=""
                       roleBadgeText="Kru Helper"
                       accentColor="blue"
                       scheduledCrewMap={manualScheduledCrewMap}
@@ -7690,15 +7720,11 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
                 type="button"
                 disabled={isSavingManualSchedule}
                 onClick={async () => {
-                  if (isSavingManualSchedule) return;
+                  if (isSavingManualScheduleRef.current || isSavingManualSchedule) return;
                   setManualScheduleFormError(null);
                   const targetBranchId = effectiveActiveBranchId;
                   if (!canEditSchedules || !branchStore.canUserAccessBranch(currentUserProfile, targetBranchId)) {
                     setManualScheduleFormError('Anda tidak memiliki hak akses untuk membuat jadwal pada cabang ini.');
-                    return;
-                  }
-                  if (!manualScheduleForm.driver.trim()) {
-                    setManualScheduleFormError('Mohon pilih Driver / Supir terlebih dahulu.');
                     return;
                   }
                   if (!manualScheduleForm.armada.trim()) {
@@ -7737,6 +7763,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
                     activeBranchRecord?.warehouseName ||
                     (targetBranchId === 'cab-sidoarjo' ? 'Gudang Sidoarjo' : 'Gudang Pusat AKK Banyuwangi DC');
 
+                  const cleanDriverVal = manualScheduleForm.driver.trim();
                   const manualEntry: ParsedSheetTrip & { source: 'manual'; tempId: string; branchId: string; bypassChecklistDirectComplete?: boolean } = {
                     tempId: createUniqueScheduleId('man-direct'),
                     source: 'manual',
@@ -7744,9 +7771,9 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
                     dateStr: effectiveDateStr,
                     departureDateIso: depIso,
                     returnDateIso: retIso,
-                    driver: manualScheduleForm.driver.trim(),
-                    helper: manualScheduleForm.helper.trim() || '-',
-                    helper2: manualScheduleForm.helper2.trim() || '-',
+                    driver: cleanDriverVal && cleanDriverVal !== '-' ? cleanDriverVal : '-',
+                    helper: manualScheduleForm.helper.trim() && manualScheduleForm.helper.trim() !== '-' ? manualScheduleForm.helper.trim() : '-',
+                    helper2: manualScheduleForm.helper2.trim() && manualScheduleForm.helper2.trim() !== '-' ? manualScheduleForm.helper2.trim() : '-',
                     area: stdArea,
                     armada: armadaVal,
                     target: manualScheduleForm.target.trim() || defaultWarehouse,
@@ -7754,6 +7781,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
                     targetReturnTime: manualScheduleForm.targetReturnTime || '17:00',
                     bypassChecklistDirectComplete: manualScheduleForm.bypassChecklistDirectComplete
                   };
+                  isSavingManualScheduleRef.current = true;
                   setIsSavingManualSchedule(true);
                   try {
                     const savedOk = await mergeAndSaveCombinedTrips(
@@ -7762,15 +7790,14 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
                       `Form Tambah Jadwal Baru (Cabang ${activeBranchRecord?.name || 'Nusantara'})`
                     );
                     if (!savedOk) return;
-                    const initDrivers = getIntegratedDrivers(targetBranchId);
-                    const initHelpers = getIntegratedHelpers(targetBranchId);
                     const today = getTodayIso();
                     setManualScheduleForm({
                       dateIso: today,
                       departureDateIso: today,
                       returnDateIso: today,
-                      driver: initDrivers[0]?.name || '',
-                      helper: initHelpers[0]?.name || '',
+                      driver: '',
+                      driverId: '',
+                      helper: '',
                       helper2: '',
                       area: '',
                       armada: '',
@@ -7784,6 +7811,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
                     setIsAreaPickerExpanded(false);
                     setIsUploadConfigModalOpen(false);
                   } finally {
+                    isSavingManualScheduleRef.current = false;
                     setIsSavingManualSchedule(false);
                   }
                 }}

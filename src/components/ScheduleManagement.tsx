@@ -262,6 +262,7 @@ export const ScheduleManagement: React.FC<ScheduleManagementProps> = ({
     return active === 'ALL' ? 'cab-banyuwangi' : active;
   });
   const [isSavingSchedule, setIsSavingSchedule] = useState<boolean>(false);
+  const isSavingScheduleRef = useRef<boolean>(false);
 
   const [isBranchDropdownOpen, setIsBranchDropdownOpen] = useState(false);
   const branchDropdownRef = useRef<HTMLDivElement | null>(null);
@@ -564,19 +565,15 @@ export const ScheduleManagement: React.FC<ScheduleManagementProps> = ({
       defaultBooking = 'KM-DHARMA-RORO-' + Math.floor(Math.random() * 90000 + 10000);
     }
 
-    // Auto-suggest suitable available fleet & integrated Driver/Helper from Manajemen User
+    // Suggest available fleet only; leave driver and helper empty so crew claim slots in portal
     const suitableFleet = fleets.find(f => f.status === 'available') || fleets[0];
-    const driverList = logisticsStore.getDriverCrews();
-    const helperList = logisticsStore.getHelperCrews();
-    const suitableCrew = driverList.find(c => c.status === 'available') || driverList[0] || crews[0];
-    const suitableHelper = helperList.find(c => c.status === 'available' && c.id !== suitableCrew?.id) || helperList[0];
 
     setNewSchedule({
       trackingNumber: 'TRK-' + new Date().toISOString().substring(0, 10).replace(/-/g, '') + '-' + Math.floor(Math.random() * 900 + 100),
       storeId: store.id,
       fleetId: suitableFleet ? suitableFleet.id : '',
-      crewId: suitableCrew ? suitableCrew.id : '',
-      crewHelperId: suitableHelper ? suitableHelper.id : '',
+      crewId: '',
+      crewHelperId: '',
       crewHelper2Id: '',
       status: 'scheduled',
       departureDate: new Date().toISOString().substring(0, 16),
@@ -687,43 +684,45 @@ export const ScheduleManagement: React.FC<ScheduleManagementProps> = ({
 
   const handleCreateSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSavingSchedule) return;
-    if (!newSchedule.storeId || !newSchedule.fleetId || !newSchedule.crewId) {
-      addNotification('sla_warning', 'Data Belum Lengkap', 'Harap pilih Area Kirim, Armada Truk, dan Kru Supir Utama.');
+    if (isSavingScheduleRef.current || isSavingSchedule) return;
+    if (!newSchedule.storeId || !newSchedule.fleetId) {
+      addNotification('sla_warning', 'Data Belum Lengkap', 'Harap pilih Area Kirim dan Armada Truk terlebih dahulu.');
       return;
     }
 
     const targetAreaLabel = AREA_MAP[newSchedule.storeId] || selectedStoreObj?.storeName || newSchedule.storeId;
 
-    // New validation check
-    const conflict = checkConsecutiveWeekConflict(
-      newSchedule.departureDate,
-      targetAreaLabel,
-      newSchedule.crewId,
-      'driverId',
-      schedules,
-      crews
-    );
+    if (newSchedule.crewId) {
+      // New validation check (only when a driver is explicitly chosen)
+      const conflict = checkConsecutiveWeekConflict(
+        newSchedule.departureDate,
+        targetAreaLabel,
+        newSchedule.crewId,
+        'driverId',
+        schedules,
+        crews
+      );
 
-    if (conflict) {
-      setConsecutiveConflict(conflict);
-      return;
-    }
+      if (conflict) {
+        setConsecutiveConflict(conflict);
+        return;
+      }
 
-    // Intercept with area threshold approval if required and not yet approved
-    if (areaCheck && areaCheck.requiresApproval && !areaCheck.isApproved) {
-      setAreaApprovalModalData({
-        isOpen: true,
-        crewName: selectedCrewObj!.name,
-        crewId: selectedCrewObj!.id,
-        areaName: currentAreaName,
-        storeName: targetAreaLabel,
-        plateNumber: selectedFleetObj?.plateNumber || '-',
-        tripCount: areaCheck.tripCount,
-        threshold: areaCheck.threshold,
-        recentTrips: areaCheck.recentTrips
-      });
-      return;
+      // Intercept with area threshold approval if required and not yet approved
+      if (areaCheck && areaCheck.requiresApproval && !areaCheck.isApproved && selectedCrewObj) {
+        setAreaApprovalModalData({
+          isOpen: true,
+          crewName: selectedCrewObj.name,
+          crewId: selectedCrewObj.id,
+          areaName: currentAreaName,
+          storeName: targetAreaLabel,
+          plateNumber: selectedFleetObj?.plateNumber || '-',
+          tripCount: areaCheck.tripCount,
+          threshold: areaCheck.threshold,
+          recentTrips: areaCheck.recentTrips
+        });
+        return;
+      }
     }
 
     const effectiveOriginBranchId = newScheduleOriginBranchId === 'branch-banyuwangi' ? 'cab-banyuwangi' : newScheduleOriginBranchId;
@@ -803,6 +802,7 @@ export const ScheduleManagement: React.FC<ScheduleManagementProps> = ({
         status: 'Sukses'
       });
     } else {
+      isSavingScheduleRef.current = true;
       setIsSavingSchedule(true);
       try {
         const res = await logisticsStore.addScheduleAsync(scheduleData);
@@ -841,11 +841,12 @@ export const ScheduleManagement: React.FC<ScheduleManagementProps> = ({
         addNotification(
           'schedule',
           'Jadwal Baru Berhasil Dirilis',
-          `Penugasan ke ${targetAreaLabel} (${crew?.name || 'Driver'} • ${fleetLabel}) otomatis masuk ke Jadwal & Penugasan serta Portal Driver Mobile.`
+          `Penugasan ke ${targetAreaLabel} (${crew?.name || 'Belum terisi'} • ${fleetLabel}) otomatis masuk ke Jadwal & Penugasan serta Portal Driver Mobile.`
         );
-        setAutoInitMessage(`✅ Jadwal pengiriman baru ke ${targetAreaLabel} (${crew?.name || 'Driver'} • ${fleetLabel}) dari ${originWarehouseLabel} berhasil ditambahkan!`);
+        setAutoInitMessage(`✅ Jadwal pengiriman baru ke ${targetAreaLabel} (${crew?.name || 'Belum terisi'} • ${fleetLabel}) dari ${originWarehouseLabel} berhasil ditambahkan!`);
         setTimeout(() => setAutoInitMessage(null), 6000);
       } finally {
+        isSavingScheduleRef.current = false;
         setIsSavingSchedule(false);
       }
     }
@@ -854,10 +855,10 @@ export const ScheduleManagement: React.FC<ScheduleManagementProps> = ({
     const freshTimestamps = calculateScheduleTimestamps(new Date(), 'JAJAG_RETAIL');
     setNewSchedule({
       trackingNumber: createUniqueTrackingNumber(),
-      storeId: 'JAJAG_RETAIL',
-      fleetId: fleets[0]?.id || 'flt-01',
-      crewId: crews.find(c => c.role.includes('Driver'))?.id || crews[0]?.id || 'crw-01',
-      crewHelperId: crews.find(c => c.role.includes('Helper'))?.id || '',
+      storeId: '',
+      fleetId: '',
+      crewId: '',
+      crewHelperId: '',
       crewHelper2Id: '',
       status: 'scheduled' as ShipmentStatus,
       departureDate: freshTimestamps.departureDate,
@@ -873,7 +874,7 @@ export const ScheduleManagement: React.FC<ScheduleManagementProps> = ({
   };
 
   const handleApproveAreaAndSaveSchedule = async (notes: string) => {
-    if (!selectedCrewObj || isSavingSchedule) return;
+    if (!selectedCrewObj || isSavingScheduleRef.current || isSavingSchedule) return;
     const targetAreaLabel = AREA_MAP[newSchedule.storeId] || selectedStoreObj?.storeName || newSchedule.storeId;
     const effectiveOriginBranchId = newScheduleOriginBranchId === 'branch-banyuwangi' ? 'cab-banyuwangi' : newScheduleOriginBranchId;
 
@@ -891,6 +892,7 @@ export const ScheduleManagement: React.FC<ScheduleManagementProps> = ({
       notes
     });
 
+    isSavingScheduleRef.current = true;
     setIsSavingSchedule(true);
     try {
       const res = await logisticsStore.addScheduleAsync({
@@ -949,6 +951,7 @@ export const ScheduleManagement: React.FC<ScheduleManagementProps> = ({
       setAreaApprovalModalData(prev => ({ ...prev, isOpen: false }));
       setIsAddScheduleOpen(false);
     } finally {
+      isSavingScheduleRef.current = false;
       setIsSavingSchedule(false);
     }
   };
@@ -1732,11 +1735,11 @@ const YEAR_LIST = ['Semua Tahun', '2024', '2025', '2026', '2027'];
 
                   <div className="space-y-3">
                     <CrewIdCustomDropdown
-                      label="Kru Supir Utama (Role: Driver) *"
+                      label="Kru Supir Utama (Role: Driver • Opsional)"
                       value={newSchedule.crewId}
                       options={logisticsStore.getDriverCrews()}
                       onChange={(id) => setNewSchedule({ ...newSchedule, crewId: id })}
-                      emptyLabel="-- Pilih Supir Utama --"
+                      emptyLabel="-- Kosong / Belum Terisi (Diisi Kru di Portal) --"
                       roleBadgeText="Kru Supir"
                       accentColor="blue"
                     />

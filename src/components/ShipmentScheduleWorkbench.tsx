@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Clock3, Plus, ShieldCheck, Trash2, Users, X } from 'lucide-react';
 import { logisticsStore } from '../services/store';
@@ -128,6 +128,7 @@ export const ShipmentScheduleWorkbench: React.FC<Props> = ({ activeTab, user }) 
   const [qaTrips, setQaTrips] = useState<QaTrip[]>([]);
   const [confirmDeleteQaId, setConfirmDeleteQaId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const submitLockRef = useRef(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [storeTick, setStoreTick] = useState(0);
@@ -253,8 +254,10 @@ export const ShipmentScheduleWorkbench: React.FC<Props> = ({ activeTab, user }) 
   const effectiveArea = (areaSelect === CUSTOM_AREA_VALUE ? customArea : areaSelect).trim();
 
   const addQaTrip = async () => {
+    if (submitLockRef.current) return;
     const label = fleets.find(f => f.id === fleetId);
     const branch = branches.find(b => b.id === effectiveBranchId);
+    submitLockRef.current = true;
     setBusy(true);
     try {
       const response = await fetch('/api/crew-qa/trips', {
@@ -270,12 +273,15 @@ export const ShipmentScheduleWorkbench: React.FC<Props> = ({ activeTab, user }) 
       await loadQaTrips();
       window.dispatchEvent(new Event(QA_EVENT));
     } catch (e) { setError(e instanceof Error ? e.message : 'Gagal menyimpan jadwal uji.'); }
-    finally { setBusy(false); }
+    finally {
+      submitLockRef.current = false;
+      setBusy(false);
+    }
   };
 
   const create = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (busy) return;
+    if (submitLockRef.current || busy) return;
     setError(''); setNotice('');
     if (!effectiveBranchId || !branchStore.canUserAccessBranch(user, effectiveBranchId)) return setError('Cabang tidak tersedia untuk akun ini.');
     if (!effectiveArea || effectiveArea.length < 2) return setError('Pilih atau isi area tujuan terlebih dahulu.');
@@ -330,7 +336,13 @@ export const ShipmentScheduleWorkbench: React.FC<Props> = ({ activeTab, user }) 
     const lockedFleet = { ...fleet, branchId: effectiveBranchId };
     const departureWibIso = `${departureDate}T${departureTime}:00+07:00`;
     const returnWibIso = `${returnDate}T${returnTime}:00+07:00`;
-    const scheduleInput: Omit<Schedule, 'id' | 'createdAt'> & { branchId: string; originBranchId: string } = {
+    const scheduleInput: Omit<Schedule, 'id' | 'createdAt'> & {
+      branchId: string;
+      originBranchId: string;
+      cabang_id: string;
+      schedule_date: string;
+      tanggal_berangkat: string;
+    } = {
       trackingNumber: `PO-AKK-${date.replace(/-/g, '')}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
       originName: branch.warehouseName || `Gudang ${branch.name}`,
       originCoords,
@@ -347,6 +359,8 @@ export const ShipmentScheduleWorkbench: React.FC<Props> = ({ activeTab, user }) 
       estimatedArrival: returnWibIso,
       deliveryDate: date,
       returnDate,
+      schedule_date: date,
+      tanggal_berangkat: departureDate,
       departureTime,
       targetReturnTime: returnTime,
       areaName: effectiveArea,
@@ -357,38 +371,18 @@ export const ShipmentScheduleWorkbench: React.FC<Props> = ({ activeTab, user }) 
       updatedAt: now,
       isManuallyEdited: true,
       branchId: effectiveBranchId,
-      originBranchId: effectiveBranchId
+      originBranchId: effectiveBranchId,
+      cabang_id: effectiveBranchId
     };
+    submitLockRef.current = true;
     setBusy(true);
     try {
-      const created = logisticsStore.addSchedule(scheduleInput);
-      if (!created?.id || created.id === 'sch-readonly-blocked') throw new Error('Tidak punya izin menyimpan jadwal.');
-      branchStore.setScheduleBranchId(created.id, effectiveBranchId);
-
-      // Persist immediately to dedicated POST /api/schedules so DATE(schedule_date) is stored cleanly in WIB YYYY-MM-DD
-      const serverRes = await fetch('/api/schedules', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          schedule: {
-            ...created,
-            branchId: effectiveBranchId,
-            originBranchId: effectiveBranchId,
-            cabang_id: effectiveBranchId,
-            schedule_date: date,
-            tanggal_berangkat: departureDate,
-            deliveryDate: date,
-            returnDate,
-            fleetId: fleet.id,
-            fleet: lockedFleet
-          }
-        })
-      });
-      const serverJson = await serverRes.json().catch(() => ({}));
-      if (!serverRes.ok || serverJson?.success === false) {
-        throw new Error(serverJson?.error || 'Gagal menyimpan jadwal pengiriman ke server.');
+      const serverRes = await logisticsStore.addScheduleAsync(scheduleInput);
+      const created = serverRes.schedule;
+      if (!serverRes.success || !created?.id || created.id === 'sch-readonly-blocked') {
+        throw new Error(serverRes.error || 'Gagal menyimpan jadwal pengiriman ke server.');
       }
+      branchStore.setScheduleBranchId(created.id, effectiveBranchId);
 
       window.dispatchEvent(new CustomEvent('akk-new-schedule-added', { detail: created }));
       notifyCrewChanged();
@@ -398,7 +392,10 @@ export const ShipmentScheduleWorkbench: React.FC<Props> = ({ activeTab, user }) 
       setDepartureDateEdited(false); setReturnDateEdited(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Gagal menerbitkan kiriman.');
-    } finally { setBusy(false); }
+    } finally {
+      submitLockRef.current = false;
+      setBusy(false);
+    }
   };
 
   const removeQa = async (id: string) => {

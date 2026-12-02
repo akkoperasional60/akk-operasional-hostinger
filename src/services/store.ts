@@ -4956,13 +4956,18 @@ class LogisticsStore {
       schedule.fleet ||
       this.fleets.find(f => f.id === schedule.fleetId);
 
-    const resolvedCrew = this.crews.find(c => c.id === schedule.crewId) || schedule.crew;
-    const resolvedHelper = schedule.crewHelperId
-      ? (this.crews.find(c => c.id === schedule.crewHelperId) || schedule.crewHelper)
-      : schedule.crewHelper;
-    const resolvedHelper2 = schedule.crewHelper2Id
-      ? (this.crews.find(c => c.id === schedule.crewHelper2Id) || schedule.crewHelper2)
-      : schedule.crewHelper2;
+    const cleanCrewId = String(schedule.crewId || '').trim();
+    const cleanHelperId = String(schedule.crewHelperId || '').trim();
+    const cleanHelper2Id = String(schedule.crewHelper2Id || '').trim();
+    const resolvedCrew = cleanCrewId
+      ? (this.crews.find(c => c.id === cleanCrewId) || schedule.crew)
+      : undefined;
+    const resolvedHelper = cleanHelperId
+      ? (this.crews.find(c => c.id === cleanHelperId) || schedule.crewHelper)
+      : undefined;
+    const resolvedHelper2 = cleanHelper2Id
+      ? (this.crews.find(c => c.id === cleanHelper2Id) || schedule.crewHelper2)
+      : undefined;
 
     const hydratedNewSchedule: Schedule = {
       ...schedule,
@@ -4973,8 +4978,11 @@ class LogisticsStore {
       fleetId: resolvedFleet?.id || schedule.fleetId || 'flt-01',
       fleet: resolvedFleet,
       armada: schedule.armada || resolvedFleet?.initialCode || resolvedFleet?.plateNumber,
+      crewId: cleanCrewId,
       crew: resolvedCrew,
+      crewHelperId: cleanHelperId || undefined,
       crewHelper: resolvedHelper,
+      crewHelper2Id: cleanHelper2Id || undefined,
       crewHelper2: resolvedHelper2,
       createdAt: nowIso,
       updatedAt: nowIso
@@ -5203,12 +5211,14 @@ class LogisticsStore {
           (!updatedSchedule.crewHelper2Id || updatedSchedule.crewHelper2.id === updatedSchedule.crewHelper2Id)
           ? updatedSchedule.crewHelper2
           : undefined;
+        const cleanMergedCrewId = String(merged.crewId || '').trim();
         const hydrated: Schedule = {
           ...merged,
+          crewId: cleanMergedCrewId,
           fleetId: resolvedFleet?.id || merged.fleetId,
           fleet: resolvedFleet,
           armada: updatedSchedule.armada || resolvedFleet?.initialCode || merged.armada || resolvedFleet?.plateNumber,
-          crew: explicitCrew || this.crews.find(c => c.id === merged.crewId) || merged.crew,
+          crew: cleanMergedCrewId ? (explicitCrew || this.crews.find(c => c.id === cleanMergedCrewId) || merged.crew) : undefined,
           crewHelper: merged.crewHelperId ? (explicitHelper || this.crews.find(c => c.id === merged.crewHelperId) || merged.crewHelper) : undefined,
           crewHelper2: merged.crewHelper2Id ? (explicitHelper2 || this.crews.find(c => c.id === merged.crewHelper2Id) || merged.crewHelper2) : undefined
         };

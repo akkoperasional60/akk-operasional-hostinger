@@ -760,7 +760,7 @@ export const scheduleImportValidator = {
         areaName: effectiveAreaName,
         fleetId: matchedFleet ? matchedFleet.id : 'flt-01',
         fleet: matchedFleet,
-        crewId: matchedDriver ? matchedDriver.id : 'crw-01',
+        crewId: matchedDriver ? matchedDriver.id : '',
         crew: matchedDriver,
         crewHelperId: matchedHelper ? matchedHelper.id : undefined,
         crewHelper: matchedHelper,

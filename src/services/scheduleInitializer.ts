@@ -295,55 +295,9 @@ export class ScheduleInitializerService {
         }
       }
 
-      // Crew Assignment Anti-Fatigue logic with Out-of-Town & Forbidden Pairing constraints
-      let eligibleDrivers = drivers;
-      if (config.isLuarKota && !options.isUrgent) {
-        // Exclude drivers restricted to local Banyuwangi only
-        const allowed = drivers.filter(d => d.allowOutofTown !== false);
-        if (allowed.length > 0) eligibleDrivers = allowed;
-      }
-
-      let driverIdx = 0;
-      if (config.isLuarKota) {
-        if (config.dayName === 'Senin') {
-          const lkOrder = idx % 4;
-          driverIdx = lkOrder % (eligibleDrivers.length || 1);
-        } else if (config.dayName === 'Selasa') {
-          const lkOrder = idx % 2;
-          driverIdx = (4 + lkOrder) % (eligibleDrivers.length || 1);
-        } else if (config.dayName === 'Rabu') {
-          const lkOrder = idx % 2;
-          driverIdx = lkOrder % (eligibleDrivers.length || 1);
-        } else if (config.dayName === 'Kamis') {
-          const lkOrder = idx % 3;
-          driverIdx = (2 + lkOrder) % (eligibleDrivers.length || 1);
-        } else if (config.dayName === 'Sabtu') {
-          const lkOrder = idx % 2;
-          driverIdx = (lkOrder === 0 ? 0 : 5) % (eligibleDrivers.length || 1);
-        }
-      } else {
-        driverIdx = (idx * 2 + 1) % (eligibleDrivers.length || 1);
-      }
-
-      const driver = eligibleDrivers[driverIdx] || drivers[0];
-
-      // Helper assignment with out-of-town & forbidden pairing checks
-      let eligibleHelpers = helpers;
-      if (config.isLuarKota && !options.isUrgent) {
-        eligibleHelpers = helpers.filter(h => h.allowOutofTown !== false);
-        if (eligibleHelpers.length === 0) eligibleHelpers = helpers;
-      }
-
-      // Exclude helpers forbidden to pair with this driver
-      const compatibleHelpers = eligibleHelpers.filter(h => {
-        const driverForbidden = driver.forbiddenPairCrewIds && driver.forbiddenPairCrewIds.includes(h.id);
-        const helperForbidden = h.forbiddenPairCrewIds && h.forbiddenPairCrewIds.includes(driver.id);
-        return !driverForbidden && !helperForbidden;
-      });
-
-      const activeHelpers = compatibleHelpers.length > 0 ? compatibleHelpers : eligibleHelpers;
-      const helperIdx = (driverIdx * 3 + 2) % (activeHelpers.length || 1);
-      const helper = activeHelpers[helperIdx] || helpers[0];
+      // Leave driver & helper empty by default on initialized schedules so crew claim slots in portal
+      const driver: Crew | undefined = undefined;
+      const helper: Crew | undefined = undefined;
 
       // Fleet Allocation by Cargo Weight
       const suitableFleet = existingFleets.find(f => {
@@ -366,8 +320,8 @@ export class ScheduleInitializerService {
         store: matchedStore,
         fleetId: suitableFleet ? suitableFleet.id : '',
         fleet: suitableFleet,
-        crewId: driver ? driver.id : '',
-        crewHelperId: helper ? helper.id : '',
+        crewId: '',
+        crewHelperId: '',
         crew: driver,
         crewHelper: helper,
         status: 'scheduled' as ShipmentStatus,
