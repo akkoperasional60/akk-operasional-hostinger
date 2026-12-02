@@ -67,7 +67,7 @@ function walk(dir: string) {
     if (ent.isDirectory()) walk(full);
     else if (sourceExt.has(path.extname(ent.name))) {
       const rel = path.relative(root, full);
-      if (rel === 'scripts/validate_hostinger_baseline.ts') continue;
+      if (rel.replace(/\\/g, '/') === 'scripts/validate_hostinger_baseline.ts') continue;
       const text = fs.readFileSync(full, 'utf8');
       for (const token of forbiddenText) if (text.includes(token)) failures.push(`${rel}: masih mengandung nilai legacy/credential terlarang (${token})`);
     }
