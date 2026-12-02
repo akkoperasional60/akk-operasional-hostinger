@@ -1496,6 +1496,7 @@ async function startServer() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
       `CREATE TABLE IF NOT EXISTS unpaid_invoices (
         id VARCHAR(128) NOT NULL PRIMARY KEY,
+        period_month VARCHAR(7) NOT NULL,
         upload_date DATE NOT NULL,
         nama_kota VARCHAR(120) NOT NULL DEFAULT '-',
         nama_pelanggan VARCHAR(200) NOT NULL,
@@ -1511,7 +1512,8 @@ async function startServer() {
         uploaded_by VARCHAR(150) NULL,
         created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        UNIQUE KEY uq_unpaid_upload_faktur (upload_date, no_faktur),
+        UNIQUE KEY uq_unpaid_period_faktur (period_month, no_faktur),
+        INDEX idx_unpaid_period_month (period_month),
         INDEX idx_unpaid_upload_date (upload_date),
         INDEX idx_unpaid_jatuh_tempo (jatuh_tempo),
         INDEX idx_unpaid_pelanggan (nama_pelanggan),
@@ -3446,7 +3448,32 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
   };
 
   setImmediate(() => {
-    void refreshSchedulesPayloadFromDb();
+    void (async () => {
+      const payload = await refreshSchedulesPayloadFromDb();
+      if (isDatabaseConfigured() && Array.isArray(payload?.schedules) && payload.schedules.length > 0) {
+        try {
+          const countRows = await mysqlQuery<any[]>('SELECT COUNT(*) AS cnt FROM delivery_schedules LIMIT 1');
+          const cnt = Number(countRows?.[0]?.cnt || 0);
+          if (cnt === 0) {
+            const { todayWib, tomorrowWib } = getTodayAndTomorrowWibServer();
+            const recent = payload.schedules
+              .filter((s: any) => s && typeof s === 'object' && s.id && !String(s.id).startsWith('batch-'))
+              .sort((a: any, b: any) => {
+                const da = resolveScheduleDateStr(a);
+                const db = resolveScheduleDateStr(b);
+                const aPri = da === todayWib || da === tomorrowWib ? 1 : 0;
+                const bPri = db === todayWib || db === tomorrowWib ? 1 : 0;
+                if (aPri !== bPri) return bPri - aPri;
+                return db.localeCompare(da);
+              })
+              .slice(0, 150);
+            for (const sch of recent) {
+              await upsertScheduleRow(sch).catch(() => {});
+            }
+          }
+        } catch {}
+      }
+    })();
   });
 
   app.post("/api/schedules/persist", requireScheduleWrite, express.json({ limit: '50mb' }), async (req, res) => {
@@ -6959,11 +6986,21 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       lastSchedulesDbSyncAt = Date.now();
       writePersistentAppState('schedules_payload', payload);
       setImmediate(() => {
+        const arrivalSql = actualArrival
+          ? toMysqlDateTime(actualArrival)
+          : status === 'delivered'
+            ? toMysqlDateTime(new Date())
+            : null;
         mysqlQuery("UPDATE app_state SET state_json = ?, updated_at = NOW() WHERE state_key = ?", [JSON.stringify(payload), 'schedules_payload']).catch(() => {});
         mysqlQuery(
           `UPDATE schedules SET status=COALESCE(?, status), notes=COALESCE(?, notes), actual_arrival=COALESCE(?, actual_arrival), updated_at=NOW()
            WHERE id=? OR tracking_number=?`,
-          [status || null, notes !== undefined ? notes : null, actualArrival ? toMysqlDateTime(actualArrival) : (status === 'delivered' ? toMysqlDateTime(new Date()) : null), scheduleId, trackingNumber || '']
+          [status || null, notes !== undefined ? notes : null, arrivalSql, scheduleId, trackingNumber || '']
+        ).catch(() => {});
+        mysqlQuery(
+          `UPDATE delivery_schedules SET trip_status=COALESCE(?, trip_status), actual_arrival=COALESCE(?, actual_arrival), updated_at=NOW()
+           WHERE schedule_id=? OR po_code=?`,
+          [status || null, arrivalSql, scheduleId, trackingNumber || '']
         ).catch(() => {});
       });
       return res.json({ success: true, source: 'hostinger_mysql', timestamp: payload.updatedAt });
@@ -7641,9 +7678,11 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
     const otherCost = Number(item.otherCost || 0);
     const totalCost = Number(item.totalCost ?? (partsCost + laborCost + otherCost));
     const serviceDate = toMysqlDateOnly(item.serviceDate) || new Date().toISOString().slice(0, 10);
+    const branchId = String(item.branchId || item.cabangId || 'cab-banyuwangi').trim() || 'cab-banyuwangi';
     const fullRecord = {
       ...item,
       id,
+      branchId,
       serviceDate,
       partsCost,
       laborCost,
@@ -7655,8 +7694,8 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
     try {
       await mysqlQuery(
         `INSERT INTO fleet_maintenance_costs
-          (id, fleet_id, plate_number, service_date, category, work_title, workshop_name, odometer_km, parts_cost, labor_cost, other_cost, total_cost, payment_status, payload_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (id, fleet_id, plate_number, service_date, category, work_title, workshop_name, odometer_km, parts_cost, labor_cost, other_cost, total_cost, payment_status, cabang_id, payload_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            fleet_id=VALUES(fleet_id),
            plate_number=VALUES(plate_number),
@@ -7670,6 +7709,7 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
            other_cost=VALUES(other_cost),
            total_cost=VALUES(total_cost),
            payment_status=VALUES(payment_status),
+           cabang_id=VALUES(cabang_id),
            payload_json=VALUES(payload_json)`,
         [
           id,
@@ -7685,6 +7725,7 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
           otherCost,
           totalCost,
           String(fullRecord.paymentStatus || 'Lunas'),
+          branchId,
           JSON.stringify(fullRecord)
         ]
       );
@@ -7694,7 +7735,10 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       return res.json({ success: true, data: fullRecord });
     } catch (err: any) {
       inMemoryMaintenanceCosts = [fullRecord, ...inMemoryMaintenanceCosts.filter((x) => x.id !== id)];
-      return res.status(500).json({ success: false, error: err?.message || 'Gagal menyimpan biaya servis ke MySQL' });
+      if (!isDatabaseConfigured()) {
+        return res.json({ success: true, data: fullRecord });
+      }
+      return res.status(500).json({ success: false, error: err?.message || 'Gagal menyimpan biaya servis' });
     }
   });
 
@@ -7706,11 +7750,12 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
     const otherCost = Number(item.otherCost || 0);
     const totalCost = Number(item.totalCost ?? (partsCost + laborCost + otherCost));
     const serviceDate = toMysqlDateOnly(item.serviceDate) || new Date().toISOString().slice(0, 10);
-    const fullRecord = { ...item, id, serviceDate, partsCost, laborCost, otherCost, totalCost };
+    const branchId = String(item.branchId || item.cabangId || 'cab-banyuwangi').trim() || 'cab-banyuwangi';
+    const fullRecord = { ...item, id, branchId, serviceDate, partsCost, laborCost, otherCost, totalCost };
     try {
       await mysqlQuery(
         `UPDATE fleet_maintenance_costs
-         SET fleet_id=?, plate_number=?, service_date=?, category=?, work_title=?, workshop_name=?, odometer_km=?, parts_cost=?, labor_cost=?, other_cost=?, total_cost=?, payment_status=?, payload_json=?
+         SET fleet_id=?, plate_number=?, service_date=?, category=?, work_title=?, workshop_name=?, odometer_km=?, parts_cost=?, labor_cost=?, other_cost=?, total_cost=?, payment_status=?, cabang_id=?, payload_json=?
          WHERE id=?`,
         [
           String(fullRecord.fleetId || ''),
@@ -7725,6 +7770,7 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
           otherCost,
           totalCost,
           String(fullRecord.paymentStatus || 'Lunas'),
+          branchId,
           JSON.stringify(fullRecord),
           id
         ]
@@ -7732,6 +7778,10 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       inMemoryMaintenanceCosts = inMemoryMaintenanceCosts.map((x) => (x.id === id ? fullRecord : x));
       return res.json({ success: true, data: fullRecord });
     } catch (err: any) {
+      inMemoryMaintenanceCosts = inMemoryMaintenanceCosts.map((x) => (x.id === id ? fullRecord : x));
+      if (!isDatabaseConfigured()) {
+        return res.json({ success: true, data: fullRecord });
+      }
       return res.status(500).json({ success: false, error: err?.message || 'Gagal memperbarui biaya servis' });
     }
   });
@@ -7743,7 +7793,557 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       inMemoryMaintenanceCosts = inMemoryMaintenanceCosts.filter((x) => x.id !== id);
       return res.json({ success: true });
     } catch (err: any) {
+      inMemoryMaintenanceCosts = inMemoryMaintenanceCosts.filter((x) => x.id !== id);
+      if (!isDatabaseConfigured()) {
+        return res.json({ success: true });
+      }
       return res.status(500).json({ success: false, error: err?.message || 'Gagal menghapus data biaya servis' });
+    }
+  });
+
+  app.get("/api/maintenance-efficiency", requireAuth, async (req, res) => {
+    const rawBranch = String(req.query?.branchId || req.query?.cabangId || 'all').trim();
+    const branchFilter = rawBranch && rawBranch.toUpperCase() !== 'ALL' ? rawBranch : 'all';
+    const rawMonth = String(req.query?.month || 'all').trim();
+    const monthFilter = /^\d{4}-\d{2}$/.test(rawMonth) ? rawMonth : 'all';
+    const startDateFilter = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query?.startDate || ''))
+      ? String(req.query?.startDate)
+      : '';
+    const endDateFilter = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query?.endDate || ''))
+      ? String(req.query?.endDate)
+      : '';
+
+    const CANONICAL_ORDER = ['N1', 'A3', 'N3', 'N4', 'N5', 'N20', 'N21', 'N22', 'N23', 'S5', 'DS4', 'DS5'];
+    const DEFAULT_FLEET_CATALOG = [
+      { id: 'flt-01', plateNumber: 'P 8125 VC', initialCode: 'N1 / NP1', vehicleType: 'Pick Up Box', year: 2004, branchId: 'cab-banyuwangi', driverName: 'Zainul Agustiar' },
+      { id: 'flt-02', plateNumber: 'P 8509 VQ', initialCode: 'A3 / NP3', vehicleType: 'Pick Up Box', year: 2021, branchId: 'cab-banyuwangi', driverName: 'Ach Taufiq' },
+      { id: 'flt-03', plateNumber: 'P 8848 U', initialCode: 'N3 / NS1', vehicleType: 'Engkel STD', year: 2008, branchId: 'cab-banyuwangi', driverName: 'Aldi Wahyu Pradana' },
+      { id: 'flt-04', plateNumber: 'P 9677 VB', initialCode: 'N4 / NS2', vehicleType: 'Engkel STD', year: 2005, branchId: 'cab-banyuwangi', driverName: 'Budiono' },
+      { id: 'flt-05', plateNumber: 'P 8801 UV', initialCode: 'N5 / NS3', vehicleType: 'Engkel STD', year: 2008, branchId: 'cab-banyuwangi', driverName: 'Faisol Arifin' },
+      { id: 'flt-06', plateNumber: 'P 8381 VE', initialCode: 'N20 / NL1', vehicleType: 'Engkel Long', year: 2013, branchId: 'cab-banyuwangi', driverName: 'Arif Bagus Muhammad Iqbal' },
+      { id: 'flt-07', plateNumber: 'P 8711 UW', initialCode: 'N21 / NL2', vehicleType: 'Engkel Long', year: 2014, branchId: 'cab-banyuwangi', driverName: 'Rudin Slamet' },
+      { id: 'flt-08', plateNumber: 'P 9281 VA', initialCode: 'N22 / DS1', vehicleType: 'Double STD', year: 2008, branchId: 'cab-banyuwangi', driverName: 'Supriyanto' },
+      { id: 'flt-09', plateNumber: 'P 8928 UR', initialCode: 'N23 / DS2', vehicleType: 'Double STD', year: 2020, branchId: 'cab-banyuwangi', driverName: 'Nanda Tegar Hadi Saputra' },
+      { id: 'flt-10', plateNumber: 'P 9194 SA', initialCode: 'S5 / DS3', vehicleType: 'Double STD', year: 2016, branchId: 'cab-banyuwangi', driverName: 'Suwarno' },
+      { id: 'flt-11', plateNumber: 'W 8229 US', initialCode: 'NMR / DS4', vehicleType: 'Double STD', year: 2024, branchId: 'cab-banyuwangi', driverName: '' },
+      { id: 'flt-12', plateNumber: 'W 8603 PG', initialCode: 'NMR / DS5', vehicleType: 'Double STD', year: 2024, branchId: 'cab-banyuwangi', driverName: '' },
+    ];
+
+    const normPlate = (v?: string | null) => String(v || '').replace(/\s+/g, '').toUpperCase();
+    const normTokens = (v?: string | null) =>
+      String(v || '')
+        .toUpperCase()
+        .split(/[\s/\-_(),]+/)
+        .map(t => t.trim())
+        .filter(t => t && !['NMR', 'NLR', 'ELF', 'CANTER', 'HINO', 'ISUZU', 'TRAGA', 'L300'].includes(t));
+
+    const resolveFleetBranch = (fleetId?: string, plate?: string, initialCode?: string, explicit?: string): string => {
+      if (explicit === 'cab-banyuwangi' || explicit === 'cab-sidoarjo') return explicit;
+      const cleanPlate = String(plate || '').trim().toUpperCase().replace(/\s+/g, ' ');
+      const compactPlate = cleanPlate.replace(/\s+/g, '');
+      const tokens = normTokens(initialCode);
+      const nusantaraTokens = new Set([
+        'NP1', 'NP3', 'NS1', 'NS2', 'NS3', 'NL1', 'NL2', 'DS1', 'DS2', 'DS3', 'DS4', 'DS5',
+        'N1', 'A3', 'N3', 'N4', 'N5', 'N20', 'N21', 'N22', 'N23', 'S5'
+      ]);
+      const sidoarjoTokens = new Set(['A1', 'A2', 'A4', 'A5', 'A6', 'S1', 'S2', 'S3', 'S4', 'SDA']);
+      const nusantaraWPlates = new Set(['W8229US', 'W8603PG']);
+      const hasNusantara = tokens.some(t => nusantaraTokens.has(t));
+      const hasSidoarjo = tokens.some(t => sidoarjoTokens.has(t));
+      if (hasSidoarjo && !hasNusantara) return 'cab-sidoarjo';
+      if (
+        compactPlate &&
+        !nusantaraWPlates.has(compactPlate) &&
+        !hasNusantara &&
+        (cleanPlate.startsWith('L ') || /^L\d/.test(compactPlate) || cleanPlate.startsWith('W ') || /^W\d/.test(compactPlate))
+      ) {
+        return 'cab-sidoarjo';
+      }
+      return 'cab-banyuwangi';
+    };
+
+    const getCanonicalOrderIdx = (fleet: { id?: string; plateNumber?: string; initialCode?: string }) => {
+      const tokens = normTokens(`${fleet.initialCode || ''} ${fleet.id || ''}`);
+      for (let i = 0; i < CANONICAL_ORDER.length; i++) {
+        if (tokens.includes(CANONICAL_ORDER[i])) return i;
+      }
+      const p = normPlate(fleet.plateNumber);
+      if (p.includes('8125')) return 0;
+      if (p.includes('8509')) return 1;
+      if (p.includes('8848')) return 2;
+      if (p.includes('9677')) return 3;
+      if (p.includes('8801')) return 4;
+      if (p.includes('8381')) return 5;
+      if (p.includes('8711')) return 6;
+      if (p.includes('9281')) return 7;
+      if (p.includes('8928')) return 8;
+      if (p.includes('9194')) return 9;
+      if (p.includes('8229')) return 10;
+      if (p.includes('8603')) return 11;
+      return 999;
+    };
+
+    const matchesDateFilter = (dateStr?: string | null): boolean => {
+      const iso = String(dateStr || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return monthFilter === 'all' && !startDateFilter && !endDateFilter;
+      if (monthFilter !== 'all' && !iso.startsWith(monthFilter)) return false;
+      if (startDateFilter && iso < startDateFilter) return false;
+      if (endDateFilter && iso > endDateFilter) return false;
+      return true;
+    };
+
+    try {
+      let fleetRows: any[] = [];
+      let crewRows: any[] = [];
+      let maintRows: any[] = [];
+      let fuelRows: any[] = [];
+      let scheduleRows: any[] = [];
+
+      if (isDatabaseConfigured()) {
+        const maintWhere: string[] = ["payment_status <> 'Dibatalkan'"];
+        const maintParams: any[] = [];
+        const fuelWhere: string[] = [];
+        const fuelParams: any[] = [];
+        const schedWhere: string[] = ["trip_status <> 'cancelled'"];
+        const schedParams: any[] = [];
+
+        if (monthFilter !== 'all') {
+          const monthStart = `${monthFilter}-01`;
+          const [y, m] = monthFilter.split('-').map(Number);
+          const lastDay = new Date(y, m, 0).getDate();
+          const monthEnd = `${monthFilter}-${String(lastDay).padStart(2, '0')}`;
+          maintWhere.push("service_date >= ? AND service_date <= ?");
+          maintParams.push(monthStart, monthEnd);
+          fuelWhere.push("COALESCE(log_date, DATE(logged_at)) >= ? AND COALESCE(log_date, DATE(logged_at)) <= ?");
+          fuelParams.push(monthStart, monthEnd);
+          schedWhere.push("schedule_date >= ? AND schedule_date <= ?");
+          schedParams.push(monthStart, monthEnd);
+        } else {
+          if (startDateFilter) {
+            maintWhere.push("service_date >= ?");
+            maintParams.push(startDateFilter);
+            fuelWhere.push("COALESCE(log_date, DATE(logged_at)) >= ?");
+            fuelParams.push(startDateFilter);
+            schedWhere.push("schedule_date >= ?");
+            schedParams.push(startDateFilter);
+          }
+          if (endDateFilter) {
+            maintWhere.push("service_date <= ?");
+            maintParams.push(endDateFilter);
+            fuelWhere.push("COALESCE(log_date, DATE(logged_at)) <= ?");
+            fuelParams.push(endDateFilter);
+            schedWhere.push("schedule_date <= ?");
+            schedParams.push(endDateFilter);
+          }
+        }
+
+        const [fRes, cRes, mRes, flRes, dsRes] = await Promise.all([
+          mysqlQuery<any[]>("SELECT id, plate_number, vehicle_type, status, odometer_km, year, payload_json FROM fleets").catch(() => []),
+          mysqlQuery<any[]>("SELECT id, name, role, current_fleet_id, payload_json FROM crews").catch(() => []),
+          mysqlQuery<any[]>(
+            `SELECT id, fleet_id, plate_number, service_date, parts_cost, labor_cost, other_cost, total_cost, payment_status, cabang_id, payload_json
+             FROM fleet_maintenance_costs
+             WHERE ${maintWhere.join(' AND ')}`,
+            maintParams
+          ).catch(() => []),
+          mysqlQuery<any[]>(
+            `SELECT id, fleet_id, driver_name, fuel_liters, cost_rupiah, odometer_km, log_date, cabang_id, logged_at, payload_json
+             FROM fuel_logs
+             ${fuelWhere.length ? `WHERE ${fuelWhere.join(' AND ')}` : ''}`,
+            fuelParams
+          ).catch(() => []),
+          mysqlQuery<any[]>(
+            `SELECT schedule_id, cabang_id, schedule_date, driver_id, driver_name, fleet_id, fleet_code_snapshot, plate_number_snapshot, km_awal, km_akhir, trip_status
+             FROM delivery_schedules
+             WHERE ${schedWhere.join(' AND ')}
+             ORDER BY schedule_date ASC`,
+            schedParams
+          ).catch(() => [])
+        ]);
+
+        fleetRows = Array.isArray(fRes) ? fRes : [];
+        crewRows = Array.isArray(cRes) ? cRes : [];
+        maintRows = Array.isArray(mRes) ? mRes : [];
+        fuelRows = Array.isArray(flRes) ? flRes : [];
+        scheduleRows = Array.isArray(dsRes) ? dsRes : [];
+      }
+
+      // Normalize fleets (DB + canonical defaults)
+      const fleetMap = new Map<string, any>();
+      const addFleetCandidate = (f: any) => {
+        const plate = String(f.plateNumber || f.plate_number || '').trim().toUpperCase();
+        if (!plate || isPhantomFltPlate(plate)) return;
+        const cleanP = normPlate(plate);
+        const existing = Array.from(fleetMap.values()).find(x => normPlate(x.plateNumber) === cleanP || x.id === f.id);
+        const branchId = resolveFleetBranch(f.id, plate, f.initialCode, f.branchId);
+        if (existing) {
+          fleetMap.set(existing.id, {
+            ...existing,
+            initialCode: existing.initialCode || f.initialCode,
+            vehicleType: existing.vehicleType || f.vehicleType || f.vehicle_type || 'Engkel STD',
+            year: Number(existing.year || f.year || 0),
+            odometerKm: Number(existing.odometerKm || f.odometerKm || f.odometer_km || 0),
+            branchId: existing.branchId || branchId,
+            driverName: existing.driverName || f.driverName || ''
+          });
+          return;
+        }
+        fleetMap.set(f.id, {
+          id: String(f.id),
+          plateNumber: plate,
+          initialCode: String(f.initialCode || ''),
+          vehicleType: String(f.vehicleType || f.vehicle_type || 'Engkel STD'),
+          year: Number(f.year || 0),
+          odometerKm: Number(f.odometerKm || f.odometer_km || 0),
+          branchId,
+          driverName: String(f.driverName || '')
+        });
+      };
+
+      fleetRows.forEach(r => {
+        const extra = parseJsonColumn(r.payload_json) || {};
+        addFleetCandidate({
+          ...extra,
+          id: r.id,
+          plateNumber: r.plate_number,
+          vehicleType: r.vehicle_type,
+          odometerKm: Number(r.odometer_km || extra.odometerKm || 0),
+          year: Number(r.year || extra.year || 0)
+        });
+      });
+      Object.values(inMemoryFleetsFallback || {}).forEach(f => addFleetCandidate(f));
+      DEFAULT_FLEET_CATALOG.forEach(f => addFleetCandidate(f));
+
+      // Attach primary driver from crews if available
+      const crewByFleet = new Map<string, string>();
+      crewRows.forEach(c => {
+        const extra = parseJsonColumn(c.payload_json) || {};
+        const fleetId = String(c.current_fleet_id || extra.currentFleetId || '').trim();
+        const role = String(c.role || extra.role || '');
+        if (fleetId && /driver/i.test(role) && !crewByFleet.has(fleetId)) {
+          crewByFleet.set(fleetId, String(c.name || '').trim());
+        }
+      });
+
+      const allFleets = Array.from(fleetMap.values()).map(f => ({
+        ...f,
+        driverName: crewByFleet.get(f.id) || f.driverName || ''
+      }));
+
+      // Helper to resolve which canonical fleet a record belongs to
+      const matchFleetId = (fleetId?: string, plate?: string, code?: string): string | null => {
+        if (fleetId && fleetMap.has(String(fleetId))) return String(fleetId);
+        const targetPlate = normPlate(plate);
+        if (targetPlate) {
+          const byPlate = allFleets.find(f => normPlate(f.plateNumber) === targetPlate);
+          if (byPlate) return byPlate.id;
+        }
+        const targetTokens = normTokens(code);
+        if (targetTokens.length > 0) {
+          const byCode = allFleets.find(f => {
+            const fTokens = normTokens(f.initialCode);
+            return targetTokens.some(t => fTokens.includes(t));
+          });
+          if (byCode) return byCode.id;
+        }
+        return null;
+      };
+
+      // Normalize Maintenance records
+      const normalizedMaint = (maintRows.length > 0 ? maintRows : inMemoryMaintenanceCosts)
+        .map((r: any) => {
+          const extra = r.payload_json ? parseJsonColumn(r.payload_json) || {} : r;
+          const srvDate = r.service_date instanceof Date
+            ? r.service_date.toISOString().slice(0, 10)
+            : String(r.service_date || r.serviceDate || extra.serviceDate || '').slice(0, 10);
+          return {
+            id: String(r.id),
+            fleetId: String(r.fleet_id || r.fleetId || ''),
+            plateNumber: String(r.plate_number || r.plateNumber || extra.plateNumber || ''),
+            initialCode: String(extra.initialCode || r.initialCode || ''),
+            serviceDate: srvDate,
+            partsCost: Number(r.parts_cost ?? r.partsCost ?? 0),
+            laborCost: Number(r.labor_cost ?? r.laborCost ?? 0),
+            otherCost: Number(r.other_cost ?? r.otherCost ?? 0),
+            totalCost: Number(r.total_cost ?? r.totalCost ?? 0),
+            paymentStatus: String(r.payment_status || r.paymentStatus || 'Lunas')
+          };
+        })
+        .filter(r => r.paymentStatus !== 'Dibatalkan' && matchesDateFilter(r.serviceDate));
+
+      // Normalize Fuel records
+      const fallbackFuel = inMemoryFuelLogs.length > 0
+        ? inMemoryFuelLogs
+        : (Array.isArray(readPersistentAppState('fuel_logs_v1')) ? readPersistentAppState('fuel_logs_v1') : []);
+      const normalizedFuel = (fuelRows.length > 0 ? fuelRows : fallbackFuel)
+        .map((r: any) => {
+          const extra = r.payload_json ? parseJsonColumn(r.payload_json) || {} : r;
+          const logIso = r.log_date instanceof Date
+            ? r.log_date.toISOString().slice(0, 10)
+            : String(r.log_date || extra.date || r.date || (r.logged_at instanceof Date ? r.logged_at.toISOString() : r.logged_at || '')).slice(0, 10);
+          return {
+            id: String(r.id),
+            fleetId: String(r.fleet_id || r.fleetId || ''),
+            plateNumber: String(extra.plateNumber || r.plateNumber || ''),
+            initialCode: String(extra.initialCode || r.initialCode || ''),
+            driverName: String(r.driver_name || r.driverName || ''),
+            date: logIso,
+            liters: Number(r.fuel_liters ?? r.liters ?? 0),
+            totalCost: Number(r.cost_rupiah ?? r.totalCost ?? 0),
+            startOdometerKm: Number(extra.startOdometerKm ?? r.startOdometerKm ?? 0),
+            endOdometerKm: Number(extra.endOdometerKm ?? r.endOdometerKm ?? r.odometer_km ?? 0),
+            distanceKm: Number(extra.distanceKm ?? r.distanceKm ?? 0)
+          };
+        })
+        .filter((r: any) => matchesDateFilter(r.date));
+
+      // Normalize Delivery Schedules (merge delivery_schedules table + schedules_payload state)
+      const persistedPayload = inMemorySchedulesPayload || readPersistentAppState('schedules_payload');
+      const persistedSchedules = Array.isArray(persistedPayload?.schedules) ? persistedPayload.schedules : [];
+      const scheduleMap = new Map<string, any>();
+
+      scheduleRows.forEach((r: any) => {
+        const sDate = r.schedule_date instanceof Date
+          ? r.schedule_date.toISOString().slice(0, 10)
+          : String(r.schedule_date || '').slice(0, 10);
+        scheduleMap.set(String(r.schedule_id), {
+          scheduleId: String(r.schedule_id),
+          date: sDate,
+          fleetId: String(r.fleet_id || ''),
+          plateNumber: String(r.plate_number_snapshot || ''),
+          initialCode: String(r.fleet_code_snapshot || ''),
+          driverName: String(r.driver_name || ''),
+          kmStart: Number(r.km_awal || 0) || 0,
+          kmEnd: Number(r.km_akhir || 0) || 0,
+          status: String(r.trip_status || 'scheduled')
+        });
+      });
+
+      persistedSchedules.forEach((s: any) => {
+        if (!s || !s.id || s.status === 'cancelled') return;
+        const sDate = String(s.deliveryDate || s.departureDate || s.createdAt || '').slice(0, 10);
+        const existing = scheduleMap.get(String(s.id));
+        const kmStart = Number(s.crewOdometerStart || existing?.kmStart || 0) || 0;
+        const kmEnd = Number(s.crewOdometerEnd || existing?.kmEnd || 0) || 0;
+        scheduleMap.set(String(s.id), {
+          scheduleId: String(s.id),
+          date: existing?.date || sDate,
+          fleetId: String(s.fleetId || existing?.fleetId || ''),
+          plateNumber: String(s.fleet?.plateNumber || existing?.plateNumber || ''),
+          initialCode: String(s.fleet?.initialCode || s.armada || existing?.initialCode || ''),
+          driverName: String(s.portalCrew?.name || s.crew?.name || existing?.driverName || ''),
+          kmStart,
+          kmEnd,
+          status: String(s.status || existing?.status || 'scheduled')
+        });
+      });
+
+      const normalizedSchedules = Array.from(scheduleMap.values())
+        .filter(s => s.status !== 'cancelled' && matchesDateFilter(s.date))
+        .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+
+      // Collect available months for filter dropdown
+      const monthsSet = new Set<string>();
+      const currentWibMonth = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date()).slice(0, 7);
+      monthsSet.add(currentWibMonth);
+      [...normalizedMaint, ...normalizedFuel].forEach((x: any) => {
+        const d = String(x.serviceDate || x.date || '');
+        if (/^\d{4}-\d{2}/.test(d)) monthsSet.add(d.slice(0, 7));
+      });
+      normalizedSchedules.forEach((s: any) => {
+        if (/^\d{4}-\d{2}/.test(String(s.date || ''))) monthsSet.add(String(s.date).slice(0, 7));
+      });
+
+      // Aggregate per fleet
+      const accMap = new Map<string, {
+        partsCost: number;
+        laborCost: number;
+        otherCost: number;
+        fuelLiters: number;
+        fuelCost: number;
+        serviceCount: number;
+        fuelLogCount: number;
+        tripCount: number;
+        minKmStart: number;
+        maxKmEnd: number;
+        tripDistanceSum: number;
+        fuelDistanceSum: number;
+        fuelMinStart: number;
+        fuelMaxEnd: number;
+        recentDriver: string;
+      }>();
+
+      allFleets.forEach(f => {
+        accMap.set(f.id, {
+          partsCost: 0,
+          laborCost: 0,
+          otherCost: 0,
+          fuelLiters: 0,
+          fuelCost: 0,
+          serviceCount: 0,
+          fuelLogCount: 0,
+          tripCount: 0,
+          minKmStart: 0,
+          maxKmEnd: 0,
+          tripDistanceSum: 0,
+          fuelDistanceSum: 0,
+          fuelMinStart: 0,
+          fuelMaxEnd: 0,
+          recentDriver: ''
+        });
+      });
+
+      normalizedMaint.forEach(m => {
+        const fid = matchFleetId(m.fleetId, m.plateNumber, m.initialCode);
+        if (!fid || !accMap.has(fid)) return;
+        const acc = accMap.get(fid)!;
+        acc.partsCost += Number(m.partsCost || 0);
+        acc.laborCost += Number(m.laborCost || 0);
+        acc.otherCost += Number(m.otherCost || 0);
+        acc.serviceCount += 1;
+      });
+
+      normalizedFuel.forEach((fl: any) => {
+        const fid = matchFleetId(fl.fleetId, fl.plateNumber, fl.initialCode);
+        if (!fid || !accMap.has(fid)) return;
+        const acc = accMap.get(fid)!;
+        acc.fuelLiters += Number(fl.liters || 0);
+        acc.fuelCost += Number(fl.totalCost || 0);
+        acc.fuelLogCount += 1;
+        if (fl.driverName) acc.recentDriver = fl.driverName;
+        if (fl.startOdometerKm > 0 && (acc.fuelMinStart === 0 || fl.startOdometerKm < acc.fuelMinStart)) {
+          acc.fuelMinStart = fl.startOdometerKm;
+        }
+        if (fl.endOdometerKm > acc.fuelMaxEnd) {
+          acc.fuelMaxEnd = fl.endOdometerKm;
+        }
+        const dist = fl.distanceKm > 0
+          ? fl.distanceKm
+          : (fl.endOdometerKm > fl.startOdometerKm && fl.startOdometerKm > 0 ? fl.endOdometerKm - fl.startOdometerKm : 0);
+        if (dist > 0 && dist <= 2500) {
+          acc.fuelDistanceSum += dist;
+        }
+      });
+
+      normalizedSchedules.forEach(sch => {
+        const fid = matchFleetId(sch.fleetId, sch.plateNumber, sch.initialCode);
+        if (!fid || !accMap.has(fid)) return;
+        const acc = accMap.get(fid)!;
+        if (sch.driverName) acc.recentDriver = sch.driverName;
+        if (sch.kmStart > 0) {
+          if (acc.minKmStart === 0 || sch.kmStart < acc.minKmStart) {
+            acc.minKmStart = sch.kmStart;
+          }
+        }
+        if (sch.kmEnd > 0) {
+          if (sch.kmEnd > acc.maxKmEnd) {
+            acc.maxKmEnd = sch.kmEnd;
+          }
+        }
+        if (sch.kmStart > 0 && sch.kmEnd > sch.kmStart) {
+          const tripDist = sch.kmEnd - sch.kmStart;
+          if (tripDist > 0 && tripDist <= 1500) {
+            acc.tripDistanceSum += tripDist;
+            acc.tripCount += 1;
+          }
+        }
+      });
+
+      const units = allFleets
+        .filter(f => branchFilter === 'all' || f.branchId === branchFilter)
+        .sort((a, b) => {
+          const idxA = getCanonicalOrderIdx(a);
+          const idxB = getCanonicalOrderIdx(b);
+          if (idxA !== idxB) return idxA - idxB;
+          return String(a.initialCode || a.plateNumber).localeCompare(String(b.initialCode || b.plateNumber));
+        })
+        .map(f => {
+          const acc = accMap.get(f.id)!;
+          const kmStart = acc.minKmStart > 0 ? acc.minKmStart : acc.fuelMinStart;
+          const kmEnd = acc.maxKmEnd > 0 ? acc.maxKmEnd : acc.fuelMaxEnd;
+          const odometerSpan = kmStart > 0 && kmEnd > kmStart ? kmEnd - kmStart : 0;
+          const totalKm = odometerSpan > 0
+            ? odometerSpan
+            : (acc.tripDistanceSum > 0 ? acc.tripDistanceSum : acc.fuelDistanceSum);
+          const partsCost = Math.round(acc.partsCost);
+          const laborCost = Math.round(acc.laborCost);
+          const otherCost = Math.round(acc.otherCost);
+          const fuelLiters = Number(acc.fuelLiters.toFixed(2));
+          const fuelCost = Math.round(acc.fuelCost);
+          const totalServiceCost = partsCost + laborCost + otherCost;
+          const totalOperationalCost = totalServiceCost + fuelCost;
+          const efficiencyBaseCost = partsCost + laborCost + fuelCost;
+          const efficiencyRpPerKm = totalKm > 0
+            ? Number((efficiencyBaseCost / totalKm).toFixed(2))
+            : 0;
+
+          return {
+            fleetId: f.id,
+            initialCode: f.initialCode || f.plateNumber,
+            plateNumber: f.plateNumber,
+            vehicleType: f.vehicleType,
+            year: Number(f.year || 0),
+            branchId: f.branchId,
+            driverName: f.driverName || acc.recentDriver || '-',
+            partsCost,
+            laborCost,
+            otherCost,
+            totalServiceCost,
+            fuelLiters,
+            fuelCost,
+            totalOperationalCost,
+            kmStart,
+            kmEnd,
+            totalKm,
+            efficiencyRpPerKm,
+            serviceCount: acc.serviceCount,
+            fuelLogCount: acc.fuelLogCount,
+            tripCount: acc.tripCount
+          };
+        });
+
+      const summary = units.reduce(
+        (tot, u) => ({
+          totalPartsCost: tot.totalPartsCost + u.partsCost,
+          totalLaborCost: tot.totalLaborCost + u.laborCost,
+          totalOtherCost: tot.totalOtherCost + u.otherCost,
+          totalServiceCost: tot.totalServiceCost + u.totalServiceCost,
+          totalFuelLiters: Number((tot.totalFuelLiters + u.fuelLiters).toFixed(2)),
+          totalFuelCost: tot.totalFuelCost + u.fuelCost,
+          totalOperationalCost: tot.totalOperationalCost + u.totalOperationalCost,
+          totalKm: tot.totalKm + u.totalKm,
+          avgEfficiencyRpPerKm: 0
+        }),
+        {
+          totalPartsCost: 0,
+          totalLaborCost: 0,
+          totalOtherCost: 0,
+          totalServiceCost: 0,
+          totalFuelLiters: 0,
+          totalFuelCost: 0,
+          totalOperationalCost: 0,
+          totalKm: 0,
+          avgEfficiencyRpPerKm: 0
+        }
+      );
+      const totalEffBase = summary.totalPartsCost + summary.totalLaborCost + summary.totalFuelCost;
+      summary.avgEfficiencyRpPerKm = summary.totalKm > 0
+        ? Number((totalEffBase / summary.totalKm).toFixed(2))
+        : 0;
+
+      return res.json({
+        success: true,
+        branchId: branchFilter,
+        month: monthFilter,
+        availableMonths: Array.from(monthsSet).sort((a, b) => b.localeCompare(a)),
+        summary,
+        units
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: err?.message || 'Gagal menghitung rekap biaya servis dan efisiensi armada'
+      });
     }
   });
 
@@ -14926,6 +15526,7 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
       await mysqlQuery(`
         CREATE TABLE IF NOT EXISTS unpaid_invoices (
           id VARCHAR(128) NOT NULL PRIMARY KEY,
+          period_month VARCHAR(7) NOT NULL,
           upload_date DATE NOT NULL,
           nama_kota VARCHAR(120) NOT NULL DEFAULT '-',
           nama_pelanggan VARCHAR(200) NOT NULL,
@@ -14941,13 +15542,59 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
           uploaded_by VARCHAR(150) NULL,
           created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
           updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-          UNIQUE KEY uq_unpaid_upload_faktur (upload_date, no_faktur),
+          UNIQUE KEY uq_unpaid_period_faktur (period_month, no_faktur),
+          INDEX idx_unpaid_period_month (period_month),
           INDEX idx_unpaid_upload_date (upload_date),
           INDEX idx_unpaid_jatuh_tempo (jatuh_tempo),
           INDEX idx_unpaid_pelanggan (nama_pelanggan),
           INDEX idx_unpaid_kota_penjual (nama_kota, nama_penjual)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
+      // Safe migration for existing unpaid_invoices table created before period_month
+      try {
+        const pmCols = await mysqlQuery<any[]>("SHOW COLUMNS FROM unpaid_invoices LIKE 'period_month'");
+        if (!Array.isArray(pmCols) || pmCols.length === 0) {
+          await mysqlQuery(
+            "ALTER TABLE unpaid_invoices ADD COLUMN period_month VARCHAR(7) NOT NULL DEFAULT '' AFTER id"
+          );
+          await mysqlQuery(
+            "UPDATE unpaid_invoices SET period_month = DATE_FORMAT(upload_date, '%Y-%m') WHERE period_month = '' OR period_month IS NULL"
+          );
+        } else {
+          await mysqlQuery(
+            "UPDATE unpaid_invoices SET period_month = DATE_FORMAT(upload_date, '%Y-%m') WHERE period_month = '' OR period_month IS NULL"
+          );
+        }
+      } catch {}
+      try {
+        const oldIdx = await mysqlQuery<any[]>(
+          "SHOW INDEX FROM unpaid_invoices WHERE Key_name = 'uq_unpaid_upload_faktur'"
+        );
+        if (Array.isArray(oldIdx) && oldIdx.length > 0) {
+          await mysqlQuery("ALTER TABLE unpaid_invoices DROP INDEX uq_unpaid_upload_faktur");
+        }
+      } catch {}
+      try {
+        const newIdx = await mysqlQuery<any[]>(
+          "SHOW INDEX FROM unpaid_invoices WHERE Key_name = 'uq_unpaid_period_faktur'"
+        );
+        if (!Array.isArray(newIdx) || newIdx.length === 0) {
+          await mysqlQuery(
+            "ALTER TABLE unpaid_invoices ADD UNIQUE KEY uq_unpaid_period_faktur (period_month, no_faktur)"
+          );
+        }
+      } catch {}
+      try {
+        const pmIdx = await mysqlQuery<any[]>(
+          "SHOW INDEX FROM unpaid_invoices WHERE Key_name = 'idx_unpaid_period_month'"
+        );
+        if (!Array.isArray(pmIdx) || pmIdx.length === 0) {
+          await mysqlQuery(
+            "ALTER TABLE unpaid_invoices ADD INDEX idx_unpaid_period_month (period_month)"
+          );
+        }
+      } catch {}
+
       await mysqlQuery(`
         CREATE TABLE IF NOT EXISTS overdue_receivables (
           id VARCHAR(128) NOT NULL PRIMARY KEY,
@@ -14993,6 +15640,12 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
     }
   };
 
+  const toCleanPeriodMonth = (val: any): string | null => {
+    const str = String(val || '').trim().slice(0, 7);
+    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(str)) return str;
+    return null;
+  };
+
   const toCleanIsoDateOrNull = (val: any): string | null => {
     if (!val) return null;
     if (val instanceof Date) {
@@ -15010,6 +15663,50 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
     const prefix = str.match(/^(\d{4}-\d{2}-\d{2})[T\s]/);
     if (prefix) return prefix[1];
     return null;
+  };
+
+  const toCleanIsoDateTimeOrNull = (val: any): string | null => {
+    if (!val) return null;
+    if (val instanceof Date) {
+      return isNaN(val.getTime()) ? null : val.toISOString();
+    }
+    const d = new Date(val);
+    return isNaN(d.getTime()) ? null : d.toISOString();
+  };
+
+  const buildUploadHistorySummary = (rows: any[], amountField: 'terutang' | 'totalFaktur') => {
+    const map = new Map<
+      string,
+      {
+        periodMonth: string;
+        invoiceCount: number;
+        totalNominal: number;
+        lastUploadedAt: string | null;
+        uploadedBy: string | null;
+      }
+    >();
+    for (const r of rows) {
+      const pm = toCleanPeriodMonth(r.periodMonth);
+      if (!pm) continue;
+      const cur = map.get(pm) || {
+        periodMonth: pm,
+        invoiceCount: 0,
+        totalNominal: 0,
+        lastUploadedAt: null,
+        uploadedBy: null
+      };
+      cur.invoiceCount += 1;
+      cur.totalNominal += Number(r[amountField] || 0);
+      const ts = r.updatedAt || r.createdAt || null;
+      if (ts && (!cur.lastUploadedAt || String(ts) > cur.lastUploadedAt)) {
+        cur.lastUploadedAt = String(ts);
+        cur.uploadedBy = r.uploadedBy || cur.uploadedBy;
+      } else if (!cur.uploadedBy && r.uploadedBy) {
+        cur.uploadedBy = r.uploadedBy;
+      }
+      map.set(pm, cur);
+    }
+    return Array.from(map.values()).sort((a, b) => b.periodMonth.localeCompare(a.periodMonth));
   };
 
   const diffDaysBetweenIso = (laterIso: string | null, earlierIso: string | null): number => {
@@ -15065,6 +15762,7 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
   app.get('/api/finance/unpaid-invoices', requireFinanceReadAccess, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
+      const periodMonth = String(req.query?.periodMonth || '').trim().slice(0, 7);
       const uploadDate = toCleanIsoDateOrNull(req.query?.uploadDate);
       const dateMode = String(req.query?.dateMode || 'upload_date').trim();
       const targetDate = toCleanIsoDateOrNull(req.query?.date);
@@ -15077,37 +15775,52 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
 
       if (await ensureFinanceReceivablesTables()) {
         const dbRows = await mysqlQuery<any[]>(
-          `SELECT id, upload_date, nama_kota, nama_pelanggan, no_faktur, tgl_faktur, jatuh_tempo,
+          `SELECT id, period_month, upload_date, nama_kota, nama_pelanggan, no_faktur, tgl_faktur, jatuh_tempo,
                   nilai_faktur, jumlah_retur, terutang, limit_pelanggan, keterangan, nama_penjual,
                   uploaded_by, created_at, updated_at
            FROM unpaid_invoices
-           ORDER BY upload_date DESC, nama_kota ASC, nama_pelanggan ASC, jatuh_tempo ASC`
+           ORDER BY period_month DESC, nama_kota ASC, nama_pelanggan ASC, jatuh_tempo ASC`
         );
-        rows = (Array.isArray(dbRows) ? dbRows : []).map(r => ({
-          id: String(r.id),
-          uploadDate: toCleanIsoDateOrNull(r.upload_date) || getTodayWibDateServer(),
-          namaKota: String(r.nama_kota || '-'),
-          namaPelanggan: String(r.nama_pelanggan || '-'),
-          noFaktur: String(r.no_faktur || '-'),
-          tglFaktur: toCleanIsoDateOrNull(r.tgl_faktur),
-          jatuhTempo: toCleanIsoDateOrNull(r.jatuh_tempo),
-          nilaiFaktur: Number(r.nilai_faktur || 0),
-          jumlahRetur: Number(r.jumlah_retur || 0),
-          terutang: Number(r.terutang || 0),
-          limitPelanggan: Number(r.limit_pelanggan || 0),
-          keterangan: String(r.keterangan || ''),
-          namaPenjual: String(r.nama_penjual || '-'),
-          uploadedBy: r.uploaded_by ? String(r.uploaded_by) : null
-        }));
+        rows = (Array.isArray(dbRows) ? dbRows : []).map(r => {
+          const uDate = toCleanIsoDateOrNull(r.upload_date) || getTodayWibDateServer();
+          const pMonth = toCleanPeriodMonth(r.period_month) || uDate.slice(0, 7);
+          return {
+            id: String(r.id),
+            periodMonth: pMonth,
+            uploadDate: uDate,
+            namaKota: String(r.nama_kota || '-'),
+            namaPelanggan: String(r.nama_pelanggan || '-'),
+            noFaktur: String(r.no_faktur || '-'),
+            tglFaktur: toCleanIsoDateOrNull(r.tgl_faktur),
+            jatuhTempo: toCleanIsoDateOrNull(r.jatuh_tempo),
+            nilaiFaktur: Number(r.nilai_faktur || 0),
+            jumlahRetur: Number(r.jumlah_retur || 0),
+            terutang: Number(r.terutang || 0),
+            limitPelanggan: Number(r.limit_pelanggan || 0),
+            keterangan: String(r.keterangan || ''),
+            namaPenjual: String(r.nama_penjual || '-'),
+            uploadedBy: r.uploaded_by ? String(r.uploaded_by) : null,
+            createdAt: toCleanIsoDateTimeOrNull(r.created_at),
+            updatedAt: toCleanIsoDateTimeOrNull(r.updated_at)
+          };
+        });
       } else {
-        rows = [...inMemoryUnpaidInvoices];
+        rows = inMemoryUnpaidInvoices.map(r => ({
+          ...r,
+          periodMonth: toCleanPeriodMonth(r.periodMonth) || String(r.uploadDate || getTodayWibDateServer()).slice(0, 7)
+        }));
       }
 
       availableUploadDates = Array.from(new Set(rows.map(r => r.uploadDate).filter(Boolean))).sort((a, b) =>
         b.localeCompare(a)
       );
+      const availablePeriods = Array.from(new Set(rows.map(r => r.periodMonth).filter(Boolean))).sort((a, b) =>
+        b.localeCompare(a)
+      );
+      const uploadHistory = buildUploadHistorySummary(rows, 'terutang');
 
       const filtered = rows.filter(r => {
+        if (periodMonth && periodMonth !== 'all' && r.periodMonth !== periodMonth) return false;
         if (uploadDate && r.uploadDate !== uploadDate) return false;
         if (targetDate) {
           if (dateMode === 'jatuh_tempo' && r.jatuhTempo !== targetDate) return false;
@@ -15125,7 +15838,9 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
       return res.json({
         success: true,
         invoices: filtered,
+        availablePeriods,
         availableUploadDates,
+        uploadHistory,
         totalCount: filtered.length
       });
     } catch (err: any) {
@@ -15138,13 +15853,22 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
 
   app.post('/api/finance/unpaid-invoices/import', requireFinanceWriteAccess, express.json({ limit: '20mb' }), async (req: any, res) => {
     try {
-      const uploadDate = toCleanIsoDateOrNull(req.body?.uploadDate);
-      if (!uploadDate) {
-        return res.status(400).json({ success: false, error: 'Tanggal rekap/upload (YYYY-MM-DD) wajib diisi.' });
+      const periodMonth =
+        toCleanPeriodMonth(req.body?.periodMonth) ||
+        toCleanPeriodMonth(String(req.body?.uploadDate || '').slice(0, 7));
+      if (!periodMonth) {
+        return res.status(400).json({
+          success: false,
+          error: 'Periode Bulan Data (YYYY-MM) wajib dipilih.'
+        });
       }
+      const uploadDate = toCleanIsoDateOrNull(req.body?.uploadDate) || getTodayWibDateServer();
       const mode = String(req.body?.mode || 'append').trim().toLowerCase();
       if (mode !== 'append' && mode !== 'replace') {
-        return res.status(400).json({ success: false, error: 'Mode upload harus Tambah Data atau Timpa Data.' });
+        return res.status(400).json({
+          success: false,
+          error: 'Mode impor harus Tambahkan Data atau Ganti Data Bulan Ini.'
+        });
       }
       const rawRows = Array.isArray(req.body?.rows) ? req.body.rows : [];
       if (rawRows.length === 0) {
@@ -15155,6 +15879,7 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
       }
 
       const uploadedBy = String(req.authUser?.full_name || req.authUser?.email || 'Tim Keuangan').trim().slice(0, 150);
+      const nowIso = new Date().toISOString();
       const dedupByInvoice = new Map<string, any>();
 
       for (let i = 0; i < rawRows.length; i++) {
@@ -15164,10 +15889,11 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
         const namaPelanggan = String(item.namaPelanggan || item.nama_pelanggan || '').trim().slice(0, 200);
         if (!noFaktur || !namaPelanggan) continue;
 
-        const safeId = `up-${uploadDate.replace(/-/g, '')}-${noFaktur.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48)}-${i}`
+        const safeId = `up-${periodMonth.replace(/-/g, '')}-${noFaktur.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48)}-${i}`
           .slice(0, 128);
         dedupByInvoice.set(noFaktur, {
           id: safeId,
+          periodMonth,
           uploadDate,
           namaKota: String(item.namaKota || item.nama_kota || '-').trim().slice(0, 120) || '-',
           namaPelanggan,
@@ -15180,7 +15906,9 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
           limitPelanggan: Number(Number(item.limitPelanggan ?? item.limit_pelanggan ?? 0).toFixed(2)) || 0,
           keterangan: String(item.keterangan || '').trim().slice(0, 1000),
           namaPenjual: String(item.namaPenjual || item.nama_penjual || '-').trim().slice(0, 150) || '-',
-          uploadedBy
+          uploadedBy,
+          createdAt: nowIso,
+          updatedAt: nowIso
         });
       }
 
@@ -15194,16 +15922,17 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
 
       if (await ensureFinanceReceivablesTables()) {
         if (mode === 'replace') {
-          await mysqlQuery(`DELETE FROM unpaid_invoices WHERE upload_date = ?`, [uploadDate]);
+          await mysqlQuery(`DELETE FROM unpaid_invoices WHERE period_month = ?`, [periodMonth]);
         }
         const chunkSize = 150;
         for (let offset = 0; offset < cleanRows.length; offset += chunkSize) {
           const chunk = cleanRows.slice(offset, offset + chunkSize);
-          const placeholders = chunk.map(() => `(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).join(', ');
+          const placeholders = chunk.map(() => `(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).join(', ');
           const params: any[] = [];
           for (const r of chunk) {
             params.push(
               r.id,
+              r.periodMonth,
               r.uploadDate,
               r.namaKota,
               r.namaPelanggan,
@@ -15221,10 +15950,11 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
           }
           await mysqlQuery(
             `INSERT INTO unpaid_invoices
-              (id, upload_date, nama_kota, nama_pelanggan, no_faktur, tgl_faktur, jatuh_tempo,
+              (id, period_month, upload_date, nama_kota, nama_pelanggan, no_faktur, tgl_faktur, jatuh_tempo,
                nilai_faktur, jumlah_retur, terutang, limit_pelanggan, keterangan, nama_penjual, uploaded_by)
              VALUES ${placeholders}
              ON DUPLICATE KEY UPDATE
+               upload_date = VALUES(upload_date),
                nama_kota = VALUES(nama_kota),
                nama_pelanggan = VALUES(nama_pelanggan),
                tgl_faktur = VALUES(tgl_faktur),
@@ -15241,12 +15971,17 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
         }
       } else {
         if (mode === 'replace') {
-          inMemoryUnpaidInvoices = inMemoryUnpaidInvoices.filter(r => r.uploadDate !== uploadDate);
+          inMemoryUnpaidInvoices = inMemoryUnpaidInvoices.filter(
+            r => (r.periodMonth || String(r.uploadDate || '').slice(0, 7)) !== periodMonth
+          );
         }
-        const incomingKeys = new Set(cleanRows.map(r => `${r.uploadDate}::${r.noFaktur}`));
+        const incomingKeys = new Set(cleanRows.map(r => `${r.periodMonth}::${r.noFaktur}`));
         inMemoryUnpaidInvoices = [
           ...cleanRows,
-          ...inMemoryUnpaidInvoices.filter(r => !incomingKeys.has(`${r.uploadDate}::${r.noFaktur}`))
+          ...inMemoryUnpaidInvoices.filter(r => {
+            const pm = r.periodMonth || String(r.uploadDate || '').slice(0, 7);
+            return !incomingKeys.has(`${pm}::${r.noFaktur}`);
+          })
         ];
         writePersistentAppState('finance_unpaid_invoices_v1', inMemoryUnpaidInvoices);
       }
@@ -15254,6 +15989,7 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
       return res.json({
         success: true,
         importedCount: cleanRows.length,
+        periodMonth,
         uploadDate,
         mode
       });
@@ -15283,19 +16019,33 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
 
   app.delete('/api/finance/unpaid-invoices', requireFinanceWriteAccess, async (req, res) => {
     try {
+      const periodMonth = toCleanPeriodMonth(req.query?.periodMonth);
       const uploadDate = toCleanIsoDateOrNull(req.query?.uploadDate);
-      if (!uploadDate) {
-        return res.status(400).json({ success: false, error: 'Parameter uploadDate wajib diisi.' });
+      if (!periodMonth && !uploadDate) {
+        return res.status(400).json({
+          success: false,
+          error: 'Parameter periodMonth (YYYY-MM) wajib diisi.'
+        });
       }
       if (await ensureFinanceReceivablesTables()) {
-        await mysqlQuery(`DELETE FROM unpaid_invoices WHERE upload_date = ?`, [uploadDate]);
+        if (periodMonth) {
+          await mysqlQuery(`DELETE FROM unpaid_invoices WHERE period_month = ?`, [periodMonth]);
+        } else if (uploadDate) {
+          await mysqlQuery(`DELETE FROM unpaid_invoices WHERE upload_date = ?`, [uploadDate]);
+        }
       } else {
-        inMemoryUnpaidInvoices = inMemoryUnpaidInvoices.filter(r => r.uploadDate !== uploadDate);
+        inMemoryUnpaidInvoices = inMemoryUnpaidInvoices.filter(r => {
+          if (periodMonth) {
+            const pm = r.periodMonth || String(r.uploadDate || '').slice(0, 7);
+            return pm !== periodMonth;
+          }
+          return r.uploadDate !== uploadDate;
+        });
         writePersistentAppState('finance_unpaid_invoices_v1', inMemoryUnpaidInvoices);
       }
-      return res.json({ success: true, uploadDate });
+      return res.json({ success: true, periodMonth, uploadDate });
     } catch (err: any) {
-      return res.status(500).json({ success: false, error: err?.message || 'Gagal menghapus data rekap tanggal.' });
+      return res.status(500).json({ success: false, error: err?.message || 'Gagal menghapus data periode.' });
     }
   });
 
@@ -15314,9 +16064,9 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
         const dbRows = await mysqlQuery<any[]>(
           `SELECT id, period_date, period_month, nama_pelanggan, no_faktur, tgl_faktur,
                   net_days, net_category, jatuh_tempo, total_faktur, jumlah_pembayaran,
-                  tgl_terima_payment, umur_jt_hari, status_faktur, uploaded_by
+                  tgl_terima_payment, umur_jt_hari, status_faktur, uploaded_by, created_at, updated_at
            FROM overdue_receivables
-           ORDER BY period_date DESC, nama_pelanggan ASC, jatuh_tempo ASC`
+           ORDER BY period_month DESC, nama_pelanggan ASC, jatuh_tempo ASC`
         );
         rows = (Array.isArray(dbRows) ? dbRows : []).map(r => ({
           id: String(r.id),
@@ -15333,7 +16083,9 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
           tglTerimaPayment: toCleanIsoDateOrNull(r.tgl_terima_payment),
           umurJtHari: Number(r.umur_jt_hari || 0),
           statusFaktur: String(r.status_faktur || 'SESUAI'),
-          uploadedBy: r.uploaded_by ? String(r.uploaded_by) : null
+          uploadedBy: r.uploaded_by ? String(r.uploaded_by) : null,
+          createdAt: toCleanIsoDateTimeOrNull(r.created_at),
+          updatedAt: toCleanIsoDateTimeOrNull(r.updated_at)
         }));
       } else {
         rows = [...inMemoryOverdueReceivables];
@@ -15342,6 +16094,7 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
       const availablePeriods = Array.from(new Set(rows.map(r => r.periodMonth).filter(Boolean))).sort((a, b) =>
         b.localeCompare(a)
       );
+      const uploadHistory = buildUploadHistorySummary(rows, 'totalFaktur');
 
       const filtered = rows.filter(r => {
         if (periodMonth && periodMonth !== 'all' && r.periodMonth !== periodMonth) return false;
@@ -15359,6 +16112,7 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
         success: true,
         records: filtered,
         availablePeriods,
+        uploadHistory,
         totalCount: filtered.length
       });
     } catch (err: any) {
@@ -15371,14 +16125,22 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
 
   app.post('/api/finance/overdue-receivables/import', requireFinanceWriteAccess, express.json({ limit: '20mb' }), async (req: any, res) => {
     try {
-      const periodDate = toCleanIsoDateOrNull(req.body?.periodDate);
-      if (!periodDate) {
-        return res.status(400).json({ success: false, error: 'Tanggal periode/bulan (YYYY-MM-DD) wajib diisi.' });
+      const periodMonth =
+        toCleanPeriodMonth(req.body?.periodMonth) ||
+        toCleanPeriodMonth(String(req.body?.periodDate || '').slice(0, 7));
+      if (!periodMonth) {
+        return res.status(400).json({
+          success: false,
+          error: 'Periode Bulan Data (YYYY-MM) wajib dipilih.'
+        });
       }
-      const periodMonth = periodDate.slice(0, 7);
+      const periodDate = toCleanIsoDateOrNull(req.body?.periodDate) || getTodayWibDateServer();
       const mode = String(req.body?.mode || 'append').trim().toLowerCase();
       if (mode !== 'append' && mode !== 'replace') {
-        return res.status(400).json({ success: false, error: 'Mode upload harus Tambah Data atau Timpa Data.' });
+        return res.status(400).json({
+          success: false,
+          error: 'Mode impor harus Tambahkan Data atau Ganti Data Bulan Ini.'
+        });
       }
       const rawRows = Array.isArray(req.body?.rows) ? req.body.rows : [];
       if (rawRows.length === 0) {
@@ -15390,6 +16152,7 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
 
       const todayWib = getTodayWibDateServer();
       const uploadedBy = String(req.authUser?.full_name || req.authUser?.email || 'Tim Keuangan').trim().slice(0, 150);
+      const nowIso = new Date().toISOString();
       const dedupByInvoice = new Map<string, any>();
 
       for (let i = 0; i < rawRows.length; i++) {
@@ -15437,7 +16200,9 @@ app.get('/api/marketing-invoice-validations', async (req, res) => {
           tglTerimaPayment,
           umurJtHari,
           statusFaktur,
-          uploadedBy
+          uploadedBy,
+          createdAt: nowIso,
+          updatedAt: nowIso
         });
       }
 

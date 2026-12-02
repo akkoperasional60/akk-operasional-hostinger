@@ -1366,12 +1366,12 @@ export const SparePartManagement: React.FC<SparePartManagementProps> = ({
       {/* MODAL 1: CATAT PENGGANTIAN KOMPONEN RUTIN ARMADA          */}
       {/* ========================================================= */}
       {isLogUsageOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-xl p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="shrink-0 flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-white">
               <div className="flex items-center gap-2">
-                <Wrench className="w-5 h-5 text-blue-600" />
-                <h3 className="text-base font-bold text-slate-900">Ganti Sparepart &amp; Komponen Rutin</h3>
+                <Wrench className="w-4 h-4 text-blue-600" />
+                <h3 className="text-sm font-bold text-slate-900">Ganti Sparepart &amp; Komponen Rutin</h3>
               </div>
               <button
                 type="button"
@@ -1385,7 +1385,8 @@ export const SparePartManagement: React.FC<SparePartManagementProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSubmitUsage} className="space-y-3.5 text-xs">
+            <form onSubmit={handleSubmitUsage} className="flex flex-col flex-1 min-h-0 overflow-hidden text-xs">
+              <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3.5">
               {/* Pilih Armada */}
               <div className="relative">
                 <label className="text-slate-700 block mb-1 font-semibold">Armada Kendaraan</label>
@@ -1839,14 +1840,15 @@ export const SparePartManagement: React.FC<SparePartManagementProps> = ({
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              </div>
+              <div className="shrink-0 flex justify-end gap-2.5 px-5 py-3 border-t border-slate-200 bg-slate-50">
                 <button
                   type="button"
                   onClick={() => {
                     setIsLogUsageOpen(false);
                     setOpenDropdown(null);
                   }}
-                  className="px-4 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-semibold cursor-pointer"
+                  className="px-4 py-2 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 font-semibold cursor-pointer"
                 >
                   Batal
                 </button>
@@ -1867,12 +1869,12 @@ export const SparePartManagement: React.FC<SparePartManagementProps> = ({
       {/* MODAL 2: TAMBAH MASTER SPAREPART BARU                     */}
       {/* ========================================================= */}
       {isAddPartOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="shrink-0 flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-white">
               <div className="flex items-center gap-2">
-                <Package className="w-5 h-5 text-blue-600" />
-                <h3 className="text-base font-bold text-slate-900">Tambah Master Sparepart Baru</h3>
+                <Package className="w-4 h-4 text-blue-600" />
+                <h3 className="text-sm font-bold text-slate-900">Tambah Master Sparepart Baru</h3>
               </div>
               <button
                 type="button"
@@ -1886,7 +1888,8 @@ export const SparePartManagement: React.FC<SparePartManagementProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleCreatePart} className="space-y-3.5 text-xs">
+            <form onSubmit={handleCreatePart} className="flex flex-col flex-1 min-h-0 overflow-hidden text-xs">
+              <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3.5">
               <div>
                 <label className="text-slate-700 block mb-1 font-semibold">Nama Sparepart / Komponen</label>
                 <input
@@ -2062,14 +2065,15 @@ export const SparePartManagement: React.FC<SparePartManagementProps> = ({
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              </div>
+              <div className="shrink-0 flex justify-end gap-2.5 px-5 py-3 border-t border-slate-200 bg-slate-50">
                 <button
                   type="button"
                   onClick={() => {
                     setIsAddPartOpen(false);
                     setOpenDropdown(null);
                   }}
-                  className="px-4 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-semibold cursor-pointer"
+                  className="px-4 py-2 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 font-semibold cursor-pointer"
                 >
                   Batal
                 </button>
@@ -2176,12 +2180,12 @@ export const SparePartManagement: React.FC<SparePartManagementProps> = ({
       {/* MODAL 4: EDIT MASTER SPAREPART                            */}
       {/* ========================================================= */}
       {isEditPartOpen && editingPart && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="shrink-0 flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-white">
               <div className="flex items-center gap-2">
-                <Edit3 className="w-5 h-5 text-blue-600" />
-                <h3 className="text-base font-bold text-slate-900">Edit Master Sparepart</h3>
+                <Edit3 className="w-4 h-4 text-blue-600" />
+                <h3 className="text-sm font-bold text-slate-900">Edit Master Sparepart</h3>
               </div>
               <button
                 type="button"
@@ -2199,8 +2203,9 @@ export const SparePartManagement: React.FC<SparePartManagementProps> = ({
                 setIsEditPartOpen(false);
                 setEditingPart(null);
               }}
-              className="space-y-3.5 text-xs"
+              className="flex flex-col flex-1 min-h-0 overflow-hidden text-xs"
             >
+              <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3.5">
               <div>
                 <label className="text-slate-700 block mb-1 font-semibold">Nama Sparepart</label>
                 <input
@@ -2329,11 +2334,12 @@ export const SparePartManagement: React.FC<SparePartManagementProps> = ({
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              </div>
+              <div className="shrink-0 flex justify-end gap-2.5 px-5 py-3 border-t border-slate-200 bg-slate-50">
                 <button
                   type="button"
                   onClick={() => setIsEditPartOpen(false)}
-                  className="px-4 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-semibold cursor-pointer"
+                  className="px-4 py-2 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 font-semibold cursor-pointer"
                 >
                   Batal
                 </button>

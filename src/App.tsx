@@ -17,7 +17,7 @@ import { Clock, ChevronDown, Bell, Lock, User, KeyRound, X, CheckCircle2, Mail, 
 import { useToast } from './context/ToastContext';
 import { canAccess, getFirstAccessibleTabForUser, getUserRoleDisplayTitle } from './utils/rbac';
 import { useRoleAccess } from './hooks/useRoleAccess';
-import { getTabPath, normalizePathname, resolveTabFromUrl } from './utils/navigationRoutes';
+import { getTabPath, isLogisticsIsolatedRole, isLogisticsIsolatedTab, normalizePathname, resolveTabFromUrl } from './utils/navigationRoutes';
 import { ReadOnlyModuleBoundary } from './components/ReadOnlyModuleBoundary';
 import {
   loadExecutiveDashboard,
@@ -34,7 +34,7 @@ import {
   loadSalesAdminHub,
   loadFinanceValidasiFormKirimTab,
   loadFakturBelumLunasPage,
-  loadPiutangMacetPage,
+  loadUmurPiutangPelangganPage,
   loadSalesKpi,
   loadPurchasingStockAnalysis,
   loadMuatReturValidationTab,
@@ -76,7 +76,7 @@ const SupabaseSqlArchitecture = lazyWithRetry(loadSupabaseSqlArchitecture);
 const SalesAdminHub = lazyWithRetry(loadSalesAdminHub);
 const FinanceValidasiFormKirimTab = lazyWithRetry(loadFinanceValidasiFormKirimTab);
 const FakturBelumLunasPage = lazyWithRetry(loadFakturBelumLunasPage);
-const PiutangMacetPage = lazyWithRetry(loadPiutangMacetPage);
+const UmurPiutangPelangganPage = lazyWithRetry(loadUmurPiutangPelangganPage);
 const SalesKpi = lazyWithRetry(loadSalesKpi);
 const PurchasingStockAnalysis = lazyWithRetry(loadPurchasingStockAnalysis);
 const MuatReturValidationTab = lazyWithRetry(loadMuatReturValidationTab);
@@ -587,12 +587,11 @@ export default function App() {
 
   useEffect(() => {
     if (isAuthChecking || !isAuthenticated || !import.meta.env.PROD) return;
-    const basePriorityTabs: NavTab[] = [
-      'sales_form_kirim',
-      'finance_validasi_form_kirim',
-      'schedules'
-    ];
-    if (isDriver(currentUser)) {
+    const isolatedLogistics = isLogisticsIsolatedRole(currentUser.role) || isLogisticsIsolatedTab(currentTab);
+    const basePriorityTabs: NavTab[] = isolatedLogistics
+      ? ['driver_portal', 'schedules', 'driver_reports', 'portal_validation', 'km_recap']
+      : ['sales_form_kirim', 'finance_validasi_form_kirim', 'schedules'];
+    if (!isolatedLogistics && isDriver(currentUser)) {
       basePriorityTabs.unshift('driver_portal');
     }
 
@@ -646,8 +645,15 @@ export default function App() {
       void import('./services/databaseBarangService').then(({ databaseBarangService }) =>
         databaseBarangService.ensureHydrated()
       );
+    } else if (
+      isAuthenticated &&
+      !isAuthChecking &&
+      currentTab !== 'driver_portal' &&
+      isLogisticsIsolatedTab(currentTab)
+    ) {
+      void logisticsStore.hydrateDriverPortalOnly(false, true);
     }
-  }, [currentTab]);
+  }, [currentTab, isAuthenticated, isAuthChecking]);
 
   useEffect(() => {
     if (isAuthChecking || !isAuthenticated) return;
@@ -725,7 +731,7 @@ export default function App() {
       case 'finance_validasi_form_kirim': return 'Finance & Tax: Validasi Form Kirim';
       case 'finance_billing_app': return 'Finance & Tax: Aplikasi Penagihan Pelanggan';
       case 'finance_unpaid_invoices': return 'Keuangan: Faktur Belum Lunas';
-      case 'finance_overdue_receivables': return 'Keuangan: Piutang Macet';
+      case 'finance_overdue_receivables': return 'Keuangan: Umur Piutang Pelanggan';
       case 'warehouse_dashboard': return 'WMS: Ringkasan & Control Tower Gudang';
       case 'warehouse_inventory': return 'WMS: Master SKU & Stok Bin Gudang';
       case 'warehouse_inbound': return 'WMS: Inbound (Receiving & Putaway)';
@@ -1236,7 +1242,7 @@ export default function App() {
             <FakturBelumLunasPage />
           )}
           {currentTab === 'finance_overdue_receivables' && (
-            <PiutangMacetPage />
+            <UmurPiutangPelangganPage />
           )}
           {(currentTab === 'finance_billing_app' || currentTab === 'marketing_billing_app') && (
             <DepartmentDashboard

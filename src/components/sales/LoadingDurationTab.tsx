@@ -922,18 +922,18 @@ export const LoadingDurationTab: React.FC<LoadingDurationTabProps> = ({
 
       {/* Modal Input / Edit Sesi Muat Armada (Kalender Tanggal Muat & Kru Terintegrasi Kru Pengiriman & Kernet) */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 mb-4">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
-                  <Truck className="w-5 h-5" />
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white dark:bg-slate-900 rounded-xl max-w-xl w-full border border-slate-200 dark:border-slate-800 max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="shrink-0 flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-indigo-950/60 text-blue-600 dark:text-indigo-400 border border-blue-200 dark:border-indigo-900 flex items-center justify-center shrink-0">
+                  <Truck className="w-4 h-4" />
                 </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
                     {editingRecordId ? 'Edit Sesi Muat Armada' : 'Input Sesi Muat Armada Baru'}
                   </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                     Tersinkronisasi dengan Jadwal &amp; Penugasan, Armada, serta Kru Pengiriman &amp; Kernet
                   </p>
                 </div>
@@ -945,13 +945,14 @@ export const LoadingDurationTab: React.FC<LoadingDurationTabProps> = ({
                   setEditingRecordId(null);
                   setOpenModalDropdown(null);
                 }}
-                className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-white rounded-lg cursor-pointer"
+                className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-white rounded-lg cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveFleetSession} className="space-y-4 text-xs">
+            <form onSubmit={handleSaveFleetSession} className="flex flex-col flex-1 min-h-0 overflow-hidden text-xs">
+              <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3.5">
               {/* Row 1: Kalender Tanggal Muat & Nama Area Kirim */}
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
                 {/* Kalender Tanggal Muat (5 cols) */}
@@ -1309,7 +1310,8 @@ export const LoadingDurationTab: React.FC<LoadingDurationTabProps> = ({
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+              </div>
+              <div className="shrink-0 flex justify-end gap-2.5 px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900">
                 <button
                   type="button"
                   onClick={() => {
@@ -1317,13 +1319,13 @@ export const LoadingDurationTab: React.FC<LoadingDurationTabProps> = ({
                     setEditingRecordId(null);
                     setOpenModalDropdown(null);
                   }}
-                  className="px-4 py-2 text-slate-600 dark:text-slate-400 font-bold rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  className="px-4 py-2 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 dark:text-slate-300 dark:bg-slate-800 dark:border-slate-700 font-semibold rounded-lg cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white font-bold rounded-xl shadow-xs cursor-pointer"
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg cursor-pointer"
                 >
                   {editingRecordId ? 'Simpan Perubahan' : 'Simpan Sesi Muat'}
                 </button>

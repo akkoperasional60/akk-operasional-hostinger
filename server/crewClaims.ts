@@ -169,6 +169,7 @@ function branchAllowed(
   const hasStatePerBranch = Boolean(branchStateUserPerms && typeof branchStateUserPerms === 'object' && Object.keys(branchStateUserPerms).length > 0);
   const perBranch = hasActorPerBranch ? rawPerBranch : (hasStatePerBranch ? branchStateUserPerms : null);
   const isCrewRole = ALLOWED_CREW_ROLES.has(String(actor?.role || ''));
+  const isLogisticsSupervisor = String(actor?.role || '').toLowerCase() === 'spv_logistik';
 
   if (perBranch) {
     const entry = perBranch[branchId];
@@ -176,12 +177,18 @@ function branchAllowed(
       if (!entry.enabled) return false;
       if (entry.allAccess) return true;
       const logistics = entry.modules?.logistics ?? permissions.modules?.logistics;
-      if (!logistics) return isCrewRole;
+      if (!logistics) return isCrewRole || isLogisticsSupervisor;
       if (!logistics.enabled) return false;
       const dp = logistics.subMenus?.driver_portal;
       const pd = logistics.subMenus?.portal_driver;
       const levels = [dp, pd];
       if (levels.includes('full_access') || (!write && levels.includes('read_only'))) return true;
+      if (!write && isLogisticsSupervisor) {
+        const supKeys = ['schedules', 'driver_reports', 'portal_validation', 'km_recap'];
+        if (supKeys.some(k => ['full_access', 'read_only'].includes(String(logistics.subMenus?.[k] || '')))) {
+          return true;
+        }
+      }
       if (isCrewRole && dp !== 'none' && pd !== 'none') return true;
       return false;
     }
@@ -432,14 +439,26 @@ function rowToPortalSchedule(row: any): any {
         ? `${row.schedule_date.getFullYear()}-${String(row.schedule_date.getMonth() + 1).padStart(2, '0')}-${String(row.schedule_date.getDate()).padStart(2, '0')}`
         : formatWibDateIso(row.schedule_date);
   const branchId = clean(row.cabang_id) || 'cab-banyuwangi';
+  const resolvedDriverName = clean(row.driver_name) || clean(row.user_driver_name) || '';
+  const resolvedHelperName = clean(row.helper_name) || clean(row.user_helper_name) || '';
   const driverObj = row.driver_id
-    ? { id: clean(row.driver_id), name: clean(row.driver_name) || 'Driver' }
+    ? {
+        id: clean(row.driver_id),
+        name: resolvedDriverName || 'Driver',
+        ...(clean(row.user_driver_phone) ? { phone: clean(row.user_driver_phone) } : {})
+      }
     : undefined;
   const helperObj = row.helper_id
-    ? { id: clean(row.helper_id), name: clean(row.helper_name) || 'Helper' }
+    ? {
+        id: clean(row.helper_id),
+        name: resolvedHelperName || 'Helper',
+        ...(clean(row.user_helper_phone) ? { phone: clean(row.user_helper_phone) } : {})
+      }
     : undefined;
   const fleetCode = clean(row.fleet_code_snapshot);
-  const plate = clean(row.plate_number_snapshot);
+  const plate = clean(row.plate_number_snapshot) || clean(row.fleet_plate_number);
+  const vehicleType = clean(row.fleet_vehicle_type);
+  const fleetStatus = clean(row.fleet_status);
   const depIso = row.actual_departure ? new Date(row.actual_departure).toISOString() : undefined;
   const arrIso = row.actual_arrival ? new Date(row.actual_arrival).toISOString() : undefined;
 
@@ -450,9 +469,9 @@ function rowToPortalSchedule(row: any): any {
     cabang_id: branchId,
     schedule_date: scheduleDate,
     driver_id: clean(row.driver_id) || null,
-    driver_name: clean(row.driver_name) || null,
+    driver_name: resolvedDriverName || null,
     helper_id: clean(row.helper_id) || null,
-    helper_name: clean(row.helper_name) || null,
+    helper_name: resolvedHelperName || null,
     fleet_id: clean(row.fleet_id) || null,
     fleet_code_snapshot: fleetCode || null,
     plate_number_snapshot: plate || null,
@@ -479,6 +498,8 @@ function rowToPortalSchedule(row: any): any {
             id: clean(row.fleet_id) || undefined,
             initialCode: fleetCode || undefined,
             plateNumber: plate || undefined,
+            vehicleType: vehicleType || undefined,
+            status: fleetStatus || undefined,
             branchId
           }
         : undefined,
@@ -667,11 +688,12 @@ function validateAndNormalizeDepartureForm(raw: unknown, trip: any, actor: any, 
 export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): void {
   const readBranchStateUserPerms = async (userId: string): Promise<Record<string, any> | null> => {
     if (!userId) return null;
+    let conn: any = null;
     try {
       let state: any = null;
       if (isDatabaseConfigured()) {
-        const pool = getDbPool();
-        const [rows] = await pool.execute('SELECT state_json FROM app_state WHERE state_key=? LIMIT 1', ['branch_state_payload']);
+        conn = await getDbPool().getConnection();
+        const [rows] = await conn.execute('SELECT state_json FROM app_state WHERE state_key=? LIMIT 1', ['branch_state_payload']);
         state = jsonValue((rows as any[])[0]?.state_json);
       } else if (isPreviewRuntime) {
         state = readLocalAppState('branch_state_payload');
@@ -680,7 +702,9 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
       if (map && typeof map === 'object' && map[userId] && typeof map[userId] === 'object') {
         return map[userId];
       }
-    } catch {}
+    } catch {} finally {
+      if (conn) conn.release();
+    }
     return null;
   };
 
@@ -809,19 +833,22 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
   });
 
   /**
-   * Optimized Driver Portal Endpoint (< 1s load):
-   * - Filters directly on indexed `delivery_schedules` (schedule_date, cabang_id, driver_id, helper_id)
-   * - Zero Base64 images/signatures in list response (returns only metadata + has_photo flag)
-   * - Enforces active branch & crew access control server-side
+   * Isolated Driver Portal Endpoint (< 500ms load):
+   * - Queries ONLY `delivery_schedules` lightly joined with `fleets` and `users`
+   * - Filtered strictly to today & tomorrow WIB (Asia/Jakarta) or active trips (`in_transit`/`picked_up`)
+   * - Zero writes inside GET; zero Base64 blobs in list response (only `has_photo` flag)
+   * - Enforces active branch & crew access control server-side and always releases DB connection
    */
   app.get('/api/driver-portal/shipments', opts.requireAuth, async (req: any, res: any) => {
     const actor = req.authUser;
     if (!actor || actor.status !== 'approved') {
       return res.status(403).json({ success: false, error: 'Akun yang disetujui diperlukan.' });
     }
+    const actorRole = String(actor.role || '');
     if (
-      !ALLOWED_CREW_ROLES.has(String(actor.role)) &&
-      actor.role !== 'super_admin' &&
+      !ALLOWED_CREW_ROLES.has(actorRole) &&
+      actorRole !== 'super_admin' &&
+      actorRole !== 'spv_logistik' &&
       !['cab-sidoarjo', 'cab-banyuwangi'].some(branch => branchAllowed(actor, branch, false))
     ) {
       return res.status(403).json({ success: false, error: 'Akses Portal Driver tidak tersedia.' });
@@ -829,13 +856,15 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
     if (!isDatabaseConfigured() && !isPreviewRuntime) {
       return res.status(503).json({ success: false, error: 'Database belum siap.' });
     }
+
+    let conn: any = null;
     try {
       const actorBranchStatePerms = await readBranchStateUserPerms(clean(actor.id));
       const allowedBranches = (['cab-banyuwangi', 'cab-sidoarjo'] as const).filter(b =>
         branchAllowed(actor, b, false, actorBranchStatePerms)
       );
       if (allowedBranches.length === 0) {
-        return res.json({ success: true, shipments: [], schedules: [], reports: [], activeDates: [] });
+        return res.json({ success: true, shipments: [], schedules: [], activeDates: [] });
       }
 
       const { todayWib, tomorrowWib } = getTodayAndTomorrowWib();
@@ -844,13 +873,6 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
         ? [requestedDate]
         : [todayWib, tomorrowWib];
       const includeHistory = clean(req.query?.includeHistory) === '1';
-
-      const payload = await readSchedulesPayload().catch(() => ({ schedules: [] }));
-      const payloadSchedules = Array.isArray(payload?.schedules) ? payload.schedules : [];
-      const payloadById = new Map<string, any>();
-      for (const s of payloadSchedules) {
-        if (s?.id) payloadById.set(clean(s.id), s);
-      }
 
       const isCompletedTripStatus = (stRaw: unknown, actualArr?: unknown): boolean => {
         if (actualArr) return true;
@@ -864,160 +886,80 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
       };
 
       let portalSchedules: any[] = [];
-      let usedIndexedTable = false;
 
       if (isDatabaseConfigured()) {
-        const pool = getDbPool();
-        try {
-          const branchPlaceholders = allowedBranches.map(() => '?').join(',');
-          const datePlaceholders = targetDates.map(() => '?').join(',');
-          const actorIdent = ident(actor.id);
-          const actorNameLower = clean(actor.full_name || actor.fullName).toLocaleLowerCase('id-ID');
+        conn = await getDbPool().getConnection();
+        const branchPlaceholders = allowedBranches.map(() => '?').join(',');
+        const datePlaceholders = targetDates.map(() => '?').join(',');
+        const actorIdent = ident(actor.id);
+        const actorNameLower = clean(actor.full_name || actor.fullName).toLocaleLowerCase('id-ID');
 
-          // Reconcile active/today/tomorrow schedules from schedules_payload into delivery_schedules
-          // so newly published admin schedules (e.g. tomorrow's date) are never missing even if async sync lagged.
-          const candidatePayloads = payloadSchedules.filter((s: any) => {
-            if (!s?.id || String(s.id).startsWith('batch-')) return false;
-            const b = scheduleBranch(s);
-            if (!b || !allowedBranches.includes(b as any)) return false;
-            const day = tripDayKey(s);
-            return targetDates.includes(day) || (!isCompletedTripStatus(s.status, s.actualArrival) && isInProgressStatus(s.status));
-          });
+        let sql = `
+          SELECT
+            ds.schedule_id, ds.po_code, ds.cabang_id,
+            DATE_FORMAT(ds.schedule_date, '%Y-%m-%d') AS schedule_date,
+            ds.driver_id, ds.driver_name, ds.helper_id, ds.helper_name,
+            ds.fleet_id, ds.fleet_code_snapshot, ds.plate_number_snapshot,
+            ds.area_tujuan, ds.target_depart_time, ds.km_awal, ds.km_akhir,
+            ds.trip_status, ds.actual_departure, ds.actual_arrival,
+            ds.inspection_done, ds.waybill_validated, ds.has_photo,
+            fl.plate_number AS fleet_plate_number,
+            fl.vehicle_type AS fleet_vehicle_type,
+            fl.status AS fleet_status,
+            ud.full_name AS user_driver_name,
+            ud.phone AS user_driver_phone,
+            uh.full_name AS user_helper_name,
+            uh.phone AS user_helper_phone
+          FROM delivery_schedules ds
+          LEFT JOIN fleets fl ON fl.id = ds.fleet_id
+          LEFT JOIN users ud ON (ud.id = ds.driver_id OR CONCAT('crw-', ud.id) = ds.driver_id)
+          LEFT JOIN users uh ON (uh.id = ds.helper_id OR CONCAT('crw-', uh.id) = ds.helper_id)
+          WHERE ds.cabang_id IN (${branchPlaceholders})
+        `;
+        const params: any[] = [...allowedBranches];
 
-          const [existingCheckRows] = await pool.execute(
-            `SELECT schedule_id, DATE_FORMAT(schedule_date, '%Y-%m-%d') AS schedule_date, trip_status, driver_id, helper_id, fleet_id, cabang_id
-             FROM delivery_schedules
-             WHERE cabang_id IN (${branchPlaceholders}) AND DATE(schedule_date) IN (${datePlaceholders})`,
-            [...allowedBranches, ...targetDates]
-          );
-          const existingById = new Map<string, any>(
-            (existingCheckRows as any[]).map(r => [clean(r.schedule_id), r])
-          );
-
-          for (const s of candidatePayloads) {
-            const sid = clean(s.id);
-            const exRow = existingById.get(sid);
-            const sDay = tripDayKey(s);
-            const sStatus = clean(s.status || 'scheduled') || 'scheduled';
-            const sDriver = getPortalSlotMember(s, 'driver')?.id || null;
-            const sHelper = getPortalSlotMember(s, 'helper')?.id || null;
-            const sFleet = clean(s.fleetId || s.fleet?.id) || null;
-            const sBranch = scheduleBranch(s) || 'cab-banyuwangi';
-            if (
-              !exRow ||
-              clean(exRow.schedule_date) !== sDay ||
-              clean(exRow.trip_status) !== sStatus ||
-              clean(exRow.driver_id) !== clean(sDriver) ||
-              clean(exRow.helper_id) !== clean(sHelper) ||
-              clean(exRow.fleet_id) !== clean(sFleet) ||
-              clean(exRow.cabang_id) !== sBranch
-            ) {
-              await syncDeliveryScheduleRow(pool, s);
-            }
-          }
-
-          let sql = `
-            SELECT
-              schedule_id, po_code, cabang_id,
-              DATE_FORMAT(schedule_date, '%Y-%m-%d') AS schedule_date,
-              driver_id, driver_name, helper_id, helper_name,
-              fleet_id, fleet_code_snapshot, plate_number_snapshot,
-              area_tujuan, target_depart_time, km_awal, km_akhir,
-              trip_status, actual_departure, actual_arrival,
-              inspection_done, waybill_validated, has_photo
-            FROM delivery_schedules
-            WHERE cabang_id IN (${branchPlaceholders})
-          `;
-          const params: any[] = [...allowedBranches];
-
-          if (includeHistory) {
-            const earliest = addDaysWib(todayWib, -95);
-            sql += ` AND (
-              DATE(schedule_date) IN (${datePlaceholders})
-              OR DATE(schedule_date) >= ?
-              OR LOWER(COALESCE(trip_status, 'scheduled')) IN ('in_transit', 'picked_up', 'berangkat', 'dalam perjalanan')
-            ) ORDER BY DATE(schedule_date) DESC, target_depart_time ASC LIMIT 500`;
-            params.push(...targetDates, earliest);
-          } else {
-            const sevenDaysAgo = addDaysWib(todayWib, -7);
-            sql += ` AND (
-              (
-                DATE(schedule_date) IN (${datePlaceholders})
-                AND LOWER(COALESCE(trip_status, 'scheduled')) NOT IN ('delivered', 'terkirim', 'completed', 'selesai', 'returned', 'cancelled')
-                AND actual_arrival IS NULL
-              )
-              OR (
-                DATE(schedule_date) >= ?
-                AND LOWER(COALESCE(trip_status, 'scheduled')) IN ('in_transit', 'picked_up', 'berangkat', 'dalam perjalanan')
-              )
-            ) ORDER BY DATE(schedule_date) ASC, target_depart_time ASC LIMIT 300`;
-            params.push(...targetDates, sevenDaysAgo);
-          }
-
-          const [rows] = await pool.execute(sql, params);
-          const mapped = (rows as any[]).map(r => {
-            const base = rowToPortalSchedule(r);
-            const rawMatch = payloadById.get(clean(r.schedule_id));
-            if (rawMatch) {
-              // Lock fleet_id and cabang_id strictly from the admin schedule payload if present
-              const lockedBranch = scheduleBranch(rawMatch) || base.cabang_id;
-              const lockedFleetId = clean(rawMatch.fleetId || rawMatch.fleet?.id) || base.fleet_id;
-              const lockedFleetCode = clean(rawMatch.fleet?.initialCode || rawMatch.armada) || base.fleet_code_snapshot;
-              const lockedPlate = clean(rawMatch.fleet?.plateNumber) || base.plate_number_snapshot;
-              return {
-                ...base,
-                cabang_id: lockedBranch,
-                originBranchId: lockedBranch,
-                branchId: lockedBranch,
-                fleet_id: lockedFleetId,
-                fleetId: lockedFleetId,
-                fleet_code_snapshot: lockedFleetCode,
-                plate_number_snapshot: lockedPlate,
-                armada: lockedFleetCode || lockedPlate || base.armada,
-                fleet: rawMatch.fleet
-                  ? { ...rawMatch.fleet, id: lockedFleetId || rawMatch.fleet.id, branchId: lockedBranch }
-                  : base.fleet,
-                crewInspectionDone: Boolean(rawMatch.crewInspectionDone ?? base.crewInspectionDone),
-                crewWaybillValidated: Boolean(rawMatch.crewWaybillValidated ?? base.crewWaybillValidated),
-                departureValidation: rawMatch.departureValidation
-                  ? stripScheduleBase64ForList(rawMatch).departureValidation
-                  : base.departureValidation,
-                crewInspectionChecklist: rawMatch.crewInspectionChecklist
-                  ? stripScheduleBase64ForList(rawMatch).crewInspectionChecklist
-                  : base.crewInspectionChecklist
-              };
-            }
-            return base;
-          });
-
-          // Ensure any schedule from schedules_payload for targetDates missing in SQL is still merged
-          const seenSqlIds = new Set(mapped.map(m => clean(m.id)));
-          for (const s of candidatePayloads) {
-            const sid = clean(s.id);
-            if (!sid || seenSqlIds.has(sid)) continue;
-            if (!includeHistory && isCompletedTripStatus(s.status, s.actualArrival)) continue;
-            mapped.push(sanitizeScheduleForPortal(s));
-          }
-
-          portalSchedules = ALLOWED_CREW_ROLES.has(String(actor.role))
-            ? mapped.filter(item => {
-                const isSameCrew =
-                  (actorIdent.length >= 3 &&
-                    (ident(item.driver_id) === actorIdent || ident(item.helper_id) === actorIdent)) ||
-                  (actorNameLower.length >= 4 &&
-                    (clean(item.driver_name).toLocaleLowerCase('id-ID') === actorNameLower ||
-                      clean(item.helper_name).toLocaleLowerCase('id-ID') === actorNameLower));
-                if (isSameCrew) return true;
-                return targetDates.includes(item.schedule_date);
-              })
-            : mapped;
-          usedIndexedTable = true;
-        } catch {
-          usedIndexedTable = false;
+        if (includeHistory) {
+          const earliest = addDaysWib(todayWib, -95);
+          sql += ` AND (
+            DATE(ds.schedule_date) IN (${datePlaceholders})
+            OR DATE(ds.schedule_date) >= ?
+            OR LOWER(COALESCE(ds.trip_status, 'scheduled')) IN ('in_transit', 'picked_up', 'berangkat', 'dalam perjalanan')
+          ) ORDER BY DATE(ds.schedule_date) DESC, ds.target_depart_time ASC LIMIT 400`;
+          params.push(...targetDates, earliest);
+        } else {
+          const sevenDaysAgo = addDaysWib(todayWib, -7);
+          sql += ` AND (
+            (
+              DATE(ds.schedule_date) IN (${datePlaceholders})
+              AND LOWER(COALESCE(ds.trip_status, 'scheduled')) NOT IN ('delivered', 'terkirim', 'completed', 'selesai', 'returned', 'cancelled')
+              AND ds.actual_arrival IS NULL
+            )
+            OR (
+              DATE(ds.schedule_date) >= ?
+              AND LOWER(COALESCE(ds.trip_status, 'scheduled')) IN ('in_transit', 'picked_up', 'berangkat', 'dalam perjalanan')
+            )
+          ) ORDER BY DATE(ds.schedule_date) ASC, ds.target_depart_time ASC LIMIT 300`;
+          params.push(...targetDates, sevenDaysAgo);
         }
-      }
 
-      if (!usedIndexedTable) {
+        const [rows] = await conn.execute(sql, params);
+        const mapped = (rows as any[]).map(rowToPortalSchedule);
+
+        portalSchedules = ALLOWED_CREW_ROLES.has(actorRole)
+          ? mapped.filter(item => {
+              const isSameCrew =
+                (actorIdent.length >= 3 &&
+                  (ident(item.driver_id) === actorIdent || ident(item.helper_id) === actorIdent)) ||
+                (actorNameLower.length >= 4 &&
+                  (clean(item.driver_name).toLocaleLowerCase('id-ID') === actorNameLower ||
+                    clean(item.helper_name).toLocaleLowerCase('id-ID') === actorNameLower));
+              if (isSameCrew) return true;
+              return targetDates.includes(item.schedule_date);
+            })
+          : mapped;
+      } else {
+        const payload = await readSchedulesPayload().catch(() => ({ schedules: [] }));
+        const payloadSchedules = Array.isArray(payload?.schedules) ? payload.schedules : [];
         const earliestIso = addDaysWib(todayWib, -95);
         const latestIso = addDaysWib(todayWib, 65);
         const filtered = payloadSchedules.filter((s: any) => {
@@ -1026,7 +968,8 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
           const day = tripDayKey(s);
           const completed = isCompletedTripStatus(s.status, s.actualArrival);
           if (!completed) {
-            if (ALLOWED_CREW_ROLES.has(String(actor.role)) && currentCrewPosition(s, actor)) return true;
+            if (ALLOWED_CREW_ROLES.has(actorRole) && currentCrewPosition(s, actor)) return true;
+            if (isInProgressStatus(s.status)) return true;
             if (targetDates.includes(day)) return true;
           }
           if (includeHistory) {
@@ -1037,72 +980,343 @@ export function registerCrewClaimRoutes(app: Express, opts: CrewApiOptions): voi
         portalSchedules = filtered.map(sanitizeScheduleForPortal);
       }
 
-      const allowedIds = new Set(portalSchedules.map((row: any) => clean(row.id || row.schedule_id)));
-      const byTracking = new Map(
-        portalSchedules
-          .filter((row: any) => clean(row.trackingNumber || row.po_code))
-          .map((row: any) => [clean(row.trackingNumber || row.po_code), clean(row.id || row.schedule_id)])
-      );
-      const allReports = await opts.getReports();
-      const reportMeta = (Array.isArray(allReports) ? allReports : [])
-        .filter((r: any) => {
-          const scheduleId = clean(r.scheduleId);
-          const tracking = clean(r.trackingNumber);
-          return scheduleId ? allowedIds.has(scheduleId) : Boolean(tracking && byTracking.has(tracking));
-        })
-        .slice(0, 200)
-        .map((r: any) => ({
-          id: r.id,
-          scheduleId: clean(r.scheduleId) || byTracking.get(clean(r.trackingNumber)),
-          deliveryId: clean(r.deliveryId || r.scheduleId) || byTracking.get(clean(r.trackingNumber)),
-          type: r.reportType || r.type,
-          category: r.category,
-          note: r.notes || r.note || '',
-          by: r.reportedByName || r.actorName || r.driverName || '',
-          driverName: r.driverName || '',
-          helperName: r.helperName || '',
-          userRole: r.userRole || '',
-          at: r.timestamp || r.createdAt || '',
-          areaName: r.areaName || r.area || '',
-          customerOutletName: r.customerOutletName || '',
-          customerQueueStatus: r.customerQueueStatus || '',
-          status: r.status || 'pending',
-          solution: r.solution || '',
-          solutionBy: r.solutionBy || '',
-          solutionAt: r.solutionAt || '',
-          driverAcknowledged: Boolean(r.driverAcknowledged || r.isReadByCrew || r.is_read_by_crew),
-          driverAcknowledgedAt: r.driverAcknowledgedAt || r.readByCrewAt || undefined,
-          isReadByCrew: Boolean(r.isReadByCrew || r.is_read_by_crew || r.driverAcknowledged),
-          is_read_by_crew: Boolean(r.is_read_by_crew || r.isReadByCrew || r.driverAcknowledged),
-          readByCrewName: r.readByCrewName || undefined,
-          readByCrewAt: r.readByCrewAt || r.driverAcknowledgedAt || undefined,
-          branchId: r.branchId || r.cabangId || undefined,
-          fleetId: r.fleetId || undefined,
-          plateNumber: r.plateNumber || '',
-          has_photo: Boolean(r.photoUrl || r.photos?.length || r.photoUrls?.length || r.hasPhoto || r.has_photo),
-          photoAttached: Boolean(r.photoUrl || r.photos?.length || r.photoUrls?.length || r.hasPhoto || r.has_photo),
-          gps:
-            r.gpsLatitude != null && r.gpsLongitude != null
-              ? {
-                  latitude: Number(r.gpsLatitude),
-                  longitude: Number(r.gpsLongitude),
-                  accuracy: Number(r.gpsAccuracy || 0)
-                }
-              : undefined
-        }));
-
       return res.json({
         success: true,
         activeDates: targetDates,
         shipments: portalSchedules,
-        schedules: portalSchedules,
-        reports: reportMeta
+        schedules: portalSchedules
       });
     } catch (error: any) {
       return res.status(Number(error?.status) || 503).json({
         success: false,
         error: 'Jadwal tidak dapat dibaca dari database.'
       });
+    } finally {
+      if (conn) conn.release();
+    }
+  });
+
+  /**
+   * Isolated Driver Portal Reports Endpoint:
+   * - Returns lightweight report metadata (kendala, solusi SPV, absen toko, retur, BBM, form kirim)
+   *   scoped to active portal branches & schedules without Base64 photo blobs.
+   */
+  app.get('/api/driver-portal/reports', opts.requireAuth, async (req: any, res: any) => {
+    const actor = req.authUser;
+    if (!actor || actor.status !== 'approved') {
+      return res.status(403).json({ success: false, error: 'Akun yang disetujui diperlukan.' });
+    }
+    const actorRole = String(actor.role || '');
+    if (
+      !ALLOWED_CREW_ROLES.has(actorRole) &&
+      actorRole !== 'super_admin' &&
+      actorRole !== 'spv_logistik' &&
+      !['cab-sidoarjo', 'cab-banyuwangi'].some(branch => branchAllowed(actor, branch, false))
+    ) {
+      return res.status(403).json({ success: false, error: 'Akses laporan Portal Driver tidak tersedia.' });
+    }
+    if (!isDatabaseConfigured() && !isPreviewRuntime) {
+      return res.status(503).json({ success: false, error: 'Database belum siap.' });
+    }
+
+    let conn: any = null;
+    try {
+      const actorBranchStatePerms = await readBranchStateUserPerms(clean(actor.id));
+      const allowedBranches = (['cab-banyuwangi', 'cab-sidoarjo'] as const).filter(b =>
+        branchAllowed(actor, b, false, actorBranchStatePerms)
+      );
+      if (allowedBranches.length === 0) {
+        return res.json({ success: true, reports: [] });
+      }
+
+      const { todayWib, tomorrowWib } = getTodayAndTomorrowWib();
+      const requestedDate = clean(req.query?.date);
+      const targetDates = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)
+        ? [requestedDate]
+        : [todayWib, tomorrowWib];
+      const includeHistory = clean(req.query?.includeHistory) === '1';
+
+      const allowedIds = new Set<string>();
+      const byTracking = new Map<string, string>();
+      const allowedBranchSet = new Set<string>(allowedBranches);
+
+      if (isDatabaseConfigured()) {
+        conn = await getDbPool().getConnection();
+        const branchPlaceholders = allowedBranches.map(() => '?').join(',');
+        const datePlaceholders = targetDates.map(() => '?').join(',');
+        const earliest = addDaysWib(todayWib, includeHistory ? -95 : -7);
+
+        const [schedRows] = await conn.execute(
+          `SELECT schedule_id, po_code
+           FROM delivery_schedules
+           WHERE cabang_id IN (${branchPlaceholders})
+             AND (
+               DATE(schedule_date) IN (${datePlaceholders})
+               OR DATE(schedule_date) >= ?
+               OR LOWER(COALESCE(trip_status, 'scheduled')) IN ('in_transit', 'picked_up', 'berangkat', 'dalam perjalanan')
+             )
+           LIMIT 500`,
+          [...allowedBranches, ...targetDates, earliest]
+        );
+        for (const row of schedRows as any[]) {
+          const sid = clean(row.schedule_id);
+          const trk = clean(row.po_code);
+          if (sid) allowedIds.add(sid);
+          if (trk && sid) byTracking.set(trk, sid);
+        }
+      }
+
+      const allReports = await opts.getReports();
+      const windowEarliest = addDaysWib(todayWib, includeHistory ? -95 : -7);
+
+      const reportMeta = (Array.isArray(allReports) ? allReports : [])
+        .filter((r: any) => {
+          if (!r || typeof r !== 'object') return false;
+          const rBranch = clean(r.branchId || r.cabangId);
+          if (rBranch && !allowedBranchSet.has(rBranch)) return false;
+
+          const scheduleId = clean(r.scheduleId || r.deliveryId);
+          const tracking = clean(r.trackingNumber);
+          if (allowedIds.size > 0) {
+            if (scheduleId && allowedIds.has(scheduleId)) return true;
+            if (tracking && byTracking.has(tracking)) return true;
+          }
+          const rDay = formatWibDateIso(r.date || r.timestamp || r.createdAt);
+          if (!rDay) return false;
+          if (targetDates.includes(rDay)) return true;
+          return !ALLOWED_CREW_ROLES.has(actorRole) && rDay >= windowEarliest;
+        })
+        .slice(0, 250)
+        .map((r: any) => {
+          const rawPhotos = Array.isArray(r.photoUrls) ? r.photoUrls.filter(Boolean) : [];
+          const hasPhoto = Boolean(r.photoUrl || rawPhotos.length > 0 || r.hasPhoto || r.has_photo);
+          const photoCount = rawPhotos.length || (r.photoUrl ? 1 : 0) || Number(r.photoCount || 0) || (hasPhoto ? 1 : 0);
+          const resolvedScheduleId =
+            clean(r.scheduleId || r.deliveryId) || byTracking.get(clean(r.trackingNumber)) || '';
+          return {
+            id: clean(r.id),
+            scheduleId: resolvedScheduleId,
+            deliveryId: clean(r.deliveryId || resolvedScheduleId),
+            trackingNumber: clean(r.trackingNumber) || undefined,
+            type: r.reportType || r.type || r.category,
+            category: r.category,
+            note: r.notes || r.note || '',
+            by: r.reportedByName || r.actorName || r.driverName || '',
+            driverName: r.driverName || '',
+            helperName: r.helperName || '',
+            userRole: r.userRole || '',
+            at: r.timestamp || r.createdAt || '',
+            date: r.date || formatWibDateIso(r.timestamp || r.createdAt) || '',
+            areaName: r.areaName || r.area || '',
+            customerOutletName: r.customerOutletName || '',
+            customerQueueStatus: r.customerQueueStatus || '',
+            invoiceNumber: r.invoiceNumber || undefined,
+            issueItemName: r.issueItemName || undefined,
+            issueQty: r.issueQty || undefined,
+            fuelLocation: r.fuelLocation || undefined,
+            fuelUrgentReason: r.fuelUrgentReason || undefined,
+            status: r.status || 'pending',
+            solution: r.solution || '',
+            solutionBy: r.solutionBy || '',
+            solutionAt: r.solutionAt || '',
+            driverAcknowledged: Boolean(r.driverAcknowledged || r.isReadByCrew || r.is_read_by_crew),
+            driverAcknowledgedAt: r.driverAcknowledgedAt || r.readByCrewAt || undefined,
+            isReadByCrew: Boolean(r.isReadByCrew || r.is_read_by_crew || r.driverAcknowledged),
+            is_read_by_crew: Boolean(r.is_read_by_crew || r.isReadByCrew || r.driverAcknowledged),
+            readByCrewName: r.readByCrewName || undefined,
+            readByCrewAt: r.readByCrewAt || r.driverAcknowledgedAt || undefined,
+            branchId: r.branchId || r.cabangId || undefined,
+            fleetId: r.fleetId || undefined,
+            plateNumber: r.plateNumber || '',
+            has_photo: hasPhoto,
+            photoAttached: hasPhoto,
+            photoCount,
+            gps:
+              r.gpsLatitude != null && r.gpsLongitude != null
+                ? {
+                    latitude: Number(r.gpsLatitude),
+                    longitude: Number(r.gpsLongitude),
+                    accuracy: Number(r.gpsAccuracy || 0)
+                  }
+                : r.latitude != null && r.longitude != null
+                ? {
+                    latitude: Number(r.latitude),
+                    longitude: Number(r.longitude),
+                    accuracy: Number(r.gpsAccuracy || 0)
+                  }
+                : undefined
+          };
+        });
+
+      return res.json({ success: true, activeDates: targetDates, reports: reportMeta });
+    } catch (error: any) {
+      return res.status(Number(error?.status) || 503).json({
+        success: false,
+        error: 'Laporan portal tidak dapat dibaca dari database.'
+      });
+    } finally {
+      if (conn) conn.release();
+    }
+  });
+
+  /**
+   * On-Demand Photo Loader for Portal Driver & Pengiriman:
+   * - Fetches Base64/photo evidence ONLY when user clicks "Lihat Foto"
+   * - type: 'report' | 'checklist' | 'pod' | 'waybill' | 'fuel'
+   */
+  app.get('/api/driver-portal/photo/:type/:id', opts.requireAuth, async (req: any, res: any) => {
+    const actor = req.authUser;
+    if (!actor || actor.status !== 'approved') {
+      return res.status(403).json({ success: false, error: 'Akun yang disetujui diperlukan.' });
+    }
+    const actorRole = String(actor.role || '');
+    if (
+      !ALLOWED_CREW_ROLES.has(actorRole) &&
+      actorRole !== 'super_admin' &&
+      actorRole !== 'spv_logistik' &&
+      !['cab-sidoarjo', 'cab-banyuwangi'].some(branch => branchAllowed(actor, branch, false))
+    ) {
+      return res.status(403).json({ success: false, error: 'Akses foto Portal Driver tidak tersedia.' });
+    }
+
+    const photoType = clean(req.params?.type).toLowerCase();
+    const targetId = clean(req.params?.id);
+    if (!targetId || !['report', 'checklist', 'pod', 'waybill', 'fuel'].includes(photoType)) {
+      return res.status(400).json({ success: false, error: 'Parameter jenis atau ID foto tidak valid.' });
+    }
+    if (!isDatabaseConfigured() && !isPreviewRuntime) {
+      return res.status(503).json({ success: false, error: 'Database belum siap.' });
+    }
+
+    let conn: any = null;
+    try {
+      const actorBranchStatePerms = await readBranchStateUserPerms(clean(actor.id));
+      const canReadBranch = (branchId?: string | null) =>
+        !branchId || actorRole === 'super_admin' || branchAllowed(actor, branchId, false, actorBranchStatePerms);
+
+      if (photoType === 'report') {
+        const reports = await opts.getReports();
+        const found = (Array.isArray(reports) ? reports : []).find((r: any) => r && clean(r.id) === targetId);
+        if (!found) {
+          return res.status(404).json({ success: false, error: 'Foto laporan tidak ditemukan.' });
+        }
+        const rBranch = clean(found.branchId || found.cabangId);
+        if (rBranch && !canReadBranch(rBranch)) {
+          return res.status(403).json({ success: false, error: 'Akses foto cabang ditolak.' });
+        }
+        const photoUrls: string[] = Array.isArray(found.photoUrls)
+          ? found.photoUrls.filter(Boolean)
+          : found.photoUrl
+          ? [String(found.photoUrl)]
+          : [];
+        return res.json({
+          success: true,
+          id: targetId,
+          type: photoType,
+          photoUrl: found.photoUrl || photoUrls[0] || null,
+          photoUrls
+        });
+      }
+
+      if (photoType === 'fuel') {
+        if (isDatabaseConfigured()) {
+          conn = await getDbPool().getConnection();
+          const [rows] = await conn.execute('SELECT id, payload_json FROM fuel_logs WHERE id = ? LIMIT 1', [targetId]);
+          const row = (rows as any[])[0];
+          if (!row) return res.status(404).json({ success: false, error: 'Foto BBM tidak ditemukan.' });
+          const parsed = jsonValue(row.payload_json) || {};
+          const urls = [parsed.receiptPhotoUrl, parsed.photoUrl, parsed.odometerPhotoUrl].filter(
+            (u: any) => typeof u === 'string' && u.length > 0
+          );
+          return res.json({
+            success: true,
+            id: targetId,
+            type: photoType,
+            photoUrl: urls[0] || null,
+            photoUrls: urls
+          });
+        }
+        return res.status(404).json({ success: false, error: 'Foto BBM tidak tersedia.' });
+      }
+
+      // 'checklist' | 'pod' | 'waybill' -> lookup schedule payload from `schedules` table (or preview app_state)
+      let sch: any = null;
+      if (isDatabaseConfigured()) {
+        conn = await getDbPool().getConnection();
+        const [rows] = await conn.execute('SELECT id, cabang_id, payload_json FROM schedules WHERE id = ? LIMIT 1', [targetId]);
+        const row = (rows as any[])[0];
+        if (row) {
+          sch = jsonValue(row.payload_json) || {};
+          if (!canReadBranch(clean(row.cabang_id) || scheduleBranch(sch))) {
+            return res.status(403).json({ success: false, error: 'Akses foto cabang ditolak.' });
+          }
+        }
+      }
+      if (!sch && isPreviewRuntime) {
+        const payload = await readSchedulesPayload().catch(() => ({ schedules: [] }));
+        sch = (Array.isArray(payload?.schedules) ? payload.schedules : []).find((s: any) => clean(s?.id) === targetId);
+        if (sch && !canReadBranch(scheduleBranch(sch))) {
+          return res.status(403).json({ success: false, error: 'Akses foto cabang ditolak.' });
+        }
+      }
+      if (!sch) {
+        return res.status(404).json({ success: false, error: 'Data foto kiriman tidak ditemukan.' });
+      }
+
+      if (photoType === 'checklist') {
+        const items = Array.isArray(sch.crewInspectionChecklist)
+          ? sch.crewInspectionChecklist.map((it: any) => ({
+              key: it?.key,
+              label: it?.label,
+              status: it?.status,
+              photo: it?.photo || null,
+              capturedAt: it?.capturedAt || null
+            }))
+          : [];
+        const urls = items.map((it: any) => it.photo).filter(Boolean);
+        return res.json({
+          success: true,
+          id: targetId,
+          type: photoType,
+          items,
+          photoUrl: urls[0] || null,
+          photoUrls: urls
+        });
+      }
+
+      if (photoType === 'waybill') {
+        const sigs = sch.departureValidation?.signatures || {};
+        const urls = Object.values(sigs).filter((u: any) => typeof u === 'string' && u.length > 0);
+        return res.json({
+          success: true,
+          id: targetId,
+          type: photoType,
+          departureValidation: sch.departureValidation || null,
+          photoUrl: urls[0] || null,
+          photoUrls: urls
+        });
+      }
+
+      // photoType === 'pod'
+      const podUrls = [
+        sch.podPhotoUrl,
+        sch.photoUrl,
+        ...(Array.isArray(sch.photos) ? sch.photos : [])
+      ].filter((u: any) => typeof u === 'string' && u.length > 0);
+      return res.json({
+        success: true,
+        id: targetId,
+        type: photoType,
+        photoUrl: podUrls[0] || null,
+        photoUrls: podUrls
+      });
+    } catch (error: any) {
+      return res.status(Number(error?.status) || 503).json({
+        success: false,
+        error: 'Gagal memuat foto dari database.'
+      });
+    } finally {
+      if (conn) conn.release();
     }
   });
 

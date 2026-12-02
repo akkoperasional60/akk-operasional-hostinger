@@ -323,6 +323,7 @@ CREATE TABLE IF NOT EXISTS `item_discrepancies` (
 
 CREATE TABLE IF NOT EXISTS `unpaid_invoices` (
   `id` VARCHAR(128) NOT NULL,
+  `period_month` VARCHAR(7) NOT NULL,
   `upload_date` DATE NOT NULL,
   `nama_kota` VARCHAR(120) NOT NULL DEFAULT '-',
   `nama_pelanggan` VARCHAR(200) NOT NULL,
@@ -339,7 +340,8 @@ CREATE TABLE IF NOT EXISTS `unpaid_invoices` (
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_unpaid_upload_faktur` (`upload_date`, `no_faktur`),
+  UNIQUE KEY `uq_unpaid_period_faktur` (`period_month`, `no_faktur`),
+  INDEX `idx_unpaid_period_month` (`period_month`),
   INDEX `idx_unpaid_upload_date` (`upload_date`),
   INDEX `idx_unpaid_jatuh_tempo` (`jatuh_tempo`),
   INDEX `idx_unpaid_pelanggan` (`nama_pelanggan`),

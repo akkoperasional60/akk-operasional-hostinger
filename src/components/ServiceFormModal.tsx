@@ -145,68 +145,70 @@ export const ServiceFormModal: React.FC<ServiceFormModalProps> = ({ isOpen, onCl
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto">
-        <div className="flex justify-between items-center p-5 border-b">
+    <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center p-4 z-50 overflow-y-auto">
+      <div className="bg-white border border-slate-200 rounded-xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
+        <div className="shrink-0 flex justify-between items-center px-5 py-3.5 border-b border-slate-200 bg-white">
           <div>
-            <h2 className="text-lg font-bold text-gray-800">Permohonan Service dan Pemeliharaan</h2>
-            <p className="text-xs text-gray-500">PT Anugrah Kemasan Kreatif - Bengkel Armada</p>
+            <h2 className="text-base font-bold text-slate-900">Permohonan Service dan Pemeliharaan</h2>
+            <p className="text-xs text-slate-500">PT Anugrah Kemasan Kreatif - Bengkel Armada</p>
           </div>
-          <button onClick={onClose} className="p-1 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition cursor-pointer">
-            <X size={20} />
+          <button onClick={onClose} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer">
+            <X size={18} />
           </button>
         </div>
 
-        {validationError && (
-          <div className="mx-6 mt-4 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-800 text-xs flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-            <span>{validationError}</span>
-          </div>
-        )}
+        <div className="flex-1 min-h-0 overflow-y-auto">
+          {validationError && (
+            <div className="mx-5 mt-4 p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-800 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>{validationError}</span>
+            </div>
+          )}
 
-        <div className="p-6" ref={componentRef}>
-          {/* Input Area (Visible for editing) */}
-          <div className="grid grid-cols-2 gap-4 border p-4 mb-4 bg-gray-50 rounded-xl print:hidden text-xs">
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Tanggal</label>
-              <input type="date" className="w-full border p-2 rounded-lg bg-white" value={formData.date} onChange={e => { hasUserEditedRef.current = true; setFormData({...formData, date: e.target.value}); setValidationError(null); }} />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">KM Terakhir</label>
-              <input type="number" className="w-full border p-2 rounded-lg bg-white" value={formData.lastKm} onChange={e => { hasUserEditedRef.current = true; setFormData({...formData, lastKm: e.target.value}); setValidationError(null); }} placeholder="Contoh: 15000" />
-            </div>
-            <div className="col-span-2">
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Detail Kerusakan & Keluhan</label>
-              <textarea className="w-full border p-2 rounded-lg bg-white" value={formData.damageDetails} onChange={e => { hasUserEditedRef.current = true; setFormData({...formData, damageDetails: e.target.value}); setValidationError(null); }} rows={3} placeholder="Jelaskan kendala armada secara spesifik..."></textarea>
-            </div>
-          </div>
-
-          {/* Printable Display Area */}
-          <div className="border p-4 mb-4 rounded-xl text-xs">
-            <h3 className="font-bold border-b pb-1 mb-2 text-slate-800">KERUSAKAN (Data Cetak Resmi)</h3>
-            <p className="text-slate-600">Tanggal Service: <strong className="text-slate-900">{formData.date}</strong></p>
-            <p className="text-slate-600">KM Terakhir: <strong className="text-slate-900">{formData.lastKm || '-'} KM</strong></p>
-            <p className="mt-2 text-slate-600">Kendala: <span className="font-mono text-slate-900">{formData.damageDetails || '_________________________________________________'}</span></p>
-          </div>
-          
-          {/* Signature Area */}
-          <div className="grid grid-cols-3 gap-4 border rounded-xl mt-4 text-xs">
-            {['Yang Menerima', 'Menyetujui', 'Yang Mengajukan'].map((role, index) => (
-              <div key={`role-${index}`} className="p-4 text-center">
-                <p className="font-medium text-slate-700">{role},</p>
-                <div className="h-16 border-b mt-8 mb-2 border-slate-300"></div>
-                <p className="text-slate-500">(___________)</p>
+          <div className="p-5" ref={componentRef}>
+            {/* Input Area (Visible for editing) */}
+            <div className="grid grid-cols-2 gap-3.5 border border-slate-200 p-4 mb-4 bg-slate-50 rounded-xl print:hidden text-xs">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Tanggal</label>
+                <input type="date" className="w-full border border-slate-200 px-3 py-2 rounded-lg bg-white" value={formData.date} onChange={e => { hasUserEditedRef.current = true; setFormData({...formData, date: e.target.value}); setValidationError(null); }} />
               </div>
-            ))}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">KM Terakhir</label>
+                <input type="number" className="w-full border border-slate-200 px-3 py-2 rounded-lg bg-white" value={formData.lastKm} onChange={e => { hasUserEditedRef.current = true; setFormData({...formData, lastKm: e.target.value}); setValidationError(null); }} placeholder="Contoh: 15000" />
+              </div>
+              <div className="col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Detail Kerusakan & Keluhan</label>
+                <textarea className="w-full border border-slate-200 px-3 py-2 rounded-lg bg-white" value={formData.damageDetails} onChange={e => { hasUserEditedRef.current = true; setFormData({...formData, damageDetails: e.target.value}); setValidationError(null); }} rows={3} placeholder="Jelaskan kendala armada secara spesifik..."></textarea>
+              </div>
+            </div>
+
+            {/* Printable Display Area */}
+            <div className="border border-slate-200 p-4 mb-4 rounded-xl text-xs">
+              <h3 className="font-bold border-b border-slate-200 pb-1 mb-2 text-slate-800">KERUSAKAN (Data Cetak Resmi)</h3>
+              <p className="text-slate-600">Tanggal Service: <strong className="text-slate-900">{formData.date}</strong></p>
+              <p className="text-slate-600">KM Terakhir: <strong className="text-slate-900">{formData.lastKm || '-'} KM</strong></p>
+              <p className="mt-2 text-slate-600">Kendala: <span className="font-mono text-slate-900">{formData.damageDetails || '_________________________________________________'}</span></p>
+            </div>
+            
+            {/* Signature Area */}
+            <div className="grid grid-cols-3 gap-4 border border-slate-200 rounded-xl mt-4 text-xs">
+              {['Yang Menerima', 'Menyetujui', 'Yang Mengajukan'].map((role, index) => (
+                <div key={`role-${index}`} className="p-4 text-center">
+                  <p className="font-medium text-slate-700">{role},</p>
+                  <div className="h-16 border-b mt-8 mb-2 border-slate-300"></div>
+                  <p className="text-slate-500">(___________)</p>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
 
-        <div className="p-5 border-t flex flex-wrap justify-end gap-2 bg-slate-50">
-          <button onClick={onClose} className="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-xl text-xs font-semibold transition cursor-pointer">Tutup</button>
+        <div className="shrink-0 px-5 py-3 border-t border-slate-200 flex flex-wrap justify-end gap-2.5 bg-slate-50">
+          <button onClick={onClose} className="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold transition cursor-pointer">Tutup</button>
           <button 
             type="button"
             onClick={handleDownloadPdf}
-            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-xs active:scale-95"
+            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
             title="Unduh Berkas PDF Resmi Formulir Service"
           >
             <Download size={15} /> Unduh PDF
@@ -214,7 +216,7 @@ export const ServiceFormModal: React.FC<ServiceFormModalProps> = ({ isOpen, onCl
           <button 
             type="button"
             onClick={handlePrint}
-            className="px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-white transition cursor-pointer active:scale-95"
+            className="px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-white transition cursor-pointer"
           >
             <Printer size={15} /> Cetak
           </button>
@@ -227,7 +229,7 @@ export const ServiceFormModal: React.FC<ServiceFormModalProps> = ({ isOpen, onCl
                 setValidationError('Mohon lengkapi data sebelum menyimpan.');
               }
             }}
-            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
           >
             <Save size={15} /> Simpan
           </button>

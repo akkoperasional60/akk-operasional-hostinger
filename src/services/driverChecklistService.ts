@@ -5,6 +5,7 @@ import {
 } from '../types';
 import { getLocalDateStr } from './driverReportService';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout';
+import { shouldIsolateLogisticsStartup } from '../utils/navigationRoutes';
 
 const STORAGE_KEY = 'akk_driver_vehicle_checklists_v4';
 
@@ -100,9 +101,11 @@ class DriverChecklistService {
           sessionStorage.removeItem('akk_driver_vehicle_checklists_v3');
         }
       } catch {}
-      setTimeout(() => {
-        void this.syncFromServer();
-      }, 150);
+      if (!shouldIsolateLogisticsStartup()) {
+        setTimeout(() => {
+          void this.syncFromServer();
+        }, 150);
+      }
     }
   }
 

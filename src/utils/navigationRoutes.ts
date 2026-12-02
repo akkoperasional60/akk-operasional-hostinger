@@ -50,7 +50,7 @@ export const TAB_TO_PATH: Record<NavTab, string> = {
   finance_validasi_form_kirim: '/validasi-form-kirim',
   finance_billing_app: '/aplikasi-penagihan-pelanggan',
   finance_unpaid_invoices: '/faktur-belum-lunas',
-  finance_overdue_receivables: '/piutang-macet',
+  finance_overdue_receivables: '/umur-piutang-pelanggan',
   warehouse_dashboard: '/wms-dashboard',
   warehouse_inventory: '/database-barang',
   warehouse_inbound: '/inbound-gudang',
@@ -198,6 +198,7 @@ const PATH_TO_TAB: Record<string, NavTab> = {
   '/finance_billing_app': 'finance_billing_app',
   '/faktur-belum-lunas': 'finance_unpaid_invoices',
   '/finance_unpaid_invoices': 'finance_unpaid_invoices',
+  '/umur-piutang-pelanggan': 'finance_overdue_receivables',
   '/piutang-macet': 'finance_overdue_receivables',
   '/finance_overdue_receivables': 'finance_overdue_receivables',
   '/wms-dashboard': 'warehouse_dashboard',
@@ -302,3 +303,55 @@ export function resolveTabFromUrl(locationObj: Location = window.location): {
 
   return { tab: null, isLoginPath: false };
 }
+
+export const LOGISTICS_PORTAL_ONLY_ROLES = new Set(['driver', 'crew_helper', 'spv_logistik']);
+
+export const LOGISTICS_PORTAL_TABS = new Set<string>([
+  'driver_portal',
+  'schedules',
+  'driver_reports',
+  'portal_validation',
+  'km_recap'
+]);
+
+export function isLogisticsIsolatedRole(role?: string | null): boolean {
+  return LOGISTICS_PORTAL_ONLY_ROLES.has(String(role || '').trim().toLowerCase());
+}
+
+export function isLogisticsIsolatedTab(tab?: string | null): boolean {
+  return Boolean(tab && LOGISTICS_PORTAL_TABS.has(String(tab).trim().toLowerCase()));
+}
+
+export function isLogisticsIsolatedRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const resolved = resolveTabFromUrl(window.location);
+    if (resolved?.tab && isLogisticsIsolatedTab(resolved.tab)) return true;
+    const path = normalizePathname(window.location.pathname);
+    return path === '/portal-driver' || path === '/driver_portal' || path === '/driver';
+  } catch {
+    return false;
+  }
+}
+
+export function readCachedUserRoleFast(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const raw =
+      (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('akk_current_user_v1') : null) ||
+      (typeof localStorage !== 'undefined' ? localStorage.getItem('akk_current_user_v1') : null);
+    if (!raw) return '';
+    const parsed = JSON.parse(raw);
+    return String(parsed?.role || '').trim().toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+export function shouldIsolateLogisticsStartup(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (isLogisticsIsolatedRoute()) return true;
+  const cachedRole = readCachedUserRoleFast();
+  return isLogisticsIsolatedRole(cachedRole);
+}
+

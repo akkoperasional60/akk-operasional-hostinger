@@ -1,5 +1,10 @@
 import { formatWibDateIso, getTodayAndTomorrowWib } from '../utils/wibDate';
 import {
+  isLogisticsIsolatedRole,
+  isLogisticsIsolatedRoute,
+  shouldIsolateLogisticsStartup
+} from '../utils/navigationRoutes';
+import {
   Fleet,
   Crew,
   RetailStore,
@@ -1577,6 +1582,8 @@ class LogisticsStore {
   private cachedSchedules: Schedule[] | null = null;
   private hydratePromise: Promise<boolean> | null = null;
   private lastHydrateAt = 0;
+  private portalHydratePromise: Promise<boolean> | null = null;
+  private lastPortalHydrateAt = 0;
   private hydrateRateLimitedUntil = 0;
   private inFlightGetMap = new Map<string, Promise<{ ok: boolean; status: number; data: any }>>();
 
@@ -3872,8 +3879,12 @@ class LogisticsStore {
       this.users = this.deduplicateSuperAdmins(this.users);
       this.saveToStorage(STORAGE_KEYS.USERS, this.users);
       this.setCurrentUser({ ...user, password: undefined } as UserProfile);
-      void this.hydrateOperationalDataFromHostinger();
-      await this.refreshUsersFromHostinger();
+      if (isLogisticsIsolatedRole(user.role) || isLogisticsIsolatedRoute()) {
+        void this.hydrateDriverPortalOnly(true, user.role === 'spv_logistik');
+      } else {
+        void this.hydrateOperationalDataFromHostinger();
+        await this.refreshUsersFromHostinger();
+      }
       return user;
     } catch (err: any) {
       const previewFallback = this.tryPreviewLoginFallback(identifier, password);
@@ -3893,6 +3904,212 @@ class LogisticsStore {
         window.clearTimeout(timeoutId);
       }
     }
+  }
+
+  public syncFromPortalSnapshot(rawSchedules: any[]): void {
+    if (!Array.isArray(rawSchedules) || rawSchedules.length === 0) return;
+    const existingById = new Map<string, Schedule>();
+    for (const sch of this.schedules || []) {
+      if (sch?.id) existingById.set(String(sch.id), sch);
+    }
+
+    const fleetMap = new Map<string, Fleet>();
+    for (const fl of this.fleets || []) {
+      if (fl?.id) fleetMap.set(String(fl.id), fl);
+    }
+    const crewMap = new Map<string, Crew>();
+    for (const cr of this.crews || []) {
+      if (cr?.id) crewMap.set(String(cr.id), cr);
+    }
+
+    const nextById = new Map<string, Schedule>(existingById);
+    for (const raw of rawSchedules) {
+      if (!raw || typeof raw !== 'object') continue;
+      const sid = String(raw.id || raw.schedule_id || '').trim();
+      if (!sid) continue;
+      const prev = existingById.get(sid);
+      const branchId = String(raw.originBranchId || raw.branchId || raw.cabang_id || prev?.originBranchId || 'cab-banyuwangi').trim();
+      const scheduleDate = String(raw.schedule_date || raw.deliveryDate || raw.departureDate || prev?.departureDate || '').slice(0, 10);
+      const departTime = String(raw.departureTime || raw.target_depart_time || prev?.departureTime || '07:30').trim();
+
+      const rawFleetId = String(raw.fleetId || raw.fleet_id || raw.fleet?.id || prev?.fleetId || '').trim();
+      const rawFleetCode = String(raw.fleet?.initialCode || raw.fleet_code_snapshot || raw.armada || prev?.armada || '').trim();
+      const rawPlate = String(raw.fleet?.plateNumber || raw.plate_number_snapshot || prev?.fleet?.plateNumber || '').trim();
+      if (rawFleetId && (rawPlate || rawFleetCode) && !fleetMap.has(rawFleetId)) {
+        fleetMap.set(rawFleetId, {
+          id: rawFleetId,
+          plateNumber: rawPlate || rawFleetCode,
+          initialCode: rawFleetCode || undefined,
+          vehicleType: (raw.fleet?.vehicleType || 'CDD Box') as Fleet['vehicleType'],
+          tonnageCapacity: 0,
+          currentTonnage: 0,
+          status: (raw.fleet?.status || 'available') as Fleet['status'],
+          fuelLevelPercent: 100,
+          odometerKm: Number(raw.crewOdometerEnd || raw.km_akhir || raw.crewOdometerStart || raw.km_awal || 0) || 0,
+          year: 2024,
+          branchId
+        });
+      }
+
+      const driverObj = raw.portalCrew || raw.crew || (raw.driver_id ? { id: String(raw.driver_id), name: String(raw.driver_name || 'Driver') } : undefined);
+      const helperObj = raw.portalCrewHelper || raw.crewHelper || (raw.helper_id ? { id: String(raw.helper_id), name: String(raw.helper_name || 'Helper') } : undefined);
+      if (driverObj?.id && driverObj?.name && !crewMap.has(String(driverObj.id))) {
+        crewMap.set(String(driverObj.id), {
+          id: String(driverObj.id),
+          name: String(driverObj.name),
+          phone: String(driverObj.phone || '-'),
+          role: 'Driver',
+          licenseNumber: '-',
+          licenseType: '-',
+          status: 'available',
+          tripsCompleted: 0,
+          rating: 5,
+          branchId
+        });
+      }
+      if (helperObj?.id && helperObj?.name && !crewMap.has(String(helperObj.id))) {
+        crewMap.set(String(helperObj.id), {
+          id: String(helperObj.id),
+          name: String(helperObj.name),
+          phone: String(helperObj.phone || '-'),
+          role: 'Kernet / Helper',
+          licenseNumber: '-',
+          licenseType: '-',
+          status: 'available',
+          tripsCompleted: 0,
+          rating: 5,
+          branchId
+        });
+      }
+
+      const mergedFleet = raw.fleet
+        ? { ...(prev?.fleet || {}), ...raw.fleet, id: rawFleetId || raw.fleet.id || prev?.fleet?.id, branchId }
+        : prev?.fleet || (rawFleetId ? fleetMap.get(rawFleetId) : undefined);
+
+      const prevAny = prev as (Schedule & Record<string, any>) | undefined;
+      const mergedSchedule: Schedule = {
+        ...(prev || ({} as Schedule)),
+        ...raw,
+        id: sid,
+        trackingNumber: String(raw.trackingNumber || raw.po_code || prev?.trackingNumber || sid),
+        originBranchId: branchId,
+        branchId,
+        originName: String(raw.originName || prev?.originName || (branchId === 'cab-sidoarjo' ? 'Gudang Sidoarjo' : 'Gudang Nusantara')),
+        deliveryDate: scheduleDate || prev?.deliveryDate,
+        departureDate: String(raw.departureDate || (scheduleDate ? `${scheduleDate}T${departTime}:00+07:00` : prev?.departureDate || '')),
+        departureTime: departTime,
+        areaName: String(raw.areaName || raw.area_tujuan || prev?.areaName || 'Area Pengiriman'),
+        fleetId: rawFleetId || prev?.fleetId || '',
+        armada: rawFleetCode || rawPlate || prev?.armada,
+        fleet: mergedFleet,
+        crewId: String(driverObj?.id || raw.crewId || prev?.crewId || ''),
+        crew: driverObj ? ({ ...(prev?.crew || {}), ...driverObj } as Crew) : prev?.crew,
+        portalCrewId: String(driverObj?.id || raw.portalCrewId || prev?.portalCrewId || ''),
+        portalCrew: driverObj ? ({ ...(prev?.portalCrew || {}), ...driverObj } as Crew) : prev?.portalCrew,
+        crewHelperId: helperObj?.id || raw.crewHelperId || prev?.crewHelperId,
+        crewHelper: helperObj ? ({ ...(prev?.crewHelper || {}), ...helperObj } as Crew) : prev?.crewHelper,
+        portalCrewHelperId: helperObj?.id || raw.portalCrewHelperId || prev?.portalCrewHelperId,
+        portalCrewHelper: helperObj ? ({ ...(prev?.portalCrewHelper || {}), ...helperObj } as Crew) : prev?.portalCrewHelper,
+        status: (raw.status || raw.trip_status || prev?.status || 'scheduled') as ShipmentStatus,
+        crewOdometerStart: raw.crewOdometerStart ?? raw.km_awal ?? prev?.crewOdometerStart,
+        crewOdometerEnd: raw.crewOdometerEnd ?? raw.km_akhir ?? prev?.crewOdometerEnd,
+        crewInspectionDone: raw.crewInspectionDone !== undefined ? Boolean(raw.crewInspectionDone) : prevAny?.crewInspectionDone,
+        crewWaybillValidated: raw.crewWaybillValidated !== undefined ? Boolean(raw.crewWaybillValidated) : prevAny?.crewWaybillValidated,
+        actualDeparture: raw.actualDeparture || prev?.actualDeparture,
+        actualArrival: raw.actualArrival || prev?.actualArrival
+      } as Schedule;
+
+      nextById.set(sid, mergedSchedule);
+    }
+
+    this.schedules = Array.from(nextById.values());
+    if (fleetMap.size > (this.fleets?.length || 0)) {
+      this.fleets = sortFleetsByCanonicalOrder(Array.from(fleetMap.values()));
+    }
+    if (crewMap.size > (this.crews?.length || 0)) {
+      this.crews = Array.from(crewMap.values());
+    }
+    this.invalidateReadCaches();
+    this.notify();
+  }
+
+  public applyPortalShipmentSnapshot(shipment: any): void {
+    if (!shipment || typeof shipment !== 'object') return;
+    this.syncFromPortalSnapshot([shipment]);
+  }
+
+  public async hydrateDriverPortalOnly(force: boolean = false, includeHistory: boolean = false): Promise<boolean> {
+    if (this.portalHydratePromise) {
+      return this.portalHydratePromise;
+    }
+    const nowMs = Date.now();
+    if (!force && nowMs - this.lastPortalHydrateAt < 8000) {
+      return true;
+    }
+    this.lastPortalHydrateAt = nowMs;
+    this.portalHydratePromise = (async () => {
+      try {
+        if (this.isPreviewEnvironment()) {
+          await this.ensurePreviewServerSession(false);
+        }
+        let authHeaders = this.buildSessionAuthHeaders();
+        const qs = includeHistory ? '?includeHistory=1' : '';
+        let [shipRes, repRes] = await Promise.all([
+          this.fetchJsonDedup(`/api/driver-portal/shipments${qs}`, {
+            credentials: 'same-origin',
+            headers: authHeaders,
+            timeoutMs: 8000
+          }).catch(() => ({ ok: false, status: 503, data: {} })),
+          this.fetchJsonDedup(`/api/driver-portal/reports${qs}`, {
+            credentials: 'same-origin',
+            headers: authHeaders,
+            timeoutMs: 8000
+          }).catch(() => ({ ok: false, status: 503, data: {} }))
+        ]);
+
+        if (this.isPreviewEnvironment() && (shipRes.status === 401 || repRes.status === 401)) {
+          const recovered = await this.ensurePreviewServerSession(true);
+          if (recovered) {
+            authHeaders = this.buildSessionAuthHeaders();
+            [shipRes, repRes] = await Promise.all([
+              this.fetchJsonDedup(`/api/driver-portal/shipments${qs}`, {
+                credentials: 'same-origin',
+                headers: authHeaders,
+                timeoutMs: 8000
+              }).catch(() => ({ ok: false, status: 503, data: {} })),
+              this.fetchJsonDedup(`/api/driver-portal/reports${qs}`, {
+                credentials: 'same-origin',
+                headers: authHeaders,
+                timeoutMs: 8000
+              }).catch(() => ({ ok: false, status: 503, data: {} }))
+            ]);
+          }
+        }
+
+        const rawSchedules = Array.isArray(shipRes.data?.schedules)
+          ? shipRes.data.schedules
+          : Array.isArray(shipRes.data?.shipments)
+            ? shipRes.data.shipments
+            : [];
+        if (shipRes.ok && rawSchedules.length > 0) {
+          this.syncFromPortalSnapshot(rawSchedules);
+        }
+
+        const rawReports = Array.isArray(repRes.data?.reports) ? repRes.data.reports : [];
+        if (repRes.ok && rawReports.length > 0) {
+          void import('./driverReportService').then(mod => {
+            mod.driverReportService.ingestPortalReports(rawReports);
+          }).catch(() => {});
+        }
+
+        return Boolean(shipRes.ok || repRes.ok);
+      } catch {
+        return false;
+      } finally {
+        this.portalHydratePromise = null;
+      }
+    })();
+    return this.portalHydratePromise;
   }
 
   public async hydrateOperationalDataFromHostinger(force: boolean = false): Promise<boolean> {
@@ -4246,7 +4463,12 @@ class LogisticsStore {
         '';
       // Mulai hydrate paralel hanya bila sudah ada sesi/token lokal agar halaman login tidak mengirim 401 massal
       if (savedToken || this.isAuthenticated()) {
-        void this.hydrateOperationalDataFromHostinger();
+        const fastCandidate = this.resolveLocalCandidateUser();
+        if (shouldIsolateLogisticsStartup() || isLogisticsIsolatedRole(fastCandidate?.role)) {
+          void this.hydrateDriverPortalOnly(false, fastCandidate?.role === 'spv_logistik');
+        } else {
+          void this.hydrateOperationalDataFromHostinger();
+        }
       }
       const reqHeaders: Record<string, string> = { 'Accept': 'application/json' };
       if (savedToken) {
@@ -4266,12 +4488,21 @@ class LogisticsStore {
         const candidateUser = this.resolveLocalCandidateUser();
         if (candidateUser) {
           this.setCurrentUser({ ...candidateUser, password: undefined });
+          const useIsolatedPortal = isLogisticsIsolatedRole(candidateUser.role) || isLogisticsIsolatedRoute();
           if (this.isPreviewEnvironment()) {
             void this.ensurePreviewServerSession(true).then(() => {
-              void this.hydrateOperationalDataFromHostinger(true);
+              if (useIsolatedPortal) {
+                void this.hydrateDriverPortalOnly(true, candidateUser.role === 'spv_logistik');
+              } else {
+                void this.hydrateOperationalDataFromHostinger(true);
+              }
             });
           } else {
-            void this.hydrateOperationalDataFromHostinger();
+            if (useIsolatedPortal) {
+              void this.hydrateDriverPortalOnly(false, candidateUser.role === 'spv_logistik');
+            } else {
+              void this.hydrateOperationalDataFromHostinger();
+            }
           }
           return true;
         }
@@ -4339,8 +4570,12 @@ class LogisticsStore {
       this.saveToStorage(STORAGE_KEYS.USERS, this.users);
       branchStore.hydrateUserBranchPermissionsFromUsers(this.users);
       this.setCurrentUser(user);
-      void this.hydrateOperationalDataFromHostinger();
-      void this.refreshUsersFromHostinger();
+      if (isLogisticsIsolatedRole(user.role) || isLogisticsIsolatedRoute()) {
+        void this.hydrateDriverPortalOnly(true, user.role === 'spv_logistik');
+      } else {
+        void this.hydrateOperationalDataFromHostinger();
+        void this.refreshUsersFromHostinger();
+      }
       return true;
     } catch (err) {
       const candidateUser = this.resolveLocalCandidateUser();

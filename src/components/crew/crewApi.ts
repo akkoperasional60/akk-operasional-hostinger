@@ -123,7 +123,7 @@ async function connectCrewSse() {
 
 export function canClaimLive(): boolean { return CREW_CLAIM_LIVE_ENABLED; }
 
-async function jsonRequest(url: string, method: string, body: any, timeoutMs = 12000): Promise<any> {
+async function jsonRequest(url: string, method: string, body: any, timeoutMs = 10000): Promise<any> {
   const runFetch = async () => {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -263,7 +263,7 @@ export async function recordKm(user: UserProfile, tripId: string, value: string)
   if (!isQaAccount(user)) {
     const gps = await freshGps();
     await jsonRequest(`/api/crew-assignments/${encodeURIComponent(tripId)}/task`, 'POST', { action:'km', value:String(num), gps });
-    void logisticsStore.hydrateOperationalDataFromHostinger(true);
+    logisticsStore.applyPortalShipmentSnapshot({ id: tripId, crewOdometerStart: String(num), km_awal: String(num) });
     notifyCrewChanged();
     return;
   }
@@ -282,7 +282,7 @@ export async function recordEndKm(user: UserProfile, tripId: string, value: stri
   if (!isQaAccount(user)) {
     const gps = await freshGps();
     await jsonRequest(`/api/crew-assignments/${encodeURIComponent(tripId)}/task`, 'POST', { action: 'km_end', value: String(num), gps });
-    void logisticsStore.hydrateOperationalDataFromHostinger(true);
+    logisticsStore.applyPortalShipmentSnapshot({ id: tripId, crewOdometerEnd: String(num), km_akhir: String(num) });
     notifyCrewChanged();
     return;
   }
@@ -458,11 +458,13 @@ export async function markTask(
         ...(task === 'inspection' ? { checklist } : {}),
         ...(task === 'waybill' && departureValidation ? { departureValidation } : {})
       },
-      12000
+      10000
     );
-    if (task === 'inspection') {
-      void driverChecklistService.syncFromServer(true);
-    }
+    logisticsStore.applyPortalShipmentSnapshot(
+      task === 'inspection'
+        ? { id: tripId, crewInspectionDone: true, inspection_done: true }
+        : { id: tripId, crewWaybillValidated: true, waybill_validated: true }
+    );
     notifyCrewChanged();
     return;
   }
@@ -474,7 +476,7 @@ export async function markTask(
       ...(task === 'inspection' ? { checklist } : {}),
       ...(task === 'waybill' && departureValidation ? { departureValidation } : {})
     },
-    12000
+    10000
   );
   if (task === 'inspection' && checklist) {
     const qaTrip = (await fetchQaTrips()).find(t => t.id === tripId) || res?.trip;
@@ -540,7 +542,7 @@ export async function moveTrip(user: UserProfile, tripId: string, next: 'going' 
   }
   const gps = await freshGps();
   // Centralized server transaction updates shipment status & shift check-in/out for both Driver & Helper.
-  await jsonRequest(
+  const res = await jsonRequest(
     `/api/driver-portal/shipments/${encodeURIComponent(tripId)}/status`,
     'PATCH',
     {
@@ -548,10 +550,11 @@ export async function moveTrip(user: UserProfile, tripId: string, next: 'going' 
       status: next === 'going' ? 'in_transit' : 'delivered',
       gps
     },
-    12000
+    10000
   );
-  void driverShiftService.syncFromServer();
-  void driverReportService.syncWithServer(true);
+  if (res?.shipment) {
+    logisticsStore.applyPortalShipmentSnapshot(res.shipment);
+  }
   notifyCrewChanged();
 }
 
@@ -564,6 +567,7 @@ export interface WorkReportExtra {
   issueItemName?: string;
   issueQty?: string;
   kendalaSubType?: 'jalan_rute' | 'antri_customer';
+  tripSnapshot?: FieldTrip;
 }
 
 export async function submitWorkReport(
@@ -685,7 +689,10 @@ export async function submitWorkReport(
     notifyCrewChanged();
     return;
   }
-  const live = (await fetchLiveTrips()).find(t => t.id === tripId);
+  const live =
+    extra?.tripSnapshot && extra.tripSnapshot.id === tripId
+      ? extra.tripSnapshot
+      : (await fetchLiveTrips()).find(t => t.id === tripId);
   if (!live || !assertTripVisible(user, live) || !slotForUser(live, user)) throw new Error('Kiriman tidak tersedia untuk akun ini.');
   const slot = slotForUser(live, user)!;
   const allowed = slot === 'driver' ? ['bbm','kendala'] : ['toko','kendala','retur','form_kirim'];
@@ -696,7 +703,8 @@ export async function submitWorkReport(
   }
   const gps = evidence?.gps || gpsFix!;
   const resolvedPlate = live.schedule?.fleet?.plateNumber || live.fleetLabel;
-  await jsonRequest(
+  const nowIso = new Date().toISOString();
+  const res = await jsonRequest(
     `/api/crew-assignments/${encodeURIComponent(tripId)}/report`,
     'POST',
     {
@@ -731,14 +739,40 @@ export async function submitWorkReport(
         gpsLatitude: gps.latitude,
         gpsLongitude: gps.longitude,
         gpsAccuracy: gps.accuracy,
-        timestamp: new Date().toISOString(),
+        timestamp: nowIso,
         status: 'submitted',
         source: 'crew_v65'
       }
     },
-    12000
+    10000
   );
-  void driverReportService.syncWithServer(true);
+  driverReportService.ingestPortalReports([
+    {
+      id: res?.reportId || `crew-v68-${Date.now()}`,
+      scheduleId: tripId,
+      deliveryId: tripId,
+      trackingNumber: live.trackingNumber,
+      type: kind,
+      note: note.trim(),
+      by: user.fullName || live.driver?.name || '-',
+      driverName: live.driver?.name || '-',
+      helperName: live.helper?.name || '-',
+      userRole: slot === 'driver' ? 'Driver' : 'Helper',
+      at: nowIso,
+      areaName: live.area,
+      plateNumber: resolvedPlate,
+      customerOutletName: cleanOutlet,
+      invoiceNumber: cleanInvoice,
+      issueItemName: cleanItemName,
+      issueQty: cleanItemQty,
+      fuelLocation: kind === 'bbm' ? (extra?.fuelLocation || 'Farly') : undefined,
+      fuelUrgentReason: kind === 'bbm' ? extra?.fuelUrgentReason?.trim() : undefined,
+      hasPhoto: mergedPhotos.length > 0,
+      photoCount: mergedPhotos.length,
+      status: kind === 'kendala' || kind === 'retur' ? 'pending' : 'verified',
+      gps
+    }
+  ]);
   notifyCrewChanged();
 }
 
@@ -751,12 +785,14 @@ export async function acknowledgeSolution(user: UserProfile, reportId: string): 
     notifyCrewChanged();
     return;
   }
-  await jsonRequest(
+  const payload = await jsonRequest(
     `/api/driver-reports/${encodeURIComponent(cleanId)}/acknowledge`,
     'PATCH',
     { crewName },
-    12000
+    10000
   );
-  await driverReportService.syncWithServer(true).catch(() => {});
+  if (payload?.report) {
+    driverReportService.ingestPortalReports([payload.report]);
+  }
   notifyCrewChanged();
 }

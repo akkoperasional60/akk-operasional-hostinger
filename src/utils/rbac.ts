@@ -629,7 +629,7 @@ export const CANONICAL_SIDEBAR_MODULES: CanonicalModuleDef[] = [
       { id: 'finance_validasi_form_kirim', name: 'Validasi Form Kirim' },
       { id: 'finance_billing_app', name: 'Aplikasi Penagihan Pelanggan (Mobile)' },
       { id: 'finance_unpaid_invoices', name: 'Faktur Belum Lunas' },
-      { id: 'finance_overdue_receivables', name: 'Piutang Macet' }
+      { id: 'finance_overdue_receivables', name: 'Umur Piutang Pelanggan' }
     ]
   },
   {

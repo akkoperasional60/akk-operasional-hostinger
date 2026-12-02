@@ -57,7 +57,6 @@ import { getCanonicalFleetOrderIndex, sortFleetsByCanonicalOrder } from '../data
 import { OFFICIAL_DESTINATION_AREAS } from '../utils/areaNormalizer';
 import { FuelConsumptionReportModal } from './FuelConsumptionReportModal';
 import { FuelWeeklyReportView } from './FuelWeeklyReportView';
-import { KmRecapManagement } from './KmRecapManagement';
 import { compressImageForUpload, formatBytesKb } from '../utils/imageCompressor';
 
 interface FuelEfficiencyManagementProps {
@@ -116,7 +115,7 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
   const [schedules, setSchedules] = useState<Schedule[]>(() => logisticsStore.getSchedules());
 
   const [activeTab, setActiveTab] = useState<
-    'overview' | 'liter_km' | 'km_recap' | 'weekly_report' | 'leaderboard' | 'logs'
+    'overview' | 'liter_km' | 'weekly_report' | 'leaderboard' | 'logs'
   >('overview');
   const [selectedBranchFilter, setSelectedBranchFilter] = useState<'all' | 'cab-banyuwangi' | 'cab-sidoarjo'>('all');
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
@@ -1540,7 +1539,6 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
           {[
             { id: 'overview', label: 'Analisis Efisiensi' },
             { id: 'liter_km', label: `L/KM Unit (${fleetSummaries.length})` },
-            { id: 'km_recap', label: 'Rekap KM Berangkat & Pulang' },
             { id: 'weekly_report', label: 'Rekapitulasi BBM' },
             { id: 'leaderboard', label: `Eco-Driver (${driverScores.length})` },
             { id: 'logs', label: `Audit Riwayat BBM (${reconciledLogs.length})` }
@@ -1560,13 +1558,13 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
           ))}
         </div>
 
-        {onNavigateToKmRecap && activeTab !== 'km_recap' && (
+        {onNavigateToKmRecap && (
           <button
             type="button"
-            onClick={() => setActiveTab('km_recap')}
+            onClick={onNavigateToKmRecap}
             className="text-xs font-semibold text-blue-600 hover:text-blue-700 cursor-pointer whitespace-nowrap"
           >
-            Buka Halaman Rekap KM Penuh &rarr;
+            Buka Halaman Rekap KM Armada &rarr;
           </button>
         )}
       </div>
@@ -2101,18 +2099,7 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
       )}
 
       {/* =================================================================== */}
-      {/* TAB 3: EMBEDDED REKAP KM BERANGKAT & PULANG                         */}
-      {/* =================================================================== */}
-      {activeTab === 'km_recap' && (
-        <KmRecapManagement
-          embedded
-          branchFilterExternal={selectedBranchFilter}
-          onNavigateToFuel={() => setActiveTab('overview')}
-        />
-      )}
-
-      {/* =================================================================== */}
-      {/* TAB 4: REKAPITULASI MINGGUAN / RENTANG TANGGAL                      */}
+      {/* TAB 3: REKAPITULASI MINGGUAN / RENTANG TANGGAL                      */}
       {/* =================================================================== */}
       {activeTab === 'weekly_report' && (
         <FuelWeeklyReportView
@@ -2493,14 +2480,14 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
       {/* MODAL 1: CATAT / EDIT BBM                                           */}
       {/* =================================================================== */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4 overflow-y-auto">
           <div
             ref={modalDropdownRef}
-            className="bg-white border border-slate-200 rounded-xl w-full max-w-2xl max-h-[92vh] overflow-y-auto"
+            className="bg-white border border-slate-200 rounded-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden"
           >
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between sticky top-0 bg-white z-20">
+            <div className="shrink-0 px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-white">
               <div>
-                <h2 className="text-lg font-bold text-slate-900">
+                <h2 className="text-base font-bold text-slate-900">
                   {editingLogId ? 'Edit Catatan Pengisian BBM' : 'Catat Pengisian BBM Baru'}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
@@ -2510,13 +2497,14 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
               <button
                 type="button"
                 onClick={() => setIsAddModalOpen(false)}
-                className="p-2 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 cursor-pointer"
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 cursor-pointer shrink-0"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveFuelLog} className="p-5 space-y-4">
+            <form onSubmit={handleSaveFuelLog} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+              <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3.5">
               {formError && (
                 <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -3006,11 +2994,12 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                 )}
               </div>
 
-              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              </div>
+              <div className="shrink-0 px-5 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
                   onClick={() => setIsAddModalOpen(false)}
-                  className="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+                  className="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
                 >
                   Batal
                 </button>
@@ -3038,11 +3027,11 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
       {/* MODAL 2: KALKULATOR ESTIMASI BBM                                    */}
       {/* =================================================================== */}
       {isCalculatorModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-2xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="shrink-0 px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-white">
               <div>
-                <h2 className="text-lg font-bold text-slate-900">Kalkulator Estimasi Biaya BBM Rute</h2>
+                <h2 className="text-base font-bold text-slate-900">Kalkulator Estimasi Biaya BBM Rute</h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Hitung kebutuhan liter dan biaya per KM / per box berdasarkan standar rasio tipe armada.
                 </p>
@@ -3050,13 +3039,13 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
               <button
                 type="button"
                 onClick={() => setIsCalculatorModalOpen(false)}
-                className="p-2 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 cursor-pointer"
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 cursor-pointer shrink-0"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-5 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Preset Rute</label>
@@ -3168,7 +3157,7 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
               </div>
             </div>
 
-            <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex justify-end">
+            <div className="shrink-0 px-5 py-3 border-t border-slate-200 bg-slate-50 flex justify-end">
               <button
                 type="button"
                 onClick={() => setIsCalculatorModalOpen(false)}
@@ -3185,23 +3174,23 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
       {/* MODAL 3: SLIP DETAIL PENGISIAN BBM                                  */}
       {/* =================================================================== */}
       {selectedLogForDetail && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="shrink-0 px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-white">
               <div>
-                <h3 className="text-base font-bold text-slate-900">Slip Bukti Pengisian BBM</h3>
+                <h3 className="text-sm font-bold text-slate-900">Slip Bukti Pengisian BBM</h3>
                 <p className="text-xs text-slate-500 font-mono mt-0.5">ID: {selectedLogForDetail.id}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedLogForDetail(null)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 cursor-pointer"
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 cursor-pointer shrink-0"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-5 space-y-2.5 text-sm">
+            <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-2.5 text-sm">
               {[
                 { label: 'Tanggal', value: selectedLogForDetail.date },
                 { label: 'Armada', value: `${selectedLogForDetail.initialCode || selectedLogForDetail.plateNumber} (${selectedLogForDetail.plateNumber})` },
@@ -3292,7 +3281,7 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
               )}
             </div>
 
-            <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2">
+            <div className="shrink-0 px-5 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => window.print()}

@@ -5,6 +5,7 @@ import {
   OutboundWaybillCargoItem
 } from '../types';
 import { logisticsStore } from './store';
+import { shouldIsolateLogisticsStartup } from '../utils/navigationRoutes';
 
 const STORAGE_KEY = 'akk_driver_outbound_waybills_v3';
 
@@ -21,9 +22,11 @@ class DriverWaybillService {
           localStorage.removeItem(STORAGE_KEY);
         }
       } catch {}
-      setTimeout(() => {
-        void this.syncFromServer();
-      }, 200);
+      if (!shouldIsolateLogisticsStartup()) {
+        setTimeout(() => {
+          void this.syncFromServer();
+        }, 200);
+      }
     }
   }
 

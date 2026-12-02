@@ -1,5 +1,20 @@
 import * as XLSX from 'xlsx';
 
+export const INDONESIAN_MONTHS = [
+  { value: '01', label: 'Januari' },
+  { value: '02', label: 'Februari' },
+  { value: '03', label: 'Maret' },
+  { value: '04', label: 'April' },
+  { value: '05', label: 'Mei' },
+  { value: '06', label: 'Juni' },
+  { value: '07', label: 'Juli' },
+  { value: '08', label: 'Agustus' },
+  { value: '09', label: 'September' },
+  { value: '10', label: 'Oktober' },
+  { value: '11', label: 'November' },
+  { value: '12', label: 'Desember' }
+] as const;
+
 export const getTodayWibIso = (): string => {
   try {
     return new Intl.DateTimeFormat('en-CA', {
@@ -12,6 +27,38 @@ export const getTodayWibIso = (): string => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
+};
+
+export const getTodayWibYearMonth = (): { year: string; month: string; periodMonth: string } => {
+  const iso = getTodayWibIso();
+  const [year, month] = iso.split('-');
+  return {
+    year: year || '2026',
+    month: month || '12',
+    periodMonth: `${year || '2026'}-${month || '12'}`
+  };
+};
+
+export const formatPeriodMonthLabel = (ym?: string | null): string => {
+  const clean = String(ym || '').trim().slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(clean)) return clean || '-';
+  const [y, m] = clean.split('-');
+  const found = INDONESIAN_MONTHS.find(item => item.value === m);
+  return found ? `${found.label} ${y}` : clean;
+};
+
+export const buildYearOptions = (existingPeriods: string[] = []): string[] => {
+  const currentYear = Number(getTodayWibYearMonth().year) || 2026;
+  const years = new Set<string>([
+    String(currentYear - 1),
+    String(currentYear),
+    String(currentYear + 1)
+  ]);
+  for (const pm of existingPeriods) {
+    const y = String(pm || '').slice(0, 4);
+    if (/^\d{4}$/.test(y)) years.add(y);
+  }
+  return Array.from(years).sort((a, b) => Number(a) - Number(b));
 };
 
 export const formatIdrCurrency = (val: number): string => {

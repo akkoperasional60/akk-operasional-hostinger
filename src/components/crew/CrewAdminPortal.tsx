@@ -2,9 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Camera, CheckCircle2, ChevronDown, ClipboardCheck, CloudOff, FileClock, FileText, FlaskConical, LoaderCircle, MapPin, RefreshCw, RotateCcw, Search, ShieldCheck, Truck, X } from 'lucide-react';
 import type { UserProfile } from '../../types';
-import { isCompleted, isTodayOrTomorrowTrip, WORK_FOR_SLOT, WORK_LABELS, type CrewSlot, type FieldTrip } from './crewModel';
+import { fetchPortalPhoto, isCompleted, isTodayOrTomorrowTrip, WORK_FOR_SLOT, WORK_LABELS, type CrewSlot, type FieldReport, type FieldTrip, type InspectionChecklistEntry } from './crewModel';
 import { getTripsForUser, listenCrewChanged, resetTripAssignment } from './crewApi';
-import { ActiveTrip, ActionGrid, Button, Empty, Heading, IconTile, Journey, Panel, shortDate, Status, TABS, TAB_ART, TaskRow, TripCard, type Screen } from './CrewFieldUI';
+import { ActiveTrip, ActionGrid, Button, Dialog, Empty, Heading, IconTile, Journey, Panel, shortDate, Status, TABS, TAB_ART, TaskRow, TripCard, type Screen } from './CrewFieldUI';
 import { CrewArt } from './CrewIllustrations';
 import CrewSystemTestSandbox from './CrewSystemTestSandbox';
 import './crewFieldV66.css';
@@ -33,6 +33,9 @@ export default function CrewAdminPortal({currentUser: user}: {currentUser: UserP
   const [confirmResetId, setConfirmResetId] = useState<string | null>(null);
   const [resetBusy, setResetBusy] = useState(false);
   const [testMode, setTestMode] = useState(false);
+  const [loadedChecklists, setLoadedChecklists] = useState<Record<string, InspectionChecklistEntry[]>>({});
+  const [loadingChecklistId, setLoadingChecklistId] = useState<string | null>(null);
+  const [photoModal, setPhotoModal] = useState<{ title: string; urls: string[]; loading: boolean; error?: string } | null>(null);
   const refreshRef = useRef<() => void>(NO_WRITE);
   const mainRef = useRef<HTMLElement | null>(null);
 
@@ -129,6 +132,50 @@ export default function CrewAdminPortal({currentUser: user}: {currentUser: UserP
   const canResetSelected = Boolean(
     isSuperAdmin && selected && (selected.driver || selected.helper || selected.phase !== 'waiting' || selected.odometerStart || selected.inspectionDone || selected.waybillValidated)
   );
+  const selectedChecklist = selected
+    ? (selected.inspectionChecklist && selected.inspectionChecklist.length > 0
+        ? selected.inspectionChecklist
+        : loadedChecklists[selected.id])
+    : undefined;
+
+  const handleLoadChecklistOnDemand = async (tripId: string) => {
+    if (loadingChecklistId === tripId) return;
+    setLoadingChecklistId(tripId);
+    try {
+      const res = await fetchPortalPhoto('checklist', tripId);
+      if (Array.isArray(res.items) && res.items.length > 0) {
+        setLoadedChecklists(prev => ({ ...prev, [tripId]: res.items as InspectionChecklistEntry[] }));
+      } else if (res.photoUrls.length > 0) {
+        setPhotoModal({ title: 'Foto Cek Armada', urls: res.photoUrls, loading: false });
+      } else {
+        setError('Foto & detail cek armada belum tersedia.');
+      }
+    } catch (e: any) {
+      setError(e?.message || 'Gagal memuat detail cek armada.');
+    } finally {
+      setLoadingChecklistId(null);
+    }
+  };
+
+  const handleOpenReportPhoto = async (report: FieldReport, title: string) => {
+    if (report.photo || (Array.isArray(report.photoUrls) && report.photoUrls.length > 0)) {
+      const urls = report.photoUrls && report.photoUrls.length > 0 ? report.photoUrls : report.photo ? [report.photo] : [];
+      setPhotoModal({ title, urls, loading: false });
+      return;
+    }
+    setPhotoModal({ title, urls: [], loading: true });
+    try {
+      const res = await fetchPortalPhoto('report', report.id);
+      setPhotoModal({
+        title,
+        urls: res.photoUrls,
+        loading: false,
+        error: res.photoUrls.length === 0 ? 'Foto tidak ditemukan di server.' : undefined
+      });
+    } catch (e: any) {
+      setPhotoModal({ title, urls: [], loading: false, error: e?.message || 'Gagal memuat foto.' });
+    }
+  };
   const tripPicker = (all = false) => <label className="cv66-picker cv70-wide"><span>Kiriman</span><select aria-label="Pilih kiriman" value={all ? selectedId : selected?.id || ''} onChange={e=>setSelectedId(e.target.value)}>{all && <option value="">Semua kiriman</option>}{filtered.map(t=><option key={t.id} value={t.id}>{t.area} · {shortDate(t.date)} · {t.fleetLabel}</option>)}</select><ChevronDown size={17}/></label>;
 
   if (isSuperAdmin && testMode) {
@@ -218,9 +265,26 @@ export default function CrewAdminPortal({currentUser: user}: {currentUser: UserP
                   {slot==='driver'?<>
                     <div className="cv66-km"><div className="cv66-km-label"><IconTile icon={Truck} art={selected.odometerStart?'success':'gauge'} tone={selected.odometerStart?'green':'blue'}/><span className="cv66-row-title">KM Awal</span><span className={selected.odometerStart?'cv66-km-value':'cv66-meta'}>{selected.odometerStart?`${selected.odometerStart} km`:'Belum diisi'}</span></div></div>
                     <TaskRow icon={ShieldCheck} label="Cek Armada" detail={selected.inspectionDone?'7 kondisi & 4 foto bukti tersimpan':'Belum diperiksa'} done={Boolean(selected.inspectionDone)} disabled onClick={NO_WRITE}/>
-                    {selected.inspectionDone && selected.inspectionChecklist && selected.inspectionChecklist.length > 0 && (
+                    {selected.inspectionDone && (!selectedChecklist || selectedChecklist.length === 0) && (
+                      <div className="pt-2">
+                        <button
+                          type="button"
+                          disabled={loadingChecklistId === selected.id}
+                          onClick={() => void handleLoadChecklistOnDemand(selected.id)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-600 hover:bg-slate-50 shadow-none disabled:opacity-60"
+                        >
+                          {loadingChecklistId === selected.id ? (
+                            <LoaderCircle size={13} className="cv66-spin"/>
+                          ) : (
+                            <Camera size={13}/>
+                          )}
+                          <span>{loadingChecklistId === selected.id ? 'Memuat Foto Cek Armada...' : 'Lihat Foto & Detail Cek Armada'}</span>
+                        </button>
+                      </div>
+                    )}
+                    {selected.inspectionDone && selectedChecklist && selectedChecklist.length > 0 && (
                       <div className="cv72-admin-checklist">
-                        {selected.inspectionChecklist.map(item => {
+                        {selectedChecklist.map(item => {
                           const isWarn = item.status === 'Tidak Normal' || item.status === 'Tidak' || item.status === 'Tidak Ada';
                           return (
                             <div key={item.key} className="cv72-admin-check-item">
@@ -297,11 +361,23 @@ export default function CrewAdminPortal({currentUser: user}: {currentUser: UserP
                         <p className="cv76-sol-text cv76-sol-text--spv">&ldquo;{report.solution}&rdquo;</p>
                       </div>
                     )}
-                    {report.gps && (
-                      <span className="cv66-meta cv66-inline">
-                        <MapPin size={14}/>GPS tercatat · ±{Math.round(report.gps.accuracy)} m
-                      </span>
-                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      {report.gps ? (
+                        <span className="cv66-meta cv66-inline">
+                          <MapPin size={14}/>GPS tercatat · ±{Math.round(report.gps.accuracy)} m
+                        </span>
+                      ) : <span />}
+                      {(report.hasPhoto || report.has_photo || report.photoAttached || report.photo) && (
+                        <button
+                          type="button"
+                          onClick={() => void handleOpenReportPhoto(report, `Foto ${WORK_LABELS[report.type] || report.type} · ${trip.area}`)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-600 hover:bg-slate-50 shadow-none"
+                        >
+                          <Camera size={13}/>
+                          <span>Lihat Foto</span>
+                        </button>
+                      )}
+                    </div>
                   </article>
                 );
               }) : <Empty icon={FileText} title="Belum ada laporan"/>}
@@ -315,5 +391,33 @@ export default function CrewAdminPortal({currentUser: user}: {currentUser: UserP
       </main>
       <nav className="cv66-tabs" aria-label="Navigasi Portal Driver">{TABS.map(({id,label})=><motion.button type="button" key={id} aria-current={screen===id?'page':undefined} className={`cv66-tab ${screen===id?'cv66-tab--active':''}`} onClick={()=>nav(id)} whileTap={reduced?undefined:{scale:.95}}>{screen===id && <motion.span className="cv69-tab-indicator" layoutId="cv70-monitor-tab" transition={reduced?{duration:0}:{type:'spring',stiffness:440,damping:36}}/>}<CrewArt name={TAB_ART[id]} size={30} active={screen===id}/><span className="cv69-tab-label">{label}</span></motion.button>)}</nav>
     </div>
+    <AnimatePresence>
+      {photoModal && (
+        <Dialog key="admin-photo-modal" title={photoModal.title} onClose={() => setPhotoModal(null)}>
+          {photoModal.loading ? (
+            <div className="flex items-center justify-center gap-2 py-8 text-sm text-slate-600">
+              <LoaderCircle size={18} className="cv66-spin text-blue-600"/>
+              <span>Memuat foto dari server...</span>
+            </div>
+          ) : photoModal.error ? (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-center text-xs font-medium text-rose-700">
+              {photoModal.error}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {photoModal.urls.map((url, idx) => (
+                <img
+                  key={`admin-photo-${idx}`}
+                  src={url}
+                  alt={`${photoModal.title} ${idx + 1}`}
+                  className="w-full max-h-80 object-contain rounded-xl border border-slate-200 bg-slate-50"
+                />
+              ))}
+            </div>
+          )}
+          <Button variant="secondary" onClick={() => setPhotoModal(null)}>Tutup</Button>
+        </Dialog>
+      )}
+    </AnimatePresence>
   </section>;
 }

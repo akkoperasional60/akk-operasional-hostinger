@@ -1,5 +1,6 @@
 import { resolvePreciseCustomerGps } from '../utils/preciseCustomerGps';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout';
+import { shouldIsolateLogisticsStartup } from '../utils/navigationRoutes';
 
 export interface DriverHelperReport {
   id: string;
@@ -194,7 +195,9 @@ class DriverReportService {
         }
       } catch {}
 
-      void this.syncWithServer(true);
+      if (!shouldIsolateLogisticsStartup()) {
+        void this.syncWithServer(true);
+      }
     }
   }
 
@@ -354,12 +357,20 @@ class DriverReportService {
 
     const run = (async () => {
       try {
-        const res = await fetchWithTimeout(`/api/driver-reports/${encodeURIComponent(cleanId)}/photo`, {
+        let res = await fetchWithTimeout(`/api/driver-portal/photo/report/${encodeURIComponent(cleanId)}`, {
           method: 'GET',
           credentials: 'include',
           headers: this.getAuthHeaders(),
           timeoutMs: 8000
         });
+        if (!res.ok) {
+          res = await fetchWithTimeout(`/api/driver-reports/${encodeURIComponent(cleanId)}/photo`, {
+            method: 'GET',
+            credentials: 'include',
+            headers: this.getAuthHeaders(),
+            timeoutMs: 8000
+          });
+        }
         const json = await res.json().catch(() => ({}));
         if (!res.ok || json?.success === false) {
           throw new Error(json?.error || `Gagal memuat foto laporan (${res.status})`);
@@ -721,6 +732,72 @@ class DriverReportService {
 
   public getReports(): DriverHelperReport[] {
     return this.getStoredReports();
+  }
+
+  public ingestPortalReports(portalReports: any[]): void {
+    if (!Array.isArray(portalReports) || portalReports.length === 0) return;
+    const categoryByType: Record<string, DriverHelperReport['category']> = {
+      bbm: 'isi_bbm',
+      kendala: 'kendala_jalan',
+      toko: 'istirahat',
+      retur: 'retur',
+      form_kirim: 'akhir_kiriman'
+    };
+    const mapped: DriverHelperReport[] = portalReports
+      .filter((r: any) => r && r.id)
+      .map((r: any) => {
+        const rawCat = String(r.category || '').trim();
+        const typeKey = String(r.type || '').trim().toLowerCase();
+        const category = (rawCat || categoryByType[typeKey] || 'kendala_jalan') as DriverHelperReport['category'];
+        const ts = String(r.at || r.timestamp || new Date().toISOString());
+        const hasPhoto = Boolean(r.hasPhoto || r.has_photo || r.photoAttached || r.photoUrl || (Array.isArray(r.photoUrls) && r.photoUrls.length > 0));
+        const readFlag = Boolean(r.isReadByCrew || r.is_read_by_crew || r.driverAcknowledged);
+        return {
+          id: String(r.id),
+          timestamp: ts,
+          date: r.date ? String(r.date) : getLocalDateStr(ts),
+          driverId: String(r.driverId || ''),
+          driverName: String(r.driverName || r.by || '-'),
+          reportedByName: r.by ? String(r.by) : undefined,
+          userRole: r.userRole ? String(r.userRole) : undefined,
+          helperName: r.helperName ? String(r.helperName) : undefined,
+          plateNumber: sanitizeOperationalPlate(r.plateNumber),
+          category,
+          areaName: String(r.areaName || '-'),
+          deliveryId: String(r.deliveryId || r.scheduleId || ''),
+          scheduleId: String(r.scheduleId || r.deliveryId || ''),
+          trackingNumber: r.trackingNumber ? String(r.trackingNumber) : undefined,
+          fleetId: r.fleetId ? String(r.fleetId) : undefined,
+          branchId: r.branchId ? String(r.branchId) : undefined,
+          cabangId: r.branchId ? String(r.branchId) : undefined,
+          notes: String(r.note || r.notes || ''),
+          photoUrl: null,
+          photoUrls: [],
+          hasPhoto,
+          has_photo: hasPhoto,
+          photoCount: Number(r.photoCount || (hasPhoto ? 1 : 0)),
+          latitude: r.gps?.latitude !== undefined ? Number(r.gps.latitude) : undefined,
+          longitude: r.gps?.longitude !== undefined ? Number(r.gps.longitude) : undefined,
+          status: (r.status || 'pending') as DriverHelperReport['status'],
+          customerOutletName: r.customerOutletName ? String(r.customerOutletName) : undefined,
+          customerQueueStatus: r.customerQueueStatus || undefined,
+          invoiceNumber: r.invoiceNumber ? String(r.invoiceNumber) : undefined,
+          issueItemName: r.issueItemName ? String(r.issueItemName) : undefined,
+          issueQty: r.issueQty ? String(r.issueQty) : undefined,
+          fuelLocation: r.fuelLocation ? String(r.fuelLocation) : undefined,
+          fuelUrgentReason: r.fuelUrgentReason ? String(r.fuelUrgentReason) : undefined,
+          solution: r.solution ? String(r.solution) : undefined,
+          solutionBy: r.solutionBy ? String(r.solutionBy) : undefined,
+          solutionAt: r.solutionAt ? String(r.solutionAt) : undefined,
+          driverAcknowledged: readFlag,
+          driverAcknowledgedAt: r.driverAcknowledgedAt ? String(r.driverAcknowledgedAt) : undefined,
+          isReadByCrew: readFlag,
+          is_read_by_crew: readFlag,
+          readByCrewName: r.readByCrewName ? String(r.readByCrewName) : undefined,
+          readByCrewAt: r.readByCrewAt ? String(r.readByCrewAt) : undefined
+        };
+      });
+    this.mergeIncomingReports(mapped, false);
   }
 
   public addReport(

@@ -1,4 +1,5 @@
 import { branchStore } from './branchStore';
+import { shouldIsolateLogisticsStartup } from '../utils/navigationRoutes';
 
 export type FormKirimFinanceStatus = 'pending_finance' | 'approved_finance' | 'revision_needed';
 export type FormKirimDriverStatus = 'waiting_finance' | 'ready_for_driver' | 'in_transit' | 'delivered';
@@ -926,7 +927,9 @@ class FormKirimStore {
       window.addEventListener(EVENT_NAME, () => {
         this.listeners.forEach(cb => cb());
       });
-      void this.hydrateFromServer(true, true);
+      if (!shouldIsolateLogisticsStartup()) {
+        void this.hydrateFromServer(true, true);
+      }
     }
   }
 

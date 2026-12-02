@@ -4,6 +4,7 @@ import { driverReportService, getLocalDateStr } from './driverReportService';
 import { logisticsStore } from './store';
 import { getUserRoleDisplayTitle } from '../utils/rbac';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout';
+import { shouldIsolateLogisticsStartup } from '../utils/navigationRoutes';
 
 const SHIFTS_STORAGE_KEY = 'akk_driver_shifts_v2';
 const PINS_STORAGE_KEY = 'akk_driver_pins_v2';
@@ -116,7 +117,9 @@ class DriverShiftService {
           sessionStorage.removeItem(PINS_STORAGE_KEY);
         }
       } catch {}
-      void this.syncFromServer();
+      if (!shouldIsolateLogisticsStartup()) {
+        void this.syncFromServer();
+      }
     }
   }
 

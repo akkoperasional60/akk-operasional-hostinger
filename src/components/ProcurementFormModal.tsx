@@ -174,88 +174,90 @@ export const ProcurementFormModal: React.FC<ProcurementFormModalProps> = ({ isOp
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto">
-        <div className="flex justify-between items-center p-5 border-b">
+    <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center p-4 z-50 overflow-y-auto">
+      <div className="bg-white border border-slate-200 rounded-xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
+        <div className="shrink-0 flex justify-between items-center px-5 py-3.5 border-b border-slate-200 bg-white">
           <div>
-            <h2 className="text-lg font-bold text-gray-800">Formulir Pengadaan Armada</h2>
-            <p className="text-xs text-gray-500">PT Anugrah Kemasan Kreatif - Logistik & Pengadaan Armada</p>
+            <h2 className="text-base font-bold text-slate-900">Formulir Pengadaan Armada</h2>
+            <p className="text-xs text-slate-500">PT Anugrah Kemasan Kreatif - Logistik & Pengadaan Armada</p>
           </div>
-          <button onClick={onClose} className="p-1 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition cursor-pointer">
-            <X size={20} />
+          <button onClick={onClose} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer">
+            <X size={18} />
           </button>
         </div>
 
-        {validationError && (
-          <div className="mx-6 mt-4 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-800 text-xs flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-            <span>{validationError}</span>
-          </div>
-        )}
+        <div className="flex-1 min-h-0 overflow-y-auto">
+          {validationError && (
+            <div className="mx-5 mt-4 p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-800 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>{validationError}</span>
+            </div>
+          )}
 
-        <div className="p-6 space-y-6" ref={componentRef}>
-          {/* Input Fields (Visible for editing) */}
-          <div className="grid grid-cols-2 gap-4 bg-gray-50 p-4 rounded-xl border border-gray-200 print:hidden text-xs">
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Kategori Barang</label>
-              <select className="w-full border p-2 rounded-lg bg-white" value={formData.category} onChange={e => { hasUserEditedRef.current = true; setFormData({...formData, category: e.target.value}); setValidationError(null); }}>
-                <option value="">Pilih Kategori</option>
-                <option value="oli">Oli & Pelumas</option>
-                <option value="ban">Ban & Velg</option>
-                <option value="aki">Aki & Kelistrikan</option>
-                <option value="lainnya">Suku Cadang Lainnya</option>
-              </select>
+          <div className="p-5 space-y-5" ref={componentRef}>
+            {/* Input Fields (Visible for editing) */}
+            <div className="grid grid-cols-2 gap-3.5 bg-slate-50 p-4 rounded-xl border border-slate-200 print:hidden text-xs">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Kategori Barang</label>
+                <select className="w-full border border-slate-200 px-3 py-2 rounded-lg bg-white" value={formData.category} onChange={e => { hasUserEditedRef.current = true; setFormData({...formData, category: e.target.value}); setValidationError(null); }}>
+                  <option value="">Pilih Kategori</option>
+                  <option value="oli">Oli & Pelumas</option>
+                  <option value="ban">Ban & Velg</option>
+                  <option value="aki">Aki & Kelistrikan</option>
+                  <option value="lainnya">Suku Cadang Lainnya</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Jumlah</label>
+                <input type="number" className="w-full border border-slate-200 px-3 py-2 rounded-lg bg-white" value={formData.quantity} onChange={e => { hasUserEditedRef.current = true; setFormData({...formData, quantity: e.target.value}); setValidationError(null); }} placeholder="Contoh: 2" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Urgensi</label>
+                <select className="w-full border border-slate-200 px-3 py-2 rounded-lg bg-white" value={formData.urgency} onChange={e => { hasUserEditedRef.current = true; setFormData({...formData, urgency: e.target.value}); }}>
+                  <option value="low">Rendah (Rutin)</option>
+                  <option value="medium">Sedang (Dalam 3 Hari)</option>
+                  <option value="high">Tinggi (Mendesak / Urgent)</option>
+                </select>
+              </div>
+              <div className="col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Alasan Pengadaan</label>
+                <textarea className="w-full border border-slate-200 px-3 py-2 rounded-lg bg-white" value={formData.reason} onChange={e => { hasUserEditedRef.current = true; setFormData({...formData, reason: e.target.value}); setValidationError(null); }} rows={2} placeholder="Sebutkan alasan atau kebutuhan armada..."></textarea>
+              </div>
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Jumlah</label>
-              <input type="number" className="w-full border p-2 rounded-lg bg-white" value={formData.quantity} onChange={e => { hasUserEditedRef.current = true; setFormData({...formData, quantity: e.target.value}); setValidationError(null); }} placeholder="Contoh: 2" />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Urgensi</label>
-              <select className="w-full border p-2 rounded-lg bg-white" value={formData.urgency} onChange={e => { hasUserEditedRef.current = true; setFormData({...formData, urgency: e.target.value}); }}>
-                <option value="low">Rendah (Rutin)</option>
-                <option value="medium">Sedang (Dalam 3 Hari)</option>
-                <option value="high">Tinggi (Mendesak / Urgent)</option>
-              </select>
-            </div>
-            <div className="col-span-2">
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Alasan Pengadaan</label>
-              <textarea className="w-full border p-2 rounded-lg bg-white" value={formData.reason} onChange={e => { hasUserEditedRef.current = true; setFormData({...formData, reason: e.target.value}); setValidationError(null); }} rows={2} placeholder="Sebutkan alasan atau kebutuhan armada..."></textarea>
-            </div>
-          </div>
 
-          <table className="w-full border-collapse border rounded-xl overflow-hidden text-xs">
-            <thead>
-              <tr className="bg-gray-100 text-gray-700">
-                <th className="border p-2">NO</th>
-                <th className="border p-2">NAMA BARANG</th>
-                <th className="border p-2">DI TANGAN</th>
-                <th className="border p-2">REQ ORDER</th>
-                <th className="border p-2">TANGGAL DIPERLUKAN</th>
-                <th className="border p-2">UNTUK KEPERLUAN</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...Array(5)].map((_, i) => (
-                <tr key={i} className="text-gray-800">
-                  <td className="border p-2 text-center">{i + 1}</td>
-                  <td className="border p-2 h-8 font-medium">{i === 0 && formData.category ? `${formData.category.toUpperCase()}` : ''}</td>
-                  <td className="border p-2 h-8 text-center">{i === 0 ? '0' : ''}</td>
-                  <td className="border p-2 h-8 text-center font-bold">{i === 0 ? formData.quantity || '' : ''}</td>
-                  <td className="border p-2 h-8 text-center">{i === 0 ? new Date().toLocaleDateString('id-ID') : ''}</td>
-                  <td className="border p-2 h-8">{i === 0 ? 'Operasional Armada' : ''}</td>
+            <table className="w-full border-collapse border border-slate-200 rounded-xl overflow-hidden text-xs">
+              <thead>
+                <tr className="bg-slate-100 text-slate-700">
+                  <th className="border border-slate-200 p-2">NO</th>
+                  <th className="border border-slate-200 p-2">NAMA BARANG</th>
+                  <th className="border border-slate-200 p-2">DI TANGAN</th>
+                  <th className="border border-slate-200 p-2">REQ ORDER</th>
+                  <th className="border border-slate-200 p-2">TANGGAL DIPERLUKAN</th>
+                  <th className="border border-slate-200 p-2">UNTUK KEPERLUAN</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {[...Array(5)].map((_, i) => (
+                  <tr key={i} className="text-slate-800">
+                    <td className="border border-slate-200 p-2 text-center">{i + 1}</td>
+                    <td className="border border-slate-200 p-2 h-8 font-medium">{i === 0 && formData.category ? `${formData.category.toUpperCase()}` : ''}</td>
+                    <td className="border border-slate-200 p-2 h-8 text-center">{i === 0 ? '0' : ''}</td>
+                    <td className="border border-slate-200 p-2 h-8 text-center font-bold">{i === 0 ? formData.quantity || '' : ''}</td>
+                    <td className="border border-slate-200 p-2 h-8 text-center">{i === 0 ? new Date().toLocaleDateString('id-ID') : ''}</td>
+                    <td className="border border-slate-200 p-2 h-8">{i === 0 ? 'Operasional Armada' : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
 
-        <div className="p-5 border-t flex flex-wrap justify-end gap-2 bg-slate-50">
-          <button onClick={onClose} className="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-xl text-xs font-semibold transition cursor-pointer">Tutup</button>
+        <div className="shrink-0 px-5 py-3 border-t border-slate-200 flex flex-wrap justify-end gap-2.5 bg-slate-50">
+          <button onClick={onClose} className="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold transition cursor-pointer">Tutup</button>
           <button 
             type="button"
             onClick={handleDownloadPdf}
-            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-xs active:scale-95"
+            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
             title="Unduh Berkas PDF Resmi Permintaan Pengadaan"
           >
             <Download size={15} /> Unduh PDF
@@ -263,7 +265,7 @@ export const ProcurementFormModal: React.FC<ProcurementFormModalProps> = ({ isOp
           <button 
             type="button"
             onClick={handlePrint}
-            className="px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-white transition cursor-pointer active:scale-95"
+            className="px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-white transition cursor-pointer"
           >
             <Printer size={15} /> Cetak
           </button>
@@ -276,7 +278,7 @@ export const ProcurementFormModal: React.FC<ProcurementFormModalProps> = ({ isOp
                 setValidationError('Mohon lengkapi data sebelum menyimpan.');
               }
             }}
-            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
           >
             <Save size={15} /> Simpan ke Inventaris
           </button>

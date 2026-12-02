@@ -11,7 +11,7 @@ import { logisticsStore } from '../../services/store';
 import { driverReportService, type DriverHelperReport } from '../../services/driverReportService';
 import { formKirimStore, type FormKirimInvoiceItem } from '../../services/formKirimStore';
 import {
-  FUEL_STATION_CHOICES, VEHICLE_CHECKLIST_ITEMS, WORK_FOR_SLOT, WORK_LABELS, isQaAccount, isCompleted,
+  FUEL_STATION_CHOICES, VEHICLE_CHECKLIST_ITEMS, WORK_FOR_SLOT, WORK_LABELS, fetchPortalPhoto, isQaAccount, isCompleted,
   isTodayOrTomorrowTrip, slotForUser, validateVehicleChecklist,
   type CrewSlot, type DepartureValidationData, type FieldReport, type FieldTrip, type FuelStationChoice,
   type InspectionChecklistEntry, type VehicleChecklistKey, type WorkAction
@@ -149,6 +149,7 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
   const [endKmByTrip, setEndKmByTrip] = useState<Record<string, string>>({});
   const [expandedHistory, setExpandedHistory] = useState<string | null>(null);
   const [reportSyncTick, setReportSyncTick] = useState(0);
+  const [photoModal, setPhotoModal] = useState<{ title: string; urls: string[]; loading: boolean; error?: string } | null>(null);
   const alive = useRef(true);
   const refreshInFlight = useRef<Promise<void> | null>(null);
   const pendingRefresh = useRef(false);
@@ -184,6 +185,7 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
         if (alive.current) {
           loadedOnce.current = true;
           setTrips(next);
+          setReportSyncTick(t => t + 1);
           setClaimReceipt(id => id && next.some(t => t.id === id && slotForUser(t, user)) ? null : id);
           if (!quiet && !afterMutation) setFault('');
 
@@ -237,9 +239,6 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
   useEffect(() => {
     alive.current = true;
     void fetchShipments();
-    void driverReportService.syncWithServer(true).then(() => {
-      if (alive.current) setReportSyncTick(t => t + 1);
-    });
     const poll = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (mutationInFlight.current) {
@@ -247,9 +246,6 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
         return;
       }
       void fetchShipments(true);
-      void driverReportService.syncWithServer(true).then(() => {
-        if (alive.current) setReportSyncTick(t => t + 1);
-      });
     };
     const onReportUpdated = () => {
       if (alive.current) setReportSyncTick(t => t + 1);
@@ -384,7 +380,7 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
     const ids = Array.from(new Set(trips.map(t => t.branchId)));
     return ids.length === 1 ? (ids[0] === 'cab-sidoarjo' ? 'Sidoarjo' : ids[0] === 'cab-banyuwangi' ? 'Nusantara' : '') : '';
   }, [trips]);
-  const modalOpen = Boolean(claimId || taskConfirm || accountOpen || cameraOpen || inspectionCameraKey);
+  const modalOpen = Boolean(claimId || taskConfirm || accountOpen || cameraOpen || inspectionCameraKey || photoModal);
   useEffect(() => { main.current?.scrollTo({top:0, behavior:'instant'}); }, [screen, selectedId, reportKind]);
   useEffect(() => { setKmValue(''); }, [activeTrip?.id]);
   useEffect(() => { if (!reportTrip || screen !== 'laporan') setCameraOpen(false); }, [reportTrip?.id, screen]);
@@ -395,7 +391,6 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
     return () => clearTimeout(timer);
   }, [message]);
   useEffect(() => {
-    void formKirimStore.hydrateFromServer(true);
     return formKirimStore.subscribe(() => setFormKirimTick(t => t + 1));
   }, []);
 
@@ -457,9 +452,6 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
       void fetchShipments(true);
     } else if (next === 'kiriman' || next === 'tugas' || next === 'laporan') {
       void fetchShipments(true);
-      void driverReportService.syncWithServer(true).then(() => {
-        if (alive.current) setReportSyncTick(t => t + 1);
-      });
     }
   };
   const choose = (id: string, next: Screen = 'tugas') => { setSelectedId(id); setScreen(next); resetReport(); clearNotice(); };
@@ -468,7 +460,7 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
     success: string,
     after?: () => void,
     optimisticUpdate?: () => (() => void) | void,
-    timeoutMs = 12000
+    timeoutMs = 10000
   ) => {
     if (mutationInFlight.current) return;
     mutationInFlight.current = true;
@@ -503,9 +495,25 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
   const submitClaim = () => {
     if (!claimId || !claimPosition || !claimPositionAvailable || busy || mutationInFlight.current) return;
     const id = claimId, slot = claimPosition;
-    void invoke(() => claimTrip(user,id,slot), 'Kiriman berhasil diambil.', () => {
-      setClaimReceipt(id); setClaimId(null); setClaimPosition(null); choose(id);
-    });
+    const optimisticMember = { id: `crw-${user.id}`, name: user.fullName || user.email || 'Kru AKK' };
+    void invoke(
+      () => claimTrip(user, id, slot),
+      'Kiriman berhasil diambil.',
+      () => {
+        setClaimReceipt(id);
+        setClaimId(null);
+        setClaimPosition(null);
+        choose(id);
+      },
+      () => {
+        const snapshot = trips;
+        setTrips(prev =>
+          prev.map(t => (t.id === id ? { ...t, [slot]: optimisticMember } : t))
+        );
+        return () => setTrips(snapshot);
+      },
+      10000
+    );
   };
   const resetInspectionForm = () => {
     setInspectionStatuses({});
@@ -590,6 +598,37 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
       setCompressingPhoto(false);
     }
   };
+  const applyOptimisticReport = (
+    targetTrip: FieldTrip,
+    kind: WorkAction,
+    noteText: string,
+    outlet?: string,
+    hasPhotoFlag = true
+  ) => {
+    const snapshot = trips;
+    const optimisticId = `opt-rep-${Date.now()}`;
+    const optimisticReport: FieldReport = {
+      id: optimisticId,
+      type: kind,
+      note: noteText,
+      by: user.fullName || user.email || 'Kru AKK',
+      at: new Date().toISOString(),
+      areaName: targetTrip.area,
+      customerOutletName: outlet,
+      status: kind === 'kendala' || kind === 'retur' ? 'pending' : 'verified',
+      hasPhoto: hasPhotoFlag,
+      has_photo: hasPhotoFlag
+    };
+    setTrips(prev =>
+      prev.map(t =>
+        t.id === targetTrip.id
+          ? { ...t, reports: [optimisticReport, ...(t.reports || [])] }
+          : t
+      )
+    );
+    return () => setTrips(snapshot);
+  };
+
   const sendReport = (e: React.FormEvent) => {
     e.preventDefault();
     if (!reportTrip || !reportKind || !slotForUser(reportTrip, user) || busy || cameraOpen) return;
@@ -610,16 +649,18 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
         return;
       }
       const allPhotos = bbmPhotos.length > 0 ? bbmPhotos.map(p => p.photo) : [primaryEv.photo];
+      const tripSnap = reportTrip;
       void invoke(
         () =>
-          submitWorkReport(user, reportTrip.id, 'bbm', effectiveNote, primaryEv, {
+          submitWorkReport(user, tripSnap.id, 'bbm', effectiveNote, primaryEv, {
             fuelLocation,
             fuelUrgentReason: fuelLocation === 'SPBU Lain (Urgent)' ? fuelUrgentReason.trim() : undefined,
-            photoUrls: allPhotos
+            photoUrls: allPhotos,
+            tripSnapshot: tripSnap
           }),
         'Laporan pengisian BBM tersimpan.',
         resetReport,
-        undefined,
+        () => applyOptimisticReport(tripSnap, 'bbm', effectiveNote),
         10000
       );
       return;
@@ -639,14 +680,18 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
         setFault(invalid || 'Ambil atau unggah foto bukti di toko terlebih dahulu.');
         return;
       }
+      const tripSnap = reportTrip;
+      const cleanOutletVal = outletName.trim();
+      const cleanNoteVal = reportNote.trim();
       void invoke(
         () =>
-          submitWorkReport(user, reportTrip.id, 'toko', reportNote.trim(), reportEvidence, {
-            customerOutletName: outletName.trim()
+          submitWorkReport(user, tripSnap.id, 'toko', cleanNoteVal, reportEvidence, {
+            customerOutletName: cleanOutletVal,
+            tripSnapshot: tripSnap
           }),
         'Absen Toko berhasil tersimpan.',
         resetReport,
-        undefined,
+        () => applyOptimisticReport(tripSnap, 'toko', cleanNoteVal, cleanOutletVal),
         10000
       );
       return;
@@ -677,18 +722,22 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
         setFault(invalidBarang || 'Foto Barang retur wajib diambil atau diunggah.');
         return;
       }
+      const tripSnap = reportTrip;
+      const cleanOutletVal = outletName.trim();
+      const cleanNoteVal = reportNote.trim();
       void invoke(
         () =>
-          submitWorkReport(user, reportTrip.id, 'retur', reportNote.trim(), evFaktur, {
-            customerOutletName: outletName.trim(),
+          submitWorkReport(user, tripSnap.id, 'retur', cleanNoteVal, evFaktur, {
+            customerOutletName: cleanOutletVal,
             invoiceNumber: returInvoice.trim() || undefined,
             issueItemName: returItemName.trim(),
             issueQty: returQty.trim() || undefined,
-            photoUrls: [evFaktur.photo, evBarang.photo]
+            photoUrls: [evFaktur.photo, evBarang.photo],
+            tripSnapshot: tripSnap
           }),
         'Laporan Retur Barang (Foto Faktur & Barang) tersimpan.',
         resetReport,
-        undefined,
+        () => applyOptimisticReport(tripSnap, 'retur', cleanNoteVal, cleanOutletVal),
         10000
       );
       return;
@@ -706,18 +755,19 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
     }
     const kind = reportKind;
     const evidence = reportEvidence;
+    const tripSnap = reportTrip;
+    const cleanNoteVal = reportNote.trim();
+    const optOutlet = kendalaSubType === 'antri_customer' && outletName.trim() ? outletName.trim() : undefined;
     void invoke(
       () =>
-        submitWorkReport(user, reportTrip.id, kind, reportNote.trim(), evidence, {
+        submitWorkReport(user, tripSnap.id, kind, cleanNoteVal, evidence, {
           kendalaSubType,
-          customerOutletName:
-            kendalaSubType === 'antri_customer' && outletName.trim()
-              ? outletName.trim()
-              : undefined
+          customerOutletName: optOutlet,
+          tripSnapshot: tripSnap
         }),
       'Laporan kendala tersimpan & diteruskan ke SPV.',
       resetReport,
-      undefined,
+      () => applyOptimisticReport(tripSnap, kind, cleanNoteVal, optOutlet),
       10000
     );
   };
@@ -738,7 +788,7 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
         );
         return () => setTrips(snapshot);
       },
-      12000
+      10000
     );
   };
   const saveEndKm = (trip: FieldTrip, e: React.FormEvent) => {
@@ -764,7 +814,7 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
         );
         return () => setTrips(snapshot);
       },
-      12000
+      10000
     );
   };
   const handleMove = (phase: 'going' | 'returned') => {
@@ -799,7 +849,7 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
         );
         return () => setTrips(snapshot);
       },
-      12000
+      10000
     );
   };
   const inspectionEntries = useMemo<InspectionChecklistEntry[]>(() =>
@@ -856,21 +906,43 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
         setFault(err);
         return;
       }
+      const targetTripId = taskConfirm.tripId;
       void invoke(
-        () => markTask(user, taskConfirm.tripId, 'inspection', inspectionEntries),
+        () => markTask(user, targetTripId, 'inspection', inspectionEntries),
         'Pemeriksaan & foto armada tersimpan.',
         () => { setTaskConfirm(null); resetInspectionForm(); },
-        undefined,
+        () => {
+          const snapshot = trips;
+          setTrips(prev =>
+            prev.map(t =>
+              t.id === targetTripId
+                ? { ...t, inspectionDone: true, inspectionChecklist: inspectionEntries }
+                : t
+            )
+          );
+          return () => setTrips(snapshot);
+        },
         10000
       );
       return;
     }
     if (!departureData) return;
+    const targetTripId = taskConfirm.tripId;
     void invoke(
-      () => markTask(user, taskConfirm.tripId, 'waybill', undefined, departureData),
+      () => markTask(user, targetTripId, 'waybill', undefined, departureData),
       'Form Keluar & 4 TTD tersimpan.',
       () => setTaskConfirm(null),
-      undefined,
+      () => {
+        const snapshot = trips;
+        setTrips(prev =>
+          prev.map(t =>
+            t.id === targetTripId
+              ? { ...t, waybillValidated: true, departureValidation: departureData }
+              : t
+          )
+        );
+        return () => setTrips(snapshot);
+      },
       10000
     );
   };
@@ -919,8 +991,28 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
         );
         return () => setTrips(snapshot);
       },
-      12000
+      10000
     );
+  };
+
+  const openReportPhotoOnDemand = async (report: FieldReport, title: string) => {
+    if (report.photo || (Array.isArray(report.photoUrls) && report.photoUrls.length > 0)) {
+      const urls = report.photoUrls && report.photoUrls.length > 0 ? report.photoUrls : report.photo ? [report.photo] : [];
+      setPhotoModal({ title, urls, loading: false });
+      return;
+    }
+    setPhotoModal({ title, urls: [], loading: true });
+    try {
+      const res = await fetchPortalPhoto('report', report.id);
+      setPhotoModal({
+        title,
+        urls: res.photoUrls,
+        loading: false,
+        error: res.photoUrls.length === 0 ? 'Foto tidak ditemukan di server.' : undefined
+      });
+    } catch (err: any) {
+      setPhotoModal({ title, urls: [], loading: false, error: err?.message || 'Gagal memuat foto.' });
+    }
   };
 
   const renderSolutionAlertsPanel = (
@@ -989,7 +1081,19 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
                 </div>
 
                 <div className="cv76-sol-box">
-                  <span className="cv76-sol-box-label">Keterangan Kendala</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="cv76-sol-box-label">Keterangan Kendala</span>
+                    {(report.hasPhoto || report.has_photo || report.photoAttached || report.photo) && (
+                      <button
+                        type="button"
+                        onClick={() => void openReportPhotoOnDemand(report, `Foto ${kindLabel} · ${areaLabel}`)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-blue-600 hover:bg-slate-50 shadow-none"
+                      >
+                        <Camera size={12}/>
+                        <span>Lihat Foto</span>
+                      </button>
+                    )}
+                  </div>
                   <p className="cv76-sol-text">{report.note || '-'}</p>
                 </div>
 
@@ -1933,6 +2037,32 @@ export const CrewFieldApp: React.FC<CrewFieldAppProps> = ({ currentUser: user, o
           />
         )}
         {accountOpen && <Dialog key="account" title="Akun" onClose={()=>{setAccountOpen(false);clearNotice();}}><div className="cv66-profile"><span className="cv66-profile-avatar">{initials(user.fullName)}</span><div><span className="cv66-profile-name">{user.fullName||'Kru AKK'}</span><span className="cv66-meta">{user.email}</span></div></div>{!qa && onOpenClassic && <Button variant="secondary" onClick={()=>{setAccountOpen(false);onOpenClassic();}}>Fitur Operasional Lengkap<ArrowUpRight size={18}/></Button>}<Button variant="danger" onClick={()=>logisticsStore.logoutUser()}><LogOut size={18}/>Keluar Akun</Button></Dialog>}
+        {photoModal && (
+          <Dialog key="photo-modal" title={photoModal.title} onClose={() => setPhotoModal(null)}>
+            {photoModal.loading ? (
+              <div className="flex items-center justify-center gap-2 py-8 text-sm text-slate-600">
+                <LoaderCircle size={18} className="cv66-spin text-blue-600"/>
+                <span>Memuat foto dari server...</span>
+              </div>
+            ) : photoModal.error ? (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-center text-xs font-medium text-rose-700">
+                {photoModal.error}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {photoModal.urls.map((url, idx) => (
+                  <img
+                    key={`modal-photo-${idx}`}
+                    src={url}
+                    alt={`${photoModal.title} ${idx + 1}`}
+                    className="w-full max-h-80 object-contain rounded-xl border border-slate-200 bg-slate-50"
+                  />
+                ))}
+              </div>
+            )}
+            <Button variant="secondary" onClick={() => setPhotoModal(null)}>Tutup</Button>
+          </Dialog>
+        )}
       </AnimatePresence>
       {cameraOpen && reportTrip && reportKind && (
         <CrewLiveCamera

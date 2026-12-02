@@ -145,7 +145,7 @@ const SECTIONS: MenuSection[] = [
     { tab: 'finance_validasi_form_kirim', label: 'Validasi Form Kirim' },
     { tab: 'finance_billing_app', label: 'Penagihan' },
     { tab: 'finance_unpaid_invoices', label: 'Faktur Belum Lunas', keywords: 'faktur belum lunas terutang limit kredit excel' },
-    { tab: 'finance_overdue_receivables', label: 'Piutang Macet', keywords: 'piutang macet analisa jatuh tempo net pelanggan' },
+    { tab: 'finance_overdue_receivables', label: 'Umur Piutang Pelanggan', keywords: 'umur piutang pelanggan jatuh tempo net sebelum sesuai setelah' },
   ] },
   { id: 'hr', label: 'HR & GA', icon: Users, access: u =>
       canAccess(u, 'hr') || canAccess(u, 'hr', 'hr_dashboard') ||

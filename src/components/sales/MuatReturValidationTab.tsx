@@ -1819,23 +1819,23 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
       {/* Validation Decision Modal (Flat Modern Clean Design) */}
       {validateModalReport && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4 overflow-y-auto"
           onClick={() => setValidateModalReport(null)}
         >
           <div
-            className="w-full max-w-lg bg-white border border-slate-200 rounded-xl overflow-hidden"
+            className="w-full max-w-lg bg-white border border-slate-200 rounded-xl max-h-[90vh] flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
+            <div className="shrink-0 px-5 py-3.5 bg-white border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
                   <ShieldCheck className="w-4 h-4" />
                 </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-slate-900 truncate">
                     Validasi Laporan {getCategoryMeta(validateModalReport.category).label}
                   </h3>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-500 truncate">
                     {validateModalReport.driverName} · {validateModalReport.issueItemName || 'Item Laporan'}
                   </p>
                 </div>
@@ -1843,13 +1843,13 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
               <button
                 type="button"
                 onClick={() => setValidateModalReport(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-200 hover:text-slate-700 cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-4 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3.5">
               <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs space-y-1">
                 <div className="font-bold text-slate-900">
                   {validateModalReport.issueItemCode ? `[${validateModalReport.issueItemCode}] ` : ''}
@@ -1973,7 +1973,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
               </div>
             </div>
 
-            <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+            <div className="shrink-0 px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5">
               <button
                 type="button"
                 onClick={() => setValidateModalReport(null)}
@@ -1999,24 +1999,24 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
       {/* Purchasing Validation Modal (Adm Pembelian / SPV Pembelian / Super Admin — Flat UI) */}
       {purchasingModalReport && canValidatePurchasing && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4 overflow-y-auto"
           onClick={() => !isSubmittingPurchasing && setPurchasingModalReport(null)}
         >
           <form
             onSubmit={handleConfirmPurchasingValidation}
-            className="w-full max-w-lg bg-white border border-slate-200 rounded-xl overflow-hidden"
+            className="w-full max-w-lg bg-white border border-slate-200 rounded-xl max-h-[90vh] flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
+            <div className="shrink-0 px-5 py-3.5 bg-white border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
                   <Receipt className="w-4 h-4" />
                 </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-slate-900 truncate">
                     Validasi Pembelian · {getCategoryMeta(purchasingModalReport.category).label}
                   </h3>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-500 truncate">
                     {purchasingModalReport.driverName} · {purchasingModalReport.issueItemName || 'Item Laporan'}
                   </p>
                 </div>
@@ -2025,13 +2025,13 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
                 type="button"
                 onClick={() => setPurchasingModalReport(null)}
                 disabled={isSubmittingPurchasing}
-                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-200 hover:text-slate-700 cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-4 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3.5">
               <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs space-y-1">
                 <div className="font-bold text-slate-900">
                   {purchasingModalReport.issueItemCode ? `[${purchasingModalReport.issueItemCode}] ` : ''}
@@ -2131,7 +2131,7 @@ export const MuatReturValidationTab: React.FC<MuatReturValidationTabProps> = ({
               </div>
             </div>
 
-            <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+            <div className="shrink-0 px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5">
               <button
                 type="button"
                 onClick={() => setPurchasingModalReport(null)}

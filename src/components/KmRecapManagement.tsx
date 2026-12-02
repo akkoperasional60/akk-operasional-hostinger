@@ -18,6 +18,7 @@ import { Crew, Fleet, Schedule } from '../types';
 import { logisticsStore } from '../services/store';
 import { branchStore } from '../services/branchStore';
 import { sortFleetsByCanonicalOrder } from '../data/mockData';
+import { isLogisticsIsolatedRole } from '../utils/navigationRoutes';
 
 interface KmRecapManagementProps {
   onNavigateToFuel?: () => void;
@@ -126,7 +127,12 @@ export const KmRecapManagement: React.FC<KmRecapManagementProps> = ({
   const handleRefresh = async () => {
     setIsRefreshing(true);
     try {
-      await logisticsStore.hydrateOperationalDataFromHostinger(true);
+      const activeRole = logisticsStore.getCurrentUser()?.role;
+      if (isLogisticsIsolatedRole(activeRole)) {
+        await logisticsStore.hydrateDriverPortalOnly(true, true);
+      } else {
+        await logisticsStore.hydrateOperationalDataFromHostinger(true);
+      }
       setSchedules([...logisticsStore.getSchedules()]);
       setFleets([...logisticsStore.getFleets()]);
     } finally {

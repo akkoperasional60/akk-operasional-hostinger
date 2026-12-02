@@ -1,6 +1,7 @@
 import type { Schedule, UserProfile, Crew } from '../../types';
 import { branchStore } from '../../services/branchStore';
 import { logisticsStore } from '../../services/store';
+import { driverReportService } from '../../services/driverReportService';
 import { addDaysWib, formatWibDateIso, getTodayAndTomorrowWib } from '../../utils/wibDate';
 
 export { addDaysWib, formatWibDateIso, getTodayAndTomorrowWib };
@@ -35,6 +36,11 @@ export interface FieldReport {
   readByCrewName?: string;
   readByCrewAt?: string;
   photo?: string;
+  hasPhoto?: boolean;
+  has_photo?: boolean;
+  photoAttached?: boolean;
+  photoCount?: number;
+  photoUrls?: string[];
   gps?: { latitude: number; longitude: number; accuracy: number };
 }
 export type VehicleChecklistKey =
@@ -357,7 +363,7 @@ export function getAuthHeaders(): Record<string, string> {
   return logisticsStore.buildSessionAuthHeaders();
 }
 
-async function fetchWithTimeout(input: RequestInfo | URL, init?: RequestInit, timeoutMs = 12000): Promise<Response> {
+async function fetchWithTimeout(input: RequestInfo | URL, init?: RequestInit, timeoutMs = 8000): Promise<Response> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -373,7 +379,7 @@ async function fetchWithTimeout(input: RequestInfo | URL, init?: RequestInit, ti
 }
 
 export async function fetchQaTrips(): Promise<FieldTrip[]> {
-  const response = await fetchWithTimeout('/api/crew-qa/trips', {headers:getAuthHeaders(),credentials:'same-origin',cache:'no-store'});
+  const response = await fetchWithTimeout('/api/crew-qa/trips', {headers:getAuthHeaders(),credentials:'same-origin',cache:'no-store'}, 8000);
   if (!response.ok) throw new Error('Jadwal uji server belum tersedia. Coba buka ulang.');
   const result = await response.json();
   if (!result?.success || !Array.isArray(result.trips)) throw new Error('Data jadwal uji tidak valid.');
@@ -397,29 +403,60 @@ export async function fetchLiveTrips(options?: { date?: string; includeHistory?:
   if (options?.date) params.set('date', options.date);
   if (options?.includeHistory) params.set('includeHistory', '1');
   const query = params.toString();
-  const endpoint = `/api/driver-portal/shipments${query ? `?${query}` : ''}`;
+  const shipmentsEndpoint = `/api/driver-portal/shipments${query ? `?${query}` : ''}`;
+  const reportsEndpoint = `/api/driver-portal/reports${query ? `?${query}` : ''}`;
 
-  let response = await fetchWithTimeout(endpoint, { headers: getAuthHeaders(), credentials: 'same-origin', cache: 'no-store' }, 12000);
-  if (response.status === 401 && logisticsStore.isPreviewEnvironment()) {
+  const runPair = () =>
+    Promise.all([
+      fetchWithTimeout(shipmentsEndpoint, { headers: getAuthHeaders(), credentials: 'same-origin', cache: 'no-store' }, 8000),
+      fetchWithTimeout(reportsEndpoint, { headers: getAuthHeaders(), credentials: 'same-origin', cache: 'no-store' }, 8000).catch(() => null)
+    ]);
+
+  let [shipResponse, repResponse] = await runPair();
+  if ((shipResponse.status === 401 || repResponse?.status === 401) && logisticsStore.isPreviewEnvironment()) {
     const recovered = await logisticsStore.ensurePreviewServerSession(true);
     if (recovered) {
-      await logisticsStore.hydrateOperationalDataFromHostinger(true);
-      response = await fetchWithTimeout(endpoint, { headers: getAuthHeaders(), credentials: 'same-origin', cache: 'no-store' }, 12000);
+      [shipResponse, repResponse] = await runPair();
     }
   }
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result?.error || 'Jadwal server belum bisa dibaca. Tekan Coba Lagi.');
-  const rawSchedules = Array.isArray(result?.schedules)
-    ? result.schedules
-    : Array.isArray(result?.shipments)
-      ? result.shipments
+
+  const [shipResult, repResult] = await Promise.all([
+    shipResponse.json().catch(() => ({})),
+    repResponse ? repResponse.json().catch(() => ({})) : Promise.resolve({})
+  ]);
+
+  if (!shipResponse.ok) {
+    throw new Error(shipResult?.error || 'Jadwal server belum bisa dibaca. Tekan Coba Lagi.');
+  }
+  const rawSchedules = Array.isArray(shipResult?.schedules)
+    ? shipResult.schedules
+    : Array.isArray(shipResult?.shipments)
+      ? shipResult.shipments
       : null;
-  if (!result?.success || !rawSchedules) throw new Error('Data jadwal dari server tidak valid.');
+  if (!shipResult?.success || !rawSchedules) {
+    throw new Error('Data jadwal dari server tidak valid.');
+  }
+
+  logisticsStore.syncFromPortalSnapshot(rawSchedules);
+
+  const rawReports =
+    repResponse?.ok && repResult?.success && Array.isArray(repResult?.reports)
+      ? repResult.reports
+      : Array.isArray(shipResult?.reports)
+        ? shipResult.reports
+        : [];
+  if (rawReports.length > 0) {
+    driverReportService.ingestPortalReports(rawReports);
+  }
+
   const reportBySchedule = new Map<string, FieldReport[]>();
-  for (const item of Array.isArray(result.reports) ? result.reports : []) {
-    if (!item || typeof item.scheduleId !== 'string' || !WORK_LABELS[item.type as WorkAction]) continue;
-    const reports = reportBySchedule.get(item.scheduleId) || [];
+  for (const item of rawReports) {
+    if (!item) continue;
+    const schedKey = String(item.scheduleId || item.deliveryId || '').trim();
+    if (!schedKey || !WORK_LABELS[item.type as WorkAction]) continue;
+    const reports = reportBySchedule.get(schedKey) || [];
     const readFlag = Boolean(item.isReadByCrew || item.is_read_by_crew || item.driverAcknowledged);
+    const hasPhoto = Boolean(item.hasPhoto || item.has_photo || item.photoAttached);
     reports.push({
       id: String(item.id),
       type: item.type as WorkAction,
@@ -443,13 +480,49 @@ export async function fetchLiveTrips(options?: { date?: string; includeHistory?:
       is_read_by_crew: readFlag,
       readByCrewName: item.readByCrewName ? String(item.readByCrewName) : undefined,
       readByCrewAt: item.readByCrewAt ? String(item.readByCrewAt) : undefined,
+      hasPhoto,
+      has_photo: hasPhoto,
+      photoAttached: hasPhoto,
+      photoCount: Number(item.photoCount || (hasPhoto ? 1 : 0)),
       gps: item.gps || undefined
     });
-    reportBySchedule.set(item.scheduleId, reports);
+    reportBySchedule.set(schedKey, reports);
   }
-  return (rawSchedules as Schedule[]).map(normalizeLiveSchedule)
+  return (rawSchedules as Schedule[])
+    .map(normalizeLiveSchedule)
     .filter((x): x is FieldTrip => Boolean(x))
     .map(t => ({ ...t, reports: reportBySchedule.get(t.id) || [] }));
+}
+
+export async function fetchPortalPhoto(
+  type: 'report' | 'checklist' | 'pod' | 'waybill' | 'fuel',
+  id: string
+): Promise<{ photoUrl: string | null; photoUrls: string[]; items?: any[]; departureValidation?: any }> {
+  const cleanId = String(id || '').trim();
+  if (!cleanId) return { photoUrl: null, photoUrls: [] };
+  const endpoint = `/api/driver-portal/photo/${type}/${encodeURIComponent(cleanId)}`;
+  let response = await fetchWithTimeout(endpoint, { headers: getAuthHeaders(), credentials: 'same-origin', cache: 'no-store' }, 8000);
+  if (response.status === 401 && logisticsStore.isPreviewEnvironment()) {
+    const recovered = await logisticsStore.ensurePreviewServerSession(true);
+    if (recovered) {
+      response = await fetchWithTimeout(endpoint, { headers: getAuthHeaders(), credentials: 'same-origin', cache: 'no-store' }, 8000);
+    }
+  }
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || !result?.success) {
+    throw new Error(result?.error || 'Foto tidak tersedia di server.');
+  }
+  const photoUrls: string[] = Array.isArray(result.photoUrls)
+    ? result.photoUrls.filter(Boolean)
+    : result.photoUrl
+      ? [String(result.photoUrl)]
+      : [];
+  return {
+    photoUrl: result.photoUrl || photoUrls[0] || null,
+    photoUrls,
+    items: Array.isArray(result.items) ? result.items : undefined,
+    departureValidation: result.departureValidation || undefined
+  };
 }
 
 export function safeDate(iso: string): string {

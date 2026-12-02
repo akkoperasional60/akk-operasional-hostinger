@@ -25,6 +25,7 @@ import { getAreaScheduleTiming, calculateScheduleTimestamps } from '../utils/are
 import { OFFICIAL_DESTINATION_AREAS } from '../utils/areaNormalizer';
 import { branchStore, BranchRecord } from '../services/branchStore';
 import { resolveScheduleBranchStrict } from '../utils/scheduleBranchPolicy';
+import { isLogisticsIsolatedRole } from '../utils/navigationRoutes';
 
 interface ScheduleManagementProps {
   preselectedStore?: RetailStore | null;
@@ -429,13 +430,17 @@ export const ScheduleManagement: React.FC<ScheduleManagementProps> = ({
   };
 
   const handleManualSyncAll = () => {
-    void logisticsStore.hydrateOperationalDataFromHostinger(true).then(() => {
+    const activeRole = logisticsStore.getCurrentUser()?.role;
+    const syncTask = isLogisticsIsolatedRole(activeRole)
+      ? logisticsStore.hydrateDriverPortalOnly(true, true)
+      : logisticsStore.hydrateOperationalDataFromHostinger(true);
+    void syncTask.then(() => {
       logisticsStore.syncSchedulesToCrewHistory();
       setSchedules(logisticsStore.getSchedules());
       setStores(logisticsStore.getStores());
       setCrews(logisticsStore.getCrews());
       setFleets(logisticsStore.getFleets());
-      setAutoInitMessage(`⚡ Sinkronisasi manual selesai! Semua jadwal operasional (${logisticsStore.getSchedules().length} ritase), kalender mingguan, dan histori kru tersinkronkan penuh dari database.`);
+      setAutoInitMessage(`⚡ Sinkronisasi manual selesai! Semua jadwal operasional (${logisticsStore.getSchedules().length} ritase), kalender mingguan, dan histori kru tersinkronkan penuh.`);
       setTimeout(() => setAutoInitMessage(null), 7000);
     });
   };

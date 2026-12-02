@@ -54,8 +54,8 @@ export const loadFinanceValidasiFormKirimTab = () => loadOnce('FinanceValidasiFo
   import('../components/sales/FormKirimSystem').then(m => ({ default: m.FinanceValidasiFormKirimTab })));
 export const loadFakturBelumLunasPage = () => loadOnce('FakturBelumLunasPage', () =>
   import('../components/finance/FakturBelumLunasPage').then(m => ({ default: m.FakturBelumLunasPage })));
-export const loadPiutangMacetPage = () => loadOnce('PiutangMacetPage', () =>
-  import('../components/finance/PiutangMacetPage').then(m => ({ default: m.PiutangMacetPage })));
+export const loadUmurPiutangPelangganPage = () => loadOnce('UmurPiutangPelangganPage', () =>
+  import('../components/finance/UmurPiutangPelangganPage').then(m => ({ default: m.UmurPiutangPelangganPage })));
 export const loadSalesKpi = () => loadOnce('SalesKpi', () =>
   import('../components/sales/SalesKpi').then(m => ({ default: m.SalesKpi })));
 export const loadPurchasingStockAnalysis = () => loadOnce('PurchasingStockAnalysis', () =>
@@ -136,7 +136,7 @@ export function getLoaderForTab(tab: NavTab): (() => Promise<any>) | null {
     case 'purchasing_dashboard': return loadDepartmentDashboard;
     case 'finance_validasi_form_kirim': return loadFinanceValidasiFormKirimTab;
     case 'finance_unpaid_invoices': return loadFakturBelumLunasPage;
-    case 'finance_overdue_receivables': return loadPiutangMacetPage;
+    case 'finance_overdue_receivables': return loadUmurPiutangPelangganPage;
     case 'warehouse_dashboard':
     case 'warehouse_inventory':
     case 'warehouse_inbound':
