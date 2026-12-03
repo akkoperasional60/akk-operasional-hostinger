@@ -708,7 +708,7 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
           <button
             type="button"
             onClick={handleExportCsv}
-            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center gap-1.5 cursor-pointer transition"
+            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold flex items-center gap-1.5 cursor-pointer transition"
           >
             <FileSpreadsheet className="w-4 h-4" />
             <span>Ekspor Excel</span>
@@ -1046,7 +1046,7 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
                             items: group.items
                           })
                         }
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 dark:text-rose-400 hover:text-white border border-rose-200 dark:border-rose-500/35 text-xs font-semibold transition cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 dark:text-rose-400 hover:text-white border border-slate-200 dark:border-rose-500/35 text-xs font-semibold transition cursor-pointer"
                         title="Hapus Seluruh Verifikasi Jadwal Kirim Area Ini (Khusus Super Admin)"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -1202,7 +1202,7 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
                                 <button
                                   type="button"
                                   onClick={() => void openAttendancePhotoModal(item)}
-                                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold cursor-pointer transition whitespace-nowrap"
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-slate-200 text-xs font-semibold cursor-pointer transition whitespace-nowrap"
                                 >
                                   <Camera className="w-3.5 h-3.5" />
                                   <span>Lihat Foto</span>
@@ -1223,7 +1223,7 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
                             <td className="py-3 px-3 align-middle text-center whitespace-nowrap">
                               <div className="flex items-center justify-center gap-1.5">
                                 {isVerified ? (
-                                  <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30">
+                                  <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-slate-200 dark:border-emerald-500/30">
                                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                                     <span>Terverifikasi</span>
                                   </span>
@@ -1241,7 +1241,7 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
                                   <button
                                     type="button"
                                     onClick={() => setDeleteConfirmReport(item)}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 dark:text-rose-400 hover:text-white border border-rose-200 dark:border-rose-500/35 text-xs font-semibold transition cursor-pointer"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 dark:text-rose-400 hover:text-white border border-slate-200 dark:border-rose-500/35 text-xs font-semibold transition cursor-pointer"
                                     title="Hapus Absen Pelanggan (Khusus Super Admin)"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
@@ -1426,14 +1426,14 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
                   </button>
                 </div>
                 {saveAttendanceError && (
-                  <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center justify-between gap-2">
+                  <div className="p-3 rounded-lg bg-rose-50 border border-slate-200 text-rose-700 text-xs font-semibold flex items-center justify-between gap-2">
                     <span className="flex items-center gap-1.5">
                       <AlertCircle className="w-4 h-4 shrink-0" />
                       <span>{saveAttendanceError}</span>
                     </span>
                     <button
                       type="submit"
-                      className="px-2.5 py-1 rounded-md bg-white border border-rose-300 text-rose-700 hover:bg-rose-100 font-bold shrink-0 cursor-pointer"
+                      className="px-2.5 py-1 rounded-md bg-white border border-slate-200 text-rose-700 hover:bg-rose-100 font-bold shrink-0 cursor-pointer"
                     >
                       Coba Lagi
                     </button>
@@ -1449,7 +1449,7 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
                   className="hidden"
                 />
                 {isCompressingPhoto ? (
-                  <div className="border border-blue-200 bg-blue-50 rounded-xl p-4 text-center text-xs font-semibold text-blue-700 flex items-center justify-center gap-2">
+                  <div className="border border-slate-200 bg-blue-50 rounded-xl p-4 text-center text-xs font-semibold text-blue-700 flex items-center justify-center gap-2">
                     <Loader2 className="w-4 h-4 animate-spin" />
                     <span>Mengompresi foto agar unggahan cepat...</span>
                   </div>
@@ -1474,7 +1474,7 @@ export const CrewAttendanceReportView: React.FC<CrewAttendanceReportViewProps> =
                       </button>
                     </div>
                     {photoCompressionLabel && (
-                      <div className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1">
+                      <div className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-slate-200 rounded-lg px-2.5 py-1">
                         {photoCompressionLabel}
                       </div>
                     )}

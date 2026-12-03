@@ -34,9 +34,8 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  Legend,
-  AreaChart,
-  Area
+  Bar,
+  BarChart
 } from 'recharts';
 import {
   FuelLog,
@@ -119,7 +118,7 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
   const [schedules, setSchedules] = useState<Schedule[]>(() => logisticsStore.getSchedules());
 
   const [activeTab, setActiveTab] = useState<
-    'overview' | 'liter_km' | 'weekly_report' | 'leaderboard' | 'logs'
+    'overview' | 'weekly_report' | 'leaderboard' | 'logs'
   >('overview');
   const [selectedBranchFilter, setSelectedBranchFilter] = useState<'all' | 'cab-banyuwangi' | 'cab-sidoarjo'>('all');
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
@@ -1400,7 +1399,7 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
               Efisiensi BBM Armada
             </h1>
             <p className="text-sm text-slate-500 mt-0.5">
-              Pantau rasio L/KM, konsumsi solar per unit, serta sinkronisasi jarak tempuh otomatis dari Portal Driver.
+              Pantau rasio KM/L, konsumsi solar per unit, serta sinkronisasi jarak tempuh otomatis dari Portal Driver.
             </p>
           </div>
 
@@ -1511,12 +1510,9 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
           </div>
 
           <div className="p-4 rounded-xl border border-slate-200 bg-white">
-            <div className="text-xs font-semibold text-slate-500">Rata-Rata L/KM &amp; KM/L</div>
+            <div className="text-xs font-semibold text-slate-500">Rata-Rata KM/L</div>
             <div className="text-2xl font-bold text-slate-900 font-mono tabular-nums mt-1">
-              {kpiSummary.overallAvgLiterPerKm || 0} <span className="text-sm font-medium text-slate-500">L/KM</span>
-            </div>
-            <div className="text-xs text-slate-500 mt-1 tabular-nums">
-              Rasio {kpiSummary.overallAvgKmPerLiter} KM/L · {kpiSummary.overallAvgLiterPer100Km} L/100KM
+              {kpiSummary.overallAvgKmPerLiter.toFixed(2)} <span className="text-sm font-medium text-slate-500">KM/L</span>
             </div>
           </div>
 
@@ -1588,7 +1584,6 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
         <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-white border border-slate-200 rounded-xl">
           {[
             { id: 'overview', label: 'Analisis Efisiensi' },
-            { id: 'liter_km', label: `L/KM Unit (${fleetSummaries.length})` },
             { id: 'weekly_report', label: 'Rekapitulasi BBM' },
             { id: 'leaderboard', label: `Eco-Driver (${driverScores.length})` },
             { id: 'logs', label: `Audit Riwayat BBM (${reconciledLogs.length})` }
@@ -1664,264 +1659,25 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
 
           {/* CHARTS ROW: BAR COMPARISON + AREA TREND */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            {/* Bullet / Dot-Plot Comparison: Aktual L/KM vs Target Pabrikan */}
-            <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-5 flex flex-col gap-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    Komparasi Aktual L/KM vs Target
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Garis vertikal menandai batas Target L/KM; posisi titik lebih kiri berarti konsumsi lebih hemat.
-                  </p>
-                </div>
-
-                <select
-                  value={comparisonSelectedFleetId}
-                  onChange={e => setComparisonSelectedFleetId(e.target.value)}
-                  aria-label="Filter unit grafik L/KM"
-                  className="px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800 focus:outline-none focus:border-blue-600 cursor-pointer shrink-0"
-                >
-                  <option value="all">Semua Armada ({unitLKmAnalysis.length})</option>
-                  {unitLKmAnalysis.map(u => (
-                    <option key={u.fleetId} value={u.fleetId}>
-                      {u.initialCode || u.plateNumber} ({u.plateNumber})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {lKmComparisonChartData.every(d => d.aktualLKm === 0) ? (
-                <div className="h-80 flex items-center justify-center text-sm text-slate-500 border border-dashed border-slate-200 rounded-lg">
-                  Belum ada data pengisian BBM pada cabang ini untuk ditampilkan di grafik.
-                </div>
-              ) : (
-                (() => {
-                  const visibleRows = lKmComparisonChartData.filter(
-                    d => d.aktualLKm > 0 || comparisonSelectedFleetId !== 'all'
-                  );
-                  const rawMax = Math.max(
-                    0.2,
-                    ...visibleRows.map(d => Math.max(d.aktualLKm, d.targetLKm) * 1.15)
-                  );
-                  const scaleMax = Math.ceil(rawMax * 20) / 20; // crisp 0.05 L/KM intervals
-                  const axisTicks = [0, 0.25, 0.5, 0.75, 1].map(ratio =>
-                    Number((scaleMax * ratio).toFixed(2))
-                  );
-
-                  return (
-                    <div className="flex flex-col gap-3">
-                      <div className="flex flex-wrap items-center gap-4 text-[11px] font-medium text-slate-600">
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block" />
-                          <span>Aktual &le; Target (Hemat)</span>
-                        </span>
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="w-2.5 h-2.5 rounded-full bg-red-600 inline-block" />
-                          <span>Aktual &gt; Target (Boros)</span>
-                        </span>
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="w-0.5 h-3.5 bg-slate-800 inline-block" />
-                          <span>Batas Target L/KM</span>
-                        </span>
-                      </div>
-
-                      <div className="max-h-[268px] overflow-y-auto pr-1 space-y-2">
-                        {visibleRows.map(entry => {
-                          const hasReading = entry.aktualLKm > 0;
-                          const isEfficient = hasReading && entry.aktualLKm <= entry.targetLKm;
-                          const actualPct = Math.min(100, Math.max(0, (entry.aktualLKm / scaleMax) * 100));
-                          const targetPct = Math.min(100, Math.max(0, (entry.targetLKm / scaleMax) * 100));
-                          const diffLeft = Math.min(actualPct, targetPct);
-                          const diffWidth = Math.abs(actualPct - targetPct);
-                          const diffPctVsTarget =
-                            entry.targetLKm > 0 && hasReading
-                              ? Number((((entry.aktualLKm - entry.targetLKm) / entry.targetLKm) * 100).toFixed(1))
-                              : 0;
-                          const isHovered = hoveredChartFleetId === entry.fleetId;
-                          const isSelected = comparisonSelectedFleetId === entry.fleetId;
-
-                          return (
-                            <div
-                              key={entry.fleetId}
-                              onMouseEnter={() => setHoveredChartFleetId(entry.fleetId)}
-                              onMouseLeave={() => setHoveredChartFleetId(null)}
-                              onClick={() =>
-                                setComparisonSelectedFleetId(prev =>
-                                  prev === entry.fleetId ? 'all' : entry.fleetId
-                                )
-                              }
-                              className={`relative flex items-center gap-3 px-2.5 py-2 rounded-lg border transition cursor-pointer ${
-                                isSelected
-                                  ? 'bg-blue-50/70 border-blue-200'
-                                  : isHovered
-                                  ? 'bg-slate-50 border-slate-200'
-                                  : 'bg-white border-transparent hover:border-slate-200'
-                              }`}
-                            >
-                              <div className="w-20 sm:w-24 shrink-0">
-                                <div className="text-xs font-bold text-slate-900 truncate">{entry.unit}</div>
-                                <div className="text-[11px] text-slate-500 truncate">{entry.tipe}</div>
-                              </div>
-
-                              <div className="flex-1 relative h-7 flex items-center min-w-[120px]">
-                                <div className="w-full h-1.5 bg-slate-100 rounded-full relative">
-                                  {hasReading && (
-                                    <div
-                                      className={`absolute top-0 h-1.5 rounded-full ${
-                                        isEfficient ? 'bg-emerald-200' : 'bg-red-200'
-                                      }`}
-                                      style={{ left: `${diffLeft}%`, width: `${Math.max(diffWidth, 0.5)}%` }}
-                                    />
-                                  )}
-                                </div>
-
-                                {entry.targetLKm > 0 && (
-                                  <div
-                                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-0.5 h-5 bg-slate-800 z-10"
-                                    style={{ left: `${targetPct}%` }}
-                                  />
-                                )}
-
-                                {hasReading && (
-                                  <div
-                                    className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full border-2 border-white z-20 ${
-                                      isEfficient ? 'bg-emerald-600' : 'bg-red-600'
-                                    }`}
-                                    style={{ left: `${actualPct}%` }}
-                                  />
-                                )}
-
-                                {isHovered && (
-                                  <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-1.5 z-30 w-60 bg-white border border-slate-200 rounded-lg p-2.5 text-xs pointer-events-none">
-                                    <div className="font-bold text-slate-900">
-                                      {entry.unit} · {entry.plate}
-                                    </div>
-                                    <div className="text-[11px] text-slate-500 mt-0.5">
-                                      Driver: {entry.driverName} · Area: {entry.areaKirim}
-                                    </div>
-                                    <div className="mt-1.5 pt-1.5 border-t border-slate-100 space-y-0.5 font-mono tabular-nums text-[11px]">
-                                      <div className="flex justify-between">
-                                        <span className="text-slate-500">Aktual:</span>
-                                        <span className={`font-bold ${isEfficient ? 'text-emerald-700' : 'text-red-600'}`}>
-                                          {hasReading ? `${entry.aktualLKm.toFixed(4)} L/KM (${entry.aktualKmL} KM/L)` : 'Belum ada data'}
-                                        </span>
-                                      </div>
-                                      <div className="flex justify-between">
-                                        <span className="text-slate-500">Target Maks:</span>
-                                        <span className="font-semibold text-slate-800">
-                                          {entry.targetLKm.toFixed(4)} L/KM ({entry.targetKmL} KM/L)
-                                        </span>
-                                      </div>
-                                      {hasReading && (
-                                        <div className="flex justify-between">
-                                          <span className="text-slate-500">Selisih:</span>
-                                          <span className={`font-semibold ${isEfficient ? 'text-emerald-700' : 'text-red-600'}`}>
-                                            {diffPctVsTarget > 0 ? `+${diffPctVsTarget}% Boros` : `${Math.abs(diffPctVsTarget)}% Hemat`}
-                                          </span>
-                                        </div>
-                                      )}
-                                    </div>
-                                  </div>
-                                )}
-                              </div>
-
-                              <div className="w-28 sm:w-32 shrink-0 text-right font-mono tabular-nums">
-                                <div
-                                  className={`text-xs font-bold ${
-                                    !hasReading
-                                      ? 'text-slate-400'
-                                      : isEfficient
-                                      ? 'text-emerald-700'
-                                      : 'text-red-600'
-                                  }`}
-                                >
-                                  {hasReading ? `${entry.aktualLKm.toFixed(3)} L/KM` : 'Belum ada'}
-                                </div>
-                                <div className="text-[11px] text-slate-500">
-                                  Tgt {entry.targetLKm > 0 ? entry.targetLKm.toFixed(3) : '-'} · {entry.aktualKmL || 0} KM/L
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      <div className="flex items-center gap-3 px-2.5 pt-2 border-t border-slate-100">
-                        <div className="w-20 sm:w-24 shrink-0 text-[10px] font-semibold text-slate-400 uppercase tracking-wide">
-                          Skala L/KM
-                        </div>
-                        <div className="flex-1 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
-                          {axisTicks.map(tick => (
-                            <span key={tick}>{tick.toFixed(2)}</span>
-                          ))}
-                        </div>
-                        <div className="w-28 sm:w-32 shrink-0" />
-                      </div>
-                    </div>
-                  );
-                })()
-              )}
+            <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <h3 className="text-base font-bold text-slate-900">Perbandingan Rasio KM/L per Armada</h3>
+              <p className="text-xs text-slate-500">Hijau: mencapai target. Merah: di bawah target.</p>
+              <select value={comparisonSelectedFleetId} onChange={e => setComparisonSelectedFleetId(e.target.value)} aria-label="Filter armada" className="border border-slate-200 rounded-lg p-2 text-sm">
+                <option value="all">Semua Armada</option>
+                {unitLKmAnalysis.map(u => <option key={u.fleetId} value={u.fleetId}>{u.initialCode || u.plateNumber}</option>)}
+              </select>
+              {lKmComparisonChartData.map(entry => <div key={entry.fleetId} className="space-y-1">
+                <div className="flex justify-between gap-2 text-xs text-slate-700"><strong>{entry.unit}</strong><span>{entry.aktualKmL > 0 ? `${entry.aktualKmL.toFixed(2)} KM/L` : 'Belum ada data'} · Target {entry.targetKmL.toFixed(2)}</span></div>
+                <div className="h-4 rounded bg-slate-100 overflow-hidden"><div className={`h-full rounded ${entry.aktualKmL >= entry.targetKmL ? 'bg-emerald-500' : 'bg-rose-400'}`} style={{width: `${100 * entry.aktualKmL / Math.max(1, ...lKmComparisonChartData.map(d => Math.max(d.aktualKmL, d.targetKmL)))}%`}} /></div>
+              </div>)}
+              {lKmComparisonChartData.length === 0 && <p className="text-sm text-slate-500">Belum ada data armada.</p>}
             </div>
-
-            {/* Area Chart: Tren Konsumsi BBM & Jarak Tempuh */}
-            <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-5 flex flex-col gap-4">
-              <div className="pb-3 border-b border-slate-100">
-                <h3 className="text-base font-bold text-slate-900">
-                  Tren Volume BBM (L) &amp; Jarak Tempuh (KM)
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Perbandingan harian liter BBM dan akumulasi jarak KM dari Portal Driver &amp; odometer BBM.
-                </p>
-              </div>
-
-              <div className="h-80 w-full">
-                {timelineChartData.length === 0 ? (
-                  <div className="h-full flex items-center justify-center text-sm text-slate-500 border border-dashed border-slate-200 rounded-lg">
-                    Belum ada riwayat harian BBM maupun jarak trip driver.
-                  </div>
-                ) : (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={timelineChartData} margin={{ top: 10, right: 16, left: 0, bottom: 6 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                      <XAxis dataKey="date" stroke="#64748b" tick={{ fontSize: 11, fill: '#475569' }} />
-                      <YAxis yAxisId="left" stroke="#2563eb" tick={{ fontSize: 11, fill: '#475569' }} />
-                      <YAxis yAxisId="right" orientation="right" stroke="#16a34a" tick={{ fontSize: 11, fill: '#475569' }} />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: '#ffffff',
-                          borderColor: '#cbd5e1',
-                          borderRadius: '8px',
-                          fontSize: '12px',
-                          color: '#0f172a',
-                          boxShadow: 'none'
-                        }}
-                      />
-                      <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }} />
-                      <Area
-                        yAxisId="left"
-                        type="monotone"
-                        dataKey="distance"
-                        name="Jarak Tempuh (KM)"
-                        stroke="#2563eb"
-                        strokeWidth={2}
-                        fill="#dbeafe"
-                        fillOpacity={0.55}
-                      />
-                      <Area
-                        yAxisId="right"
-                        type="monotone"
-                        dataKey="liters"
-                        name="Volume BBM (Liter)"
-                        stroke="#16a34a"
-                        strokeWidth={2}
-                        fill="#dcfce7"
-                        fillOpacity={0.55}
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                )}
-              </div>
+            <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <h3 className="text-base font-bold text-slate-900">Pemakaian Solar dan Jarak Tempuh Harian</h3>
+              {timelineChartData.length === 0 ? <p className="text-sm text-slate-500">Belum ada riwayat harian.</p> : ([['liters','Solar (Liter)'], ['distance','Jarak Tempuh (KM)']] as const).map(([key,label]) => <div key={key}>
+                <h4 className="text-xs font-semibold text-slate-600 mb-2">{label}</h4>
+                <div className="h-52"><ResponsiveContainer width="100%" height="100%"><BarChart data={timelineChartData}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0"/><XAxis dataKey="date" tick={{fontSize:10}}/><YAxis tick={{fontSize:10}}/><Tooltip/><Bar dataKey={key} name={label} fill={key === 'liters' ? '#2563eb' : '#64748b'} radius={[4,4,0,0]}/></BarChart></ResponsiveContainer></div>
+              </div>)}
             </div>
           </div>
 
@@ -1936,13 +1692,6 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                   Klik baris unit untuk memfokuskan grafik perbandingan di atas.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setActiveTab('liter_km')}
-                className="text-xs font-semibold text-blue-600 hover:text-blue-700 cursor-pointer self-start sm:self-center"
-              >
-                Lihat Analisis L/KM Lengkap &rarr;
-              </button>
             </div>
 
             <div className="overflow-x-auto">
@@ -1954,7 +1703,6 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                     <th className="py-3 px-4">Driver Terakhir</th>
                     <th className="py-3 px-4 text-right">Jarak (KM)</th>
                     <th className="py-3 px-4 text-right">Total Liter</th>
-                    <th className="py-3 px-4 text-right">Rata-rata L/KM</th>
                     <th className="py-3 px-4 text-right">Rasio KM/L</th>
                     <th className="py-3 px-4 text-center">Selisih Target</th>
                     <th className="py-3 px-4 text-center">Status</th>
@@ -1986,11 +1734,8 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                         {item.totalLiters.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} L
                       </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums font-bold text-slate-900 whitespace-nowrap">
-                        {item.avgLKm}
-                      </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-700 whitespace-nowrap">
-                        {item.avgKmPerLiter} KM/L
+                        {Number(item.avgKmPerLiter).toFixed(2)} KM/L
                       </td>
                       <td className="py-3 px-4 text-center whitespace-nowrap">
                         {!item.hasData ? (
@@ -2029,121 +1774,6 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                 </tbody>
               </table>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* =================================================================== */}
-      {/* TAB 2: DETAIL LITER PER KM KENDARAAN                                */}
-      {/* =================================================================== */}
-      {activeTab === 'liter_km' && (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="p-5 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div>
-              <h3 className="text-base font-bold text-slate-900">
-                Detail Konsumsi Liter per Kilometer (L/KM) Tiap Armada
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Rumus: Total Liter ÷ Total Jarak KM (memprioritaskan jarak KM Awal &amp; KM Akhir Portal Driver).
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              <select
-                value={lKmFilterFleetId}
-                onChange={e => setLKmFilterFleetId(e.target.value)}
-                aria-label="Filter unit"
-                className="px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 focus:outline-none focus:border-blue-600 cursor-pointer"
-              >
-                <option value="all">Semua Unit ({fleetSummaries.length})</option>
-                {branchScopedFleets.map(f => (
-                  <option key={f.id} value={f.id}>
-                    {f.initialCode || f.plateNumber} ({f.plateNumber})
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={lKmSortBy}
-                onChange={e => setLKmSortBy(e.target.value as typeof lKmSortBy)}
-                aria-label="Urutkan"
-                className="px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 focus:outline-none focus:border-blue-600 cursor-pointer"
-              >
-                <option value="canonical_order">Urutan Armada Resmi</option>
-                <option value="lKm_asc">L/KM Paling Hemat</option>
-                <option value="lKm_desc">L/KM Paling Tinggi</option>
-                <option value="efficiency_desc">Skor Efisiensi Tertinggi</option>
-                <option value="distance_desc">Jarak Tempuh Terjauh</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm text-slate-700">
-              <thead className="bg-slate-50 text-xs font-semibold text-slate-500 border-b border-slate-200 whitespace-nowrap">
-                <tr>
-                  <th className="py-3 px-4">Armada &amp; Plat</th>
-                  <th className="py-3 px-4">Tipe</th>
-                  <th className="py-3 px-4">Area Terakhir</th>
-                  <th className="py-3 px-4 text-right">Isi</th>
-                  <th className="py-3 px-4 text-right">Total Liter</th>
-                  <th className="py-3 px-4 text-right">Jarak (KM)</th>
-                  <th className="py-3 px-4 text-right">Biaya/KM</th>
-                  <th className="py-3 px-4 text-right">Aktual L/KM</th>
-                  <th className="py-3 px-4 text-right">Target L/KM</th>
-                  <th className="py-3 px-4 text-right">L / 100 KM</th>
-                  <th className="py-3 px-4 text-center">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {unitLKmAnalysis.map(item => (
-                  <tr key={item.fleetId} className="hover:bg-slate-50 transition">
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      <div className="font-semibold text-slate-900">{item.initialCode || '-'}</div>
-                      <div className="text-xs text-slate-500 font-mono">{item.plateNumber}</div>
-                    </td>
-                    <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">{item.vehicleType}</td>
-                    <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">{item.areaKirim}</td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums">{item.totalLogs}x</td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900">
-                      {item.totalLiters.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} L
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-blue-600">
-                      {item.totalDistanceKm.toLocaleString('id-ID')}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-xs text-slate-700">
-                      Rp {item.avgCostPerKm.toLocaleString('id-ID')}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums font-bold text-slate-900">
-                      {item.avgLKm}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-xs text-slate-500">
-                      {item.targetLKm}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
-                      {item.avgL100Km}
-                    </td>
-                    <td className="py-3 px-4 text-center whitespace-nowrap">
-                      <span
-                        className={`px-2.5 py-0.5 rounded-md text-xs font-semibold border inline-block ${
-                          !item.hasData
-                            ? 'bg-slate-50 text-slate-500 border-slate-200'
-                            : item.status === 'Sangat Efisien'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : item.status === 'Efisien / Normal'
-                            ? 'bg-blue-50 text-blue-700 border-blue-200'
-                            : item.status === 'Boros'
-                            ? 'bg-amber-50 text-amber-700 border-amber-200'
-                            : 'bg-red-50 text-red-700 border-red-200'
-                        }`}
-                      >
-                        {item.hasData ? item.status : 'Belum ada data'}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
           </div>
         </div>
       )}
@@ -2203,7 +1833,7 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                       </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums">{d.totalLiters.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} L</td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums font-bold text-slate-900">
-                        {d.avgKmPerLiter}
+                        {Number(d.avgKmPerLiter).toFixed(2)}
                       </td>
                       <td className="py-3 px-4 text-center font-mono tabular-nums font-bold text-slate-900">
                         {d.ecoDrivingScore}/100
@@ -2393,7 +2023,8 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                   <th className="py-3 px-4">Tanggal</th>
                   <th className="py-3 px-4">Armada</th>
                   <th className="py-3 px-4">Driver</th>
-                  <th className="py-3 px-4">Area &amp; SPBU</th>
+                  <th className="py-3 px-4">Area Kirim</th>
+                  <th className="py-3 px-4">SPBU</th>
                   <th className="py-3 px-4 text-right">Volume &amp; Biaya</th>
                   <th className="py-3 px-4 text-right">Jarak (KM)</th>
                   <th className="py-3 px-4 text-right">Rasio</th>
@@ -2404,13 +2035,12 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
               <tbody className="divide-y divide-slate-100">
                 {paginatedLogs.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-12 text-center text-sm text-slate-500">
+                    <td colSpan={10} className="py-12 text-center text-sm text-slate-500">
                       Tidak ada catatan BBM yang sesuai filter pencarian.
                     </td>
                   </tr>
                 ) : (
                   paginatedLogs.map(log => {
-                    const lPerKm = log.distanceKm > 0 ? (log.liters / log.distanceKm).toFixed(3) : '0.000';
                     return (
                       <tr key={log.id} className="hover:bg-slate-50/80 transition">
                         <td className="py-3.5 px-4 font-mono tabular-nums text-xs text-slate-700 whitespace-nowrap">
@@ -2426,6 +2056,7 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                         >
                           {log.driverName}
                         </td>
+                        <td className="py-3.5 px-4 text-sm font-semibold text-slate-900">{log.routeTrip || '-'}</td>
                         <td className="py-3.5 px-4 max-w-[250px]">
                           {(() => {
                             const spbuResolved = resolveFuelStationGps({
@@ -2436,7 +2067,7 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                               rawGmapsUrl: log.googleMapsUrl || log.gmapsUrl
                             });
                             const gpsBadgeText = log.gpsStatus || spbuResolved.gpsStatus;
-                            const isMismatch = String(gpsBadgeText || '').startsWith('Selisih');
+                            
                             const safeMapsHref = buildSafeGoogleMapsLink({
                               googleMapsUrl: log.googleMapsUrl,
                               gmapsUrl: log.gmapsUrl,
@@ -2448,22 +2079,12 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                             });
                             return (
                               <div className="space-y-1">
-                                <div className="text-xs text-slate-800 truncate">
-                                  <span className="font-medium">{log.routeTrip || '-'}</span>
-                                  <span className="text-slate-400 mx-1">·</span>
-                                  <span className="text-slate-600 font-medium">{log.gasStation}</span>
-                                </div>
+                                <div className="text-sm font-semibold text-slate-900">{log.gasStation || '-'}</div>
                                 {(gpsBadgeText || safeMapsHref) && (
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     {gpsBadgeText && (
                                       <span
-                                        className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold ${
-                                          isMismatch
-                                            ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                            : gpsBadgeText === 'Sesuai Titik SPBU'
-                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                            : 'bg-slate-100 text-slate-600 border-slate-200'
-                                        }`}
+                                        className="text-xs text-slate-500"
                                       >
                                         {gpsBadgeText}
                                       </span>
@@ -2473,7 +2094,7 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                                         href={safeMapsHref}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:underline"
+                                        className="inline-flex items-center gap-1 text-xs text-slate-500 hover:underline"
                                       >
                                         <Navigation className="w-3 h-3" />
                                         <span>Buka Google Maps</span>
@@ -2485,36 +2106,26 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                             );
                           })()}
                         </td>
-                        <td className="py-3.5 px-4 text-right font-mono tabular-nums whitespace-nowrap text-xs">
+                        <td className="py-3.5 px-4 text-right tabular-nums whitespace-nowrap text-sm font-semibold text-slate-900">
                           <span className="font-semibold text-slate-900">{Number(log.liters || 0).toFixed(2)} L</span>
                           <span className="text-slate-400 mx-1">·</span>
-                          <span className="text-slate-600">Rp {log.totalCost.toLocaleString('id-ID')}</span>
+                          <span className="font-semibold text-slate-900">Rp {log.totalCost.toLocaleString('id-ID')}</span>
                         </td>
                         <td
-                          className="py-3.5 px-4 text-right font-mono tabular-nums whitespace-nowrap text-xs"
+                          className="py-3.5 px-4 text-right tabular-nums whitespace-nowrap text-sm font-semibold text-slate-900"
                           title={`Odometer: ${log.startOdometerKm.toLocaleString('id-ID')} – ${log.endOdometerKm.toLocaleString('id-ID')} KM`}
                         >
-                          <span className="font-bold text-blue-600">{log.distanceKm.toLocaleString('id-ID')} KM</span>
+                          <span className="font-semibold text-slate-900">{log.distanceKm.toLocaleString('id-ID')} KM</span>
                           {log.distanceSource === 'portal' && (
                             <span className="ml-1.5 text-[11px] font-sans font-semibold text-slate-500">(Portal)</span>
                           )}
                         </td>
-                        <td className="py-3.5 px-4 text-right font-mono tabular-nums whitespace-nowrap text-xs">
-                          <span className="font-bold text-slate-900">{log.ratioKmPerLiter} KM/L</span>
-                          <span className="text-slate-400 mx-1">/</span>
-                          <span className="text-slate-500">{lPerKm} L/KM</span>
+                        <td className="py-3.5 px-4 text-right tabular-nums whitespace-nowrap text-sm font-semibold text-slate-900">
+                          <span className="font-bold text-slate-900">{Number(log.ratioKmPerLiter).toFixed(2)} KM/L</span>
                         </td>
                         <td className="py-3.5 px-4 text-center whitespace-nowrap">
                           <span
-                            className={`px-2.5 py-0.5 rounded-md text-xs font-semibold border inline-block ${
-                              log.efficiencyStatus === 'Sangat Efisien'
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                : log.efficiencyStatus === 'Efisien / Normal'
-                                ? 'bg-blue-50 text-blue-700 border-blue-200'
-                                : log.efficiencyStatus === 'Boros'
-                                ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                : 'bg-red-50 text-red-700 border-red-200'
-                            }`}
+                            className="px-2.5 py-0.5 rounded-md text-xs font-semibold border border-slate-200 bg-slate-100 text-slate-700 inline-block"
                           >
                             {log.efficiencyStatus}
                           </span>
@@ -3062,7 +2673,7 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                 <div>
                   <div className="text-[11px] text-slate-500">Estimasi Rasio</div>
                   <div className="text-sm font-bold text-blue-600 font-mono tabular-nums">
-                    {liveFormRatio} KM/L
+                    {Number(liveFormRatio).toFixed(2)} KM/L
                   </div>
                 </div>
                 <div>
@@ -3272,7 +2883,7 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                 <div>
                   <div className="text-xs text-slate-500">Estimasi BBM</div>
                   <div className="text-lg font-bold text-slate-900 font-mono tabular-nums">{calcOutput.estLiters.toFixed(2)} L</div>
-                  <div className="text-[11px] text-slate-500">Target {calcOutput.target} KM/L</div>
+                  <div className="text-[11px] text-slate-500">Target {Number(calcOutput.target).toFixed(2)} KM/L</div>
                 </div>
                 <div>
                   <div className="text-xs text-slate-500">Estimasi Biaya</div>
@@ -3345,7 +2956,7 @@ export const FuelEfficiencyManagement: React.FC<FuelEfficiencyManagementProps> =
                     selectedLogForDetail.distanceSource === 'portal' ? 'Portal Driver' : 'Input BBM'
                   })`
                 },
-                { label: 'Rasio Aktual', value: `${selectedLogForDetail.ratioKmPerLiter} KM/L` },
+                { label: 'Rasio Aktual', value: `${Number(selectedLogForDetail.ratioKmPerLiter).toFixed(2)} KM/L` },
                 { label: 'Status', value: selectedLogForDetail.efficiencyStatus }
               ].map(row => (
                 <div key={row.label} className="flex items-center justify-between gap-4 py-1.5 border-b border-slate-100 last:border-b-0">

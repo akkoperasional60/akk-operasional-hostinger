@@ -1,7 +1,7 @@
 import React, { useId } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 
-export type CrewArtName = 'truck' | 'tasks' | 'report' | 'history' | 'gauge' | 'shield' | 'fuel' | 'alert' | 'shop' | 'parcel' | 'camera' | 'crew' | 'success' | 'location' | 'offline';
+export type CrewArtName = 'truck' | 'tasks' | 'report' | 'history' | 'gauge' | 'shield' | 'fuel' | 'alert' | 'shop' | 'parcel' | 'camera' | 'crew' | 'success' | 'location' | 'offline' | 'tagihan';
 const palettes: Record<CrewArtName, [string, string, string, string]> = {
   truck: ['#83baff','#2878ef','#1754bf','#e8f2ff'],
   tasks: ['#8ee6b9','#24aa76','#087b59','#e5faef'],
@@ -18,6 +18,7 @@ const palettes: Record<CrewArtName, [string, string, string, string]> = {
   success: ['#a1e9bf','#21ae77','#0b7851','#e7f9ef'],
   location: ['#ffa9a0','#e76a67','#b7474b','#fff0ef'],
   offline: ['#d0dbe8','#8296b2','#566a88','#f0f4f8'],
+  tagihan: ['#d8b4fe','#8b5cf6','#6d28d9','#f3e8ff'],
 };
 
 /** Small original, layered vector illustrations; no downloaded icon packs or WebGL. */
@@ -27,6 +28,18 @@ export function CrewArt({ name, size = 48, className = '', active = false }: { n
   const grad = `${uid}-main`, shine = `${uid}-shine`, glass = `${uid}-glass`;
   const g = `url(#${grad})`, hi = `url(#${shine})`, lens = `url(#${glass})`;
   const reduced = useReducedMotion();
+  if (name === 'tagihan') {
+    return <motion.span className={`cv69-art cv69-art--${name} ${className}`} data-art={name} aria-hidden="true" initial={false} animate={{scale: active && !reduced ? 1.06 : 1, y: active && !reduced ? -1 : 0}} transition={{type:'spring',stiffness:320,damping:24}}>
+      <img
+        src="/assets/icons/tagihan-3d.png"
+        alt=""
+        className="cv69-art-img cv69-art-img--tagihan"
+        width={size}
+        height={size}
+        loading="lazy"
+      />
+    </motion.span>;
+  }
   let art: React.ReactNode;
   switch (name) {
     case 'truck': art = <>

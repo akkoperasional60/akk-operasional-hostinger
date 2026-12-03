@@ -1,3 +1,5 @@
+import type { FleetMaintenanceCost } from "../types";
+import { compareCrewPlan } from "../utils/crewPlanValidation";
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Calendar,
@@ -214,6 +216,13 @@ export const LogisticsWidgetsDashboard: React.FC<LogisticsWidgetsDashboardProps>
   const [fuelLogs, setFuelLogs] = useState(logisticsStore.getFuelLogs());
   const [driverReports, setDriverReports] = useState<DriverHelperReport[]>(driverReportService.getReports());
 
+  const [maintenanceRecords, setMaintenanceRecords] = useState<FleetMaintenanceCost[]>([]);
+  useEffect(() => { let active=true; fetch('/api/fleet-maintenance-costs',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(d=>{if(active && Array.isArray(d?.data))setMaintenanceRecords(d.data);}).catch(()=>{}); return ()=>{active=false;}; },[lastRefreshedAt]);
+  const inPeriod = (date: string) => { const day=String(date||'').slice(0,10); const today=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Jakarta'}); if(periodFilter==='all')return true; if(periodFilter==='today')return day===today; if(periodFilter==='month')return day.slice(0,7)===today.slice(0,7); const start=new Date(Date.now()-6*86400000).toLocaleDateString('en-CA',{timeZone:'Asia/Jakarta'});return day>=start&&day<=today; };
+  const periodSchedules=schedules.filter(s=>inPeriod(s.deliveryDate||s.departureDate));
+  const categoryCounts=periodSchedules.reduce((a,s)=>{const area=s.areaName||s.store?.storeName||''; const key=/kanvas/i.test(area)?'Kanvas LKT':s.isInterIsland||/jember|situbondo|bondowoso|bali|denpasar|singaraja|negara|sidoarjo|surabaya/i.test(area)?'Luar Kota':'BWI';a[key]++;return a;},{'Luar Kota':0,'BWI':0,'Kanvas LKT':0});
+  const serviceTotal=maintenanceRecords.filter(r=>inPeriod(r.serviceDate)&&r.paymentStatus==='Lunas').reduce((n,r)=>n+Number(r.totalCost||0),0);
+  const partsTotal=logisticsStore.getSparePartUsages().filter(r=>inPeriod(r.replacementDate)).reduce((n,r)=>n+Number(r.totalCost||0),0);
   // Listen to logistics updates
   useEffect(() => {
     const unsub = logisticsStore.subscribe(() => {
@@ -366,33 +375,33 @@ export const LogisticsWidgetsDashboard: React.FC<LogisticsWidgetsDashboardProps>
     const inTransit = schedules.filter(s => s.status === 'in_transit' || s.status === 'picked_up').length;
     const scheduled = schedules.filter(s => s.status === 'scheduled').length;
     const delayed = schedules.filter(s => s.status === 'delayed').length;
-    const successRate = total > 0 ? Math.round((delivered / total) * 100) : 100;
+    const successRate = total > 0 ? Math.round((delivered / total) * 100) : 0;
     const upcoming = schedules.find(s => s.status === 'scheduled' || s.status === 'in_transit');
 
     return { total, delivered, inTransit, scheduled, delayed, successRate, upcoming };
   }, [schedules]);
 
+  const crewMatchMetrics = useMemo(() => { const rows = periodSchedules.flatMap(compareCrewPlan).filter(c => c.known); const matched = rows.filter(c => c.status === 'Sesuai Jadwal').length; return { total: rows.length, matched, replaced: rows.filter(c => c.status === 'Diganti Kru Lain').length, pending: rows.filter(c => !c.actual).length }; }, [schedules, periodFilter]);
   // 2. SLA Performance & On-time Delivery
   const slaMetrics = useMemo(() => {
-    const totalWithTime = schedules.filter(s => s.actualDeparture || s.actualArrival || s.status === 'delivered');
-    const onTimeCount = schedules.filter(s => s.status === 'delivered' || s.isChecklistBypassed || s.actualDeparture).length;
-    const lateCount = Math.max(0, schedules.length - onTimeCount);
-    const slaRate = schedules.length > 0 ? Math.min(100, Math.round((onTimeCount / schedules.length) * 100)) : 98;
-    const avgGateOutDelayMinutes = 12;
-
-    return { totalWithTime: totalWithTime.length || schedules.length, onTimeCount, lateCount, slaRate, avgGateOutDelayMinutes };
-  }, [schedules]);
+    const pairs = periodSchedules.flatMap(s => [[s.actualDeparture, s.departureDate], [s.actualArrival, s.estimatedArrival]]).map(([actual, target]) => [Date.parse(actual || ''), Date.parse(target || '')]).filter(([a,t]) => Number.isFinite(a) && Number.isFinite(t));
+    const onTimeCount = pairs.filter(([a,t]) => a <= t).length;
+    const lateCount = pairs.length - onTimeCount;
+    const slaRate = pairs.length ? onTimeCount / pairs.length * 100 : 0;
+    const avgGateOutDelayMinutes = pairs.length ? pairs.reduce((n,[a,t]) => n + Math.max(0,a-t)/60000,0)/pairs.length : 0;
+    return { totalWithTime: pairs.length, onTimeCount, lateCount, slaRate, avgGateOutDelayMinutes };
+  }, [schedules, periodFilter]);
 
   // 3. Driver Portal & DC Stand By Pool
   const driverPortalMetrics = useMemo(() => {
-    const totalDriverUsers = users.filter(u => u.role === 'driver' && u.status === 'approved').length || 18;
-    const totalHelperUsers = users.filter(u => u.role === 'crew_helper' && u.status === 'approved').length || 14;
+    const totalDriverUsers = users.filter(u => u.role === 'driver' && u.status === 'approved').length;
+    const totalHelperUsers = users.filter(u => u.role === 'crew_helper' && u.status === 'approved').length;
     
     const activeCrewNames = new Set(
       schedules.flatMap(s => [s.crew?.name, s.crewHelper?.name, s.crewHelper2?.name].filter(Boolean) as string[])
     );
-    const activeCount = Math.max(3, activeCrewNames.size);
-    const standByCount = Math.max(2, (totalDriverUsers + totalHelperUsers) - activeCount);
+    const activeCount = activeCrewNames.size;
+    const standByCount = Math.max(0, (totalDriverUsers + totalHelperUsers) - activeCount);
 
     return {
       totalDriverUsers,
@@ -426,45 +435,35 @@ export const LogisticsWidgetsDashboard: React.FC<LogisticsWidgetsDashboardProps>
       return false;
     });
 
-    const totalCbmCapacity = fleets.reduce((acc, f) => acc + (f.boxCapacityM3 || f.boxInnerCapacityM3 || 14), 0);
+    const totalCbmCapacity = fleets.reduce((acc, f) => acc + (f.boxCapacityM3 || f.boxInnerCapacityM3 || 0), 0);
 
     return { total, active, maintenance, expiringSoonCount: expiringSoon.length, expiringSoon, totalCbmCapacity };
   }, [fleets]);
 
   // 6. Fuel Efficiency & Consumption
   const fuelMetrics = useMemo(() => {
-    const totalLogs = fuelLogs.length;
-    const totalLiters = fuelLogs.reduce((acc, l) => acc + (l.liters || 0), 0);
-    const totalCost = fuelLogs.reduce((acc, l) => acc + (l.totalCost || 0), 0);
+    const logsInPeriod = fuelLogs.filter(l=>inPeriod(l.date));
+    const totalLogs = logsInPeriod.length;
+    const totalLiters = logsInPeriod.reduce((acc, l) => acc + (l.liters || 0), 0);
+    const totalCost = logsInPeriod.reduce((acc, l) => acc + (l.totalCost || 0), 0);
 
-    const validLogs = fuelLogs.filter(l => l.ratioKmPerLiter && l.ratioKmPerLiter > 0);
+    const validLogs = logsInPeriod.filter(l => l.ratioKmPerLiter && l.ratioKmPerLiter > 0);
     const avgKmLiter = validLogs.length > 0
       ? (validLogs.reduce((acc, l) => acc + (l.ratioKmPerLiter || 0), 0) / validLogs.length).toFixed(2)
-      : '4.15';
+      : '0.00';
 
     // Rata-rata rasio per tipe truk
-    const ratioByClass = {
-      pickup: 9.8,
-      engkel: 7.1,
-      double: 5.2
-    };
-
-    return { totalLogs, totalLiters: Math.round(totalLiters), totalCost, avgKmLiter, ratioByClass };
-  }, [fuelLogs]);
+    const ratioByClass = Object.fromEntries([...new Set(validLogs.map(l => l.vehicleType))].map(type => { const logs = validLogs.filter(l => l.vehicleType === type); return [type, logs.reduce((n,l) => n+l.ratioKmPerLiter,0)/logs.length]; }));
+    return { totalLogs, totalLiters: Number(totalLiters.toFixed(2)), totalCost, avgKmLiter, ratioByClass };
+  }, [fuelLogs, periodFilter]);
 
   // 7. Spare Parts & Workshop Maintenance
   const sparePartMetrics = useMemo(() => {
     const totalItems = spareParts.length;
-    const lowStockItems = spareParts.filter(p => p.stock <= (p.minStock || 5));
+    const lowStockItems = spareParts.filter(p => p.stock <= (p.minStock || 0));
     const totalStockQty = spareParts.reduce((acc, p) => acc + (p.stock || 0), 0);
 
-    const categories = [
-      { name: 'Oli Mesin', stock: 24, status: 'Aman', color: 'emerald' },
-      { name: 'Ban Truk', stock: 8, status: 'Perlu Re-order', color: 'amber' },
-      { name: 'Kampas Rem', stock: 12, status: 'Aman', color: 'emerald' },
-      { name: 'Aki Truk 12V', stock: 3, status: 'Kritis', color: 'rose' }
-    ];
-
+    const categories = spareParts.map(p => ({name:p.name, stock:p.stock, status:p.stock <= p.minStock ? 'Perlu Re-order' : 'Aman', color:'slate'}));
     return { totalItems, lowStockCount: lowStockItems.length, lowStockItems, totalStockQty, categories };
   }, [spareParts]);
 
@@ -480,20 +479,20 @@ export const LogisticsWidgetsDashboard: React.FC<LogisticsWidgetsDashboardProps>
         searchQuery: ''
       });
       return {
-        totalEvals: rep.routeEvaluations.length || 18,
-        avgSpeed: (rep.overall.avgSpeedKmh || 43.5).toFixed(1),
-        totalKmTracked: Math.round(rep.overall.totalDistanceKm || 3420)
+        totalEvals: rep.routeEvaluations.length,
+        avgSpeed: (rep.overall.avgSpeedKmh || 0).toFixed(1),
+        totalKmTracked: Math.round(rep.overall.totalDistanceKm || 0)
       };
     } catch {
-      return { totalEvals: 18, avgSpeed: '43.5', totalKmTracked: 3420 };
+      return { totalEvals: 0, avgSpeed: '0.0', totalKmTracked: 0 };
     }
   }, []);
 
   // 9. Fleet Box Cubication
   const cubicationMetrics = useMemo(() => {
     const totalArmada = fleets.length;
-    const totalCapacityM3 = fleets.reduce((acc, f) => acc + (f.boxCapacityM3 || f.boxInnerCapacityM3 || 14), 0);
-    const avgUtilPercent = 86.4;
+    const totalCapacityM3 = fleets.reduce((acc, f) => acc + (f.boxCapacityM3 || f.boxInnerCapacityM3 || 0), 0);
+    const avgUtilPercent = 0; // No actual cargo-volume measurement available.
 
     return { totalArmada, totalCapacityM3, avgUtilPercent };
   }, [fleets]);
@@ -592,7 +591,7 @@ export const LogisticsWidgetsDashboard: React.FC<LogisticsWidgetsDashboardProps>
           <div className="space-y-3.5">
             <div className="grid grid-cols-3 gap-2 text-center">
               <div className="bg-slate-950/60 p-2.5 rounded-xl border border-slate-800/80">
-                <div className="text-lg font-black text-emerald-400 font-mono">{slaMetrics.slaRate}%</div>
+                <div className="text-lg font-black text-emerald-400 font-mono">{slaMetrics.slaRate.toFixed(2)}%</div>
                 <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Pencapaian SLA</div>
               </div>
               <div className="bg-slate-950/60 p-2.5 rounded-xl border border-slate-800/80">
@@ -613,11 +612,11 @@ export const LogisticsWidgetsDashboard: React.FC<LogisticsWidgetsDashboardProps>
                   Target SLA Perusahaan (&ge; 95%)
                 </span>
                 <span className="text-[11px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/30">
-                  Tercapai
+                  {slaMetrics.totalWithTime ? (slaMetrics.slaRate >= 95 ? "Tercapai" : "Belum tercapai") : "Belum ada data"}
                 </span>
               </div>
               <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
-                <div style={{ width: `${slaMetrics.slaRate}%` }} className="bg-emerald-400 h-full"></div>
+                <div style={{ width: `${slaMetrics.slaRate.toFixed(2)}%` }} className="bg-emerald-400 h-full"></div>
               </div>
             </div>
           </div>
@@ -645,29 +644,7 @@ export const LogisticsWidgetsDashboard: React.FC<LogisticsWidgetsDashboardProps>
             <div className="p-3 rounded-xl bg-slate-950/50 border border-slate-800/80 space-y-2 text-xs">
               <div className="text-slate-300 font-bold text-[11px] mb-1">Rata-Rata Rasio per Jenis Truk:</div>
               <div className="space-y-1.5 font-mono">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-slate-400">Pick Up Box (L300/Grand Max)</span>
-                  <span className="text-emerald-400 font-bold">9.80 KM/L</span>
-                </div>
-                <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
-                  <div className="bg-emerald-400 h-full" style={{ width: '98%' }}></div>
-                </div>
-
-                <div className="flex items-center justify-between text-[11px] pt-1">
-                  <span className="text-slate-400">Engkel Box (Canter/Dyna)</span>
-                  <span className="text-emerald-400 font-bold">7.10 KM/L</span>
-                </div>
-                <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
-                  <div className="bg-emerald-400 h-full" style={{ width: '71%' }}></div>
-                </div>
-
-                <div className="flex items-center justify-between text-[11px] pt-1">
-                  <span className="text-slate-400">Double Box (Fuso 6-Roda)</span>
-                  <span className="text-amber-400 font-bold">5.20 KM/L</span>
-                </div>
-                <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
-                  <div className="bg-amber-400 h-full" style={{ width: '52%' }}></div>
-                </div>
+                {Object.entries(fuelMetrics.ratioByClass).map(([type, ratio]) => <div key={type} className="flex justify-between"><span>{type}</span><strong>{ratio.toFixed(2)} KM/L</strong></div>)}
               </div>
             </div>
           </div>
@@ -845,7 +822,7 @@ export const LogisticsWidgetsDashboard: React.FC<LogisticsWidgetsDashboardProps>
             <div className="p-2.5 rounded-xl bg-slate-950/40 border border-slate-800/80 text-xs flex items-center justify-between">
               <span className="text-slate-300 text-[11px]">Kepatuhan Jalur GPS Tracksolid:</span>
               <span className="text-[11px] font-bold text-emerald-400 font-mono bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/30">
-                96.8% Sesuai SOP
+                Data kepatuhan belum tersedia
               </span>
             </div>
           </div>
@@ -872,7 +849,7 @@ export const LogisticsWidgetsDashboard: React.FC<LogisticsWidgetsDashboardProps>
             <div className="p-3 rounded-xl bg-slate-950/50 border border-slate-800/80 space-y-1.5 text-xs">
               <div className="flex justify-between items-center">
                 <span className="text-slate-300 font-bold">Rata-Rata Kepadatan Penataan Box:</span>
-                <span className="font-mono text-emerald-400 font-bold">Optimis (Tinggi)</span>
+                <span className="font-mono text-emerald-400 font-bold">Data volume aktual belum tersedia</span>
               </div>
               <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
                 <div className="bg-emerald-400 h-full" style={{ width: `${cubicationMetrics.avgUtilPercent}%` }}></div>
@@ -1092,7 +1069,7 @@ export const LogisticsWidgetsDashboard: React.FC<LogisticsWidgetsDashboardProps>
             <span className="text-[10px] font-extrabold uppercase text-slate-400 tracking-wider">Ketepatan SLA</span>
             <Gauge className="w-4 h-4 text-emerald-400" />
           </div>
-          <div className="text-2xl font-black text-emerald-400 font-mono mt-1">{slaMetrics.slaRate}%</div>
+          <div className="text-2xl font-black text-emerald-400 font-mono mt-1">{slaMetrics.slaRate.toFixed(2)}%</div>
           <div className="text-[10px] text-slate-400 font-bold mt-0.5">
             Gate-Out &amp; Arrival Tepat
           </div>
@@ -1132,6 +1109,8 @@ export const LogisticsWidgetsDashboard: React.FC<LogisticsWidgetsDashboardProps>
         </div>
       </div>
 
+      <div className="grid md:grid-cols-2 gap-3 text-slate-900"><section className="bg-white border border-slate-200 rounded-xl p-4"><h2 className="font-semibold">Prosentase Kiriman</h2>{Object.entries(categoryCounts).map(([label,count])=><p key={label} className="text-sm">{label}: {count} trip · {(periodSchedules.length?count/periodSchedules.length*100:0).toFixed(2)}%</p>)}</section><section className="bg-white border border-slate-200 rounded-xl p-4"><h2 className="font-semibold">Biaya Servis &amp; Suku Cadang</h2><p>Servis lunas: Rp {serviceTotal.toLocaleString('id-ID')}</p><p>Pemakaian suku cadang: Rp {partsTotal.toLocaleString('id-ID')}</p><p className="text-xs text-slate-500">Ditampilkan terpisah untuk menghindari penghitungan ganda.</p></section></div>
+      <section className="bg-white border border-slate-200 rounded-xl p-4 text-slate-900"><h2 className="font-semibold">Kesesuaian Kru</h2><p className="text-2xl font-bold">{(crewMatchMetrics.total ? crewMatchMetrics.matched / crewMatchMetrics.total * 100 : 0).toFixed(2)}%</p><p className="text-sm text-slate-600">{crewMatchMetrics.total} dijadwalkan · {crewMatchMetrics.matched} sesuai · {crewMatchMetrics.replaced} diganti · {crewMatchMetrics.pending} belum diambil</p></section>
       {/* B2B LOGISTICS PERFORMANCE & DEEP ANALYTICS MODULE (RECHARTS) */}
       <B2BLogisticsAnalyticsSection schedules={schedules} fleets={fleets} />
 

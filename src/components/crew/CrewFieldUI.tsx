@@ -16,7 +16,7 @@ export const TABS = [
   { id: 'riwayat', label: 'Riwayat', icon: History }
 ] as const;
 export const REPORT_ICONS: Record<WorkAction, typeof Fuel> = {
-  bbm: Fuel, kendala: Navigation, toko: MapPin, retur: PackageX, form_kirim: FileText
+  bbm: Fuel, kendala: Navigation, toko: MapPin, retur: PackageX, form_kirim: FileText, tagihan: FileText
 };
 export function shortDate(date: string) {
   if (!date) return '-';
@@ -32,14 +32,15 @@ export function initials(name: string) {
 export const roleName = (slot: CrewSlot) => slot === 'driver' ? 'Driver' : 'Helper';
 const ICON_ART = new Map<typeof Truck, CrewArtName>([[Truck,'truck'],[ClipboardCheck,'tasks'],[FileText,'report'],[History,'history'],[Clock3,'history'],[FileClock,'history'],[ShieldCheck,'shield'],[Fuel,'fuel'],[Navigation,'alert'],[MapPin,'shop'],[PackageX,'parcel'],[Camera,'camera'],[Users,'crew'],[CheckCircle2,'success'],[CloudOff,'offline']]);
 export const TAB_ART: Record<Screen,CrewArtName> = {kiriman:'truck',tugas:'tasks',laporan:'report',riwayat:'history'};
-const ACTION_ART: Record<WorkAction,CrewArtName> = {bbm:'fuel',kendala:'alert',toko:'shop',retur:'parcel',form_kirim:'report'};
+const ACTION_ART: Record<WorkAction,CrewArtName> = {bbm:'fuel',kendala:'alert',toko:'shop',retur:'parcel',form_kirim:'report',tagihan:'tagihan'};
 export function IconTile({ icon: Icon, tone = 'blue', art, size = 43 }: {icon: typeof Truck; tone?: 'blue' | 'green' | 'neutral'; art?: CrewArtName; size?: number}) {
   const name = art || (tone === 'green' ? 'success' : ICON_ART.get(Icon));
   return <span className={`cv66-icon cv66-icon--${tone}${name ? ' cv69-icon-tile cv69-icon-tile--'+name : ''}`} aria-hidden="true">{name ? <CrewArt name={name} size={size}/> : <Icon size={20} strokeWidth={1.9}/>}</span>;
 }
 export function ActionGrid({ actions, busy, badges, onAction }: {actions: WorkAction[]; busy: boolean; badges?: Partial<Record<WorkAction, number>>; onAction: (kind:WorkAction)=>void}) {
   const reduced = useReducedMotion();
-  return <div className={`cv69-actions ${actions.length > 2 ? 'cv69-actions--four' : ''}`}>{actions.map((kind,i)=>{const badgeCount=Number(badges?.[kind]||0);return <motion.button key={kind} type="button" className="cv69-action" disabled={busy} onClick={()=>onAction(kind)} initial={reduced ? false : {opacity:0,y:7}} animate={{opacity:1,y:0}} transition={{duration:reduced ? 0 : .2,delay:reduced ? 0 : i*.035}} whileTap={busy || reduced ? undefined : {scale:.95}}>{badgeCount>0 && <span className="cv76-action-badge" aria-label={`${badgeCount} solusi kendala baru dari SPV`}>{badgeCount}</span>}<span className={`cv69-action-tile cv69-icon-tile--${ACTION_ART[kind]}`}><CrewArt name={ACTION_ART[kind]} size={55}/></span><span className="cv69-action-label">{WORK_LABELS[kind]}</span></motion.button>;})}</div>;
+  const gridClass = actions.length >= 5 ? 'cv69-actions--five' : actions.length > 2 ? 'cv69-actions--four' : '';
+  return <div className={`cv69-actions ${gridClass}`.trim()}>{actions.map((kind,i)=>{const badgeCount=Number(badges?.[kind]||0);return <motion.button key={kind} type="button" className="cv69-action" disabled={busy} onClick={()=>onAction(kind)} initial={reduced ? false : {opacity:0,y:7}} animate={{opacity:1,y:0}} transition={{duration:reduced ? 0 : .2,delay:reduced ? 0 : i*.035}} whileTap={busy || reduced ? undefined : {scale:.95}}>{badgeCount>0 && <span className="cv76-action-badge" aria-label={`${badgeCount} solusi kendala baru dari SPV`}>{badgeCount}</span>}<span className={`cv69-action-tile cv69-icon-tile--${ACTION_ART[kind]}`}><CrewArt name={ACTION_ART[kind]} size={55}/></span><span className="cv69-action-label">{WORK_LABELS[kind]}</span></motion.button>;})}</div>;
 }
 export function Button({ children, onClick, disabled, loading, variant = 'primary', type = 'button' }: {
   children: React.ReactNode; onClick?: () => void; disabled?: boolean; loading?: boolean;

@@ -1,3 +1,4 @@
+import { compareCrewPlan } from "../utils/crewPlanValidation";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import * as XLSX from 'xlsx';
@@ -941,6 +942,19 @@ export const SchedulePortalValidationReport: React.FC<SchedulePortalValidationRe
       const schAreaRaw = (sch.areaName || sch.store?.city || sch.store?.storeName || '-').trim();
       const schAreaStd = standardizeAreaName(schAreaRaw);
 
+      if (sch.adminCrewPlan) {
+        compareCrewPlan(sch).forEach(c => {
+          if (!c.known && !c.actual) return;
+          const shift = shiftsOnDate.find(x => c.actual && normalizeCrewMatch(x.driverName, c.actual.name) && doesFleetMatch(sch, x));
+          if (shift) matchedShiftIds.add(shift.id);
+          rows.push({ rowKey: `${sch.id}-${c.slot}`, date: targetDate, branchId: schBranchId, branchName: schBranchName,
+            crewName: c.planned?.name || c.planned?.id || '-', status: c.status === 'Sesuai Jadwal' ? 'cocok' : 'tidak_cocok',
+            mismatchReasonLabel: c.status, mismatchFields: [], mismatchDetails: [`Kru Admin: ${c.planned?.name || '-'} | Portal: ${c.actual?.name || c.actual?.id || '-'}`],
+            scheduleId: sch.id, scheduledRole: c.slot, scheduledRoleLabel: c.slot === 'driver' ? 'Driver' : 'Helper', scheduledArea: schAreaRaw, scheduledArmada: schArmadaLabel,
+            portalRole: c.actual ? c.slot : undefined, portalRoleLabel: c.actual ? (c.slot === 'driver' ? 'Driver' : 'Helper') : undefined, portalArea: c.actual ? schAreaRaw : undefined, portalArmada: c.actual ? schArmadaLabel : undefined, shiftId: shift?.id, portalTime: shift?.checkinTimeFormatted });
+        });
+        return;
+      }
       const slots: Array<{
         slotKey: string;
         crewName: string;

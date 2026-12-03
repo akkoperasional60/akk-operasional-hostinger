@@ -13,29 +13,8 @@ const liveCheck = `      ${marker}
         other && clean(other.id) !== clean(trip.id) &&
         clean(other.status).toLowerCase() !== 'delivered' &&
         Boolean(currentCrewPosition(other, actor)));
-      let approvedOverride = false;
-      if (conn) {
-        await conn.execute(\`CREATE TABLE IF NOT EXISTS schedule_override_requests (
-          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-          schedule_id VARCHAR(128) NOT NULL, crew_id VARCHAR(128) NOT NULL,
-          crew_name VARCHAR(190) NOT NULL, crew_role VARCHAR(64) NOT NULL,
-          active_schedule_id VARCHAR(128) NULL, reason VARCHAR(500) NOT NULL,
-          status ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
-          approved_by_id VARCHAR(128) NULL, approved_by_name VARCHAR(190) NULL,
-          approved_by_role VARCHAR(64) NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          approved_at TIMESTAMP NULL DEFAULT NULL,
-          INDEX idx_override_lookup (schedule_id, crew_id, status),
-          INDEX idx_override_status (status, created_at),
-          INDEX idx_override_crew (crew_id, status)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci\`);
-        const [overrideRows]: any = await conn.execute(
-          \`SELECT id FROM schedule_override_requests WHERE schedule_id=? AND crew_id=? AND status='approved' ORDER BY approved_at DESC LIMIT 1\`,
-          [clean(trip.id), clean(actor.id)]
-        );
-        approvedOverride = Boolean(overrideRows?.length);
-      }
-      if (activeElsewhere && !approvedOverride) throw Object.assign(new Error('Selesaikan kiriman aktif sebelum mengambil kiriman lain.'), { status: 409 });
-`
+      if (activeElsewhere) throw Object.assign(new Error('Selesaikan kiriman aktif sebelum mengambil kiriman lain.'), { status: 409 });
+`;
 const qaCheck = `        ${marker}
         if (list.some(other => other && other.id !== t.id && other.phase !== 'returned' && roleOf(other,u))) {
           throw err('Selesaikan kiriman aktif sebelum mengambil kiriman lain.',409);
@@ -73,15 +52,6 @@ if (!qa.includes(marker)) {
     "      const trip=await mutate(u,req.params.id,t=>{\n        if(t.phase!=='waiting')throw err('Kiriman sudah berjalan.',409);",
     "      const trip=await mutate(u,req.params.id,(t,list)=>{\n        if(t.phase!=='waiting')throw err('Kiriman sudah berjalan.',409);\n" + qaCheck.trimEnd(), 'QA one assignment');
 }
-// An approved exception must also bypass the older same-day guard; otherwise
-// the same active assignment would still block the approved claim.
-const sameDayGuard = `        if (tripDay) {
-          const sameDayClaimed = payload.schedules.some((other: any) =>
-`;
-const sameDayGuardOverride = `        if (tripDay && !approvedOverride) {
-          const sameDayClaimed = payload.schedules.some((other: any) =>
-`;
-if (nextLive.includes(sameDayGuard)) nextLive = replaceOne(nextLive, sameDayGuard, sameDayGuardOverride, 'approved override same-day bypass');
 // The legacy schedule read route reopens delivered rows without POD. Modern
 // crew arrival records are already authenticated and GPS-validated; preserve
 // that completion so this read does not re-lock a completed assignment.

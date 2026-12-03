@@ -27,7 +27,6 @@ import { branchStore, BranchRecord } from '../services/branchStore';
 import { resolveScheduleBranchStrict } from '../utils/scheduleBranchPolicy';
 import { isLogisticsIsolatedRole } from '../utils/navigationRoutes';
 import { createUniqueTrackingNumber } from '../data/adminSchedule';
-import { getAuthHeaders } from './crew/crewModel';
 
 interface ScheduleManagementProps {
   preselectedStore?: RetailStore | null;
@@ -253,31 +252,6 @@ export const ScheduleManagement: React.FC<ScheduleManagementProps> = ({
   const [stores, setStores] = useState<RetailStore[]>(logisticsStore.getStores());
   const [fleets, setFleets] = useState<Fleet[]>(logisticsStore.getFleets());
   const [crews, setCrews] = useState<Crew[]>(logisticsStore.getCrews());
-  const [overrideRequests, setOverrideRequests] = useState<any[]>([]);
-  const activeOverrideRole = String(logisticsStore.getCurrentUser()?.role || '').toLowerCase();
-  const canManageOverrides = activeOverrideRole === 'super_admin' || activeOverrideRole === 'spv_logistik';
-  const loadOverrideRequests = async () => {
-    if (!canManageOverrides) return;
-    try {
-      const response = await fetch('/api/crew-assignments/override-requests', { headers: getAuthHeaders(), credentials: 'same-origin', cache: 'no-store' });
-      const data = await response.json();
-      if (response.ok && data?.success) setOverrideRequests(Array.isArray(data.requests) ? data.requests : []);
-    } catch { /* keep the schedule screen usable when the API is offline */ }
-  };
-  const decideOverride = async (id: number, decision: 'approved' | 'rejected') => {
-    const response = await fetch(`/api/crew-assignments/override-requests/${encodeURIComponent(String(id))}/decision`, {
-      method: 'POST', credentials: 'same-origin', headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ decision })
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || !data?.success) throw new Error(data?.error || 'Gagal memproses izin.');
-    await loadOverrideRequests();
-  };
-  useEffect(() => {
-    if (!canManageOverrides) return;
-    void loadOverrideRequests();
-    const timer = window.setInterval(() => void loadOverrideRequests(), 30000);
-    return () => window.clearInterval(timer);
-  }, [canManageOverrides]);
 
   const [branches, setBranches] = useState<BranchRecord[]>(() => branchStore.getActiveBranches());
   const [selectedOriginBranchId, setSelectedOriginBranchId] = useState<string>(() =>
@@ -811,7 +785,7 @@ export const ScheduleManagement: React.FC<ScheduleManagementProps> = ({
     });
 
     if ((newSchedule as any).id) {
-      logisticsStore.updateSchedule((newSchedule as any).id, scheduleData);
+      logisticsStore.updateSchedule((newSchedule as any).id, { ...scheduleData, adminCrewPlan: { driver: { id: scheduleData.crewId || "", name: crew?.name || "" }, helper: { id: scheduleData.crewHelperId || "", name: helper1?.name || "" } } });
       branchStore.setScheduleBranch((newSchedule as any).id, effectiveOriginBranchId);
       logisticsStore.addScheduleChangeLog({
         fileName: `Edit Jadwal Manual (${targetAreaLabel})`,
@@ -1254,26 +1228,6 @@ const YEAR_LIST = ['Semua Tahun', '2024', '2025', '2026', '2027'];
           .no-print { display: none !important; }
         }
       `}</style>
-
-      {canManageOverrides && (
-        <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 no-print">
-          <div className="flex items-center justify-between gap-3">
-            <div><h3 className="font-semibold text-slate-900">Permintaan Izin Ambil Kiriman</h3><p className="text-xs text-slate-500">Persetujuan override pembatasan satu kiriman aktif per kru</p></div>
-            <button type="button" onClick={() => void loadOverrideRequests()} className="text-sm text-blue-600 font-medium">Muat ulang</button>
-          </div>
-          {overrideRequests.length === 0 ? <p className="text-sm text-slate-500">Tidak ada permintaan yang menunggu persetujuan.</p> :
-            <div className="space-y-3">{overrideRequests.map((item:any) => (
-              <article key={item.id} className="border border-slate-200 rounded-lg p-3 space-y-2">
-                <div className="flex flex-wrap justify-between gap-2"><strong className="text-slate-800">{item.crewName}</strong><span className="text-xs rounded-full bg-amber-50 text-amber-700 px-2 py-1">Menunggu persetujuan</span></div>
-                <p className="text-sm text-slate-600">Jadwal aktif: {item.activeArea || item.activeScheduleId || 'Tidak terdeteksi'} ({item.activeScheduleId || '-'})</p>
-                <p className="text-sm text-slate-600">Jadwal baru: {item.targetArea || item.scheduleId} ({item.scheduleId})</p>
-                <p className="text-sm text-slate-700">Alasan: {item.reason}</p>
-                <div className="flex gap-2"><button type="button" onClick={() => void decideOverride(item.id,'approved').catch((e:any)=>window.alert(e.message))} className="bg-blue-600 text-white rounded-lg px-4 py-2 text-sm font-semibold">Setujui</button>
-                <button type="button" onClick={() => void decideOverride(item.id,'rejected').catch((e:any)=>window.alert(e.message))} className="bg-white border border-slate-200 text-slate-700 rounded-lg px-4 py-2 text-sm">Tolak</button></div>
-              </article>
-            ))}</div>}
-        </section>
-      )}
 
       {/* Auto-Initialization Success Banner */}
       {autoInitMessage && (

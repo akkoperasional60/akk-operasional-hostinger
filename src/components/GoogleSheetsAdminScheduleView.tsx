@@ -6139,21 +6139,20 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
                   </div>
 
                   <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-                    <table className="w-full text-left border-collapse min-w-[580px]">
+                    <table className="w-full text-left border-collapse min-w-[440px]">
                       <thead>
                         <tr className="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold border-b border-slate-200 dark:border-slate-700 uppercase tracking-wider text-[11px]">
-                          <th className="py-3 px-2.5 text-center w-9">#</th>
-                          <th className="py-3 px-3 w-44">Kru Free / Stand By</th>
-                          <th className="py-3 px-3 w-24">Posisi</th>
-                          <th className="py-3 px-3">Penugasan Stand By / Area Pengganti</th>
-                          <th className="py-3 px-3 w-32">Status</th>
-                          <th className="py-3 px-2.5 text-center w-28">Aksi Hari H</th>
+                          <th className="py-2 px-2.5 text-center w-9">#</th>
+                          <th className="py-2 px-3 w-44">Kru Free / Stand By</th>
+                          <th className="py-2 px-3 w-24">Posisi</th>
+                          <th className="py-2 px-3 w-32">Status</th>
+                          <th className="py-2 px-2.5 text-center w-28">Aksi Hari H</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200 dark:divide-slate-800 bg-white dark:bg-slate-900">
                         {standbyDataTop.freeStandbyCrews.length === 0 ? (
                           <tr>
-                            <td colSpan={6} className="py-6 px-4 text-center bg-slate-50 dark:bg-slate-800/40 text-slate-500 dark:text-slate-400 text-xs font-medium">
+                            <td colSpan={5} className="py-6 px-4 text-center bg-slate-50 dark:bg-slate-800/40 text-slate-500 dark:text-slate-400 text-xs font-medium">
                               {selectedBranchId !== 'ALL' && stats.branchCrewCount === 0
                                 ? 'Belum ada personel kru driver/helper yang terdaftar pada cabang ini.'
                                 : 'Seluruh kru aktif telah terjadwal kirim pada tanggal ini.'}
@@ -6167,10 +6166,10 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
                                 key={`free-crew-top-${crew.id}-${idx}`}
                                 className="hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
                               >
-                                <td className="py-3 px-2.5 text-center font-semibold text-slate-500 dark:text-slate-400 text-xs tabular-nums">
+                                <td className="py-2 px-2.5 text-center font-semibold text-slate-500 dark:text-slate-400 text-xs tabular-nums">
                                   {idx + 1}
                                 </td>
-                                <td className="py-3 px-3">
+                                <td className="py-2 px-3">
                                   <div className="flex items-center gap-2.5">
                                     <div className="w-7 h-7 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-300 flex items-center justify-center font-bold text-[11px] shrink-0">
                                       {initials}
@@ -6180,7 +6179,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
                                     </span>
                                   </div>
                                 </td>
-                                <td className="py-3 px-3">
+                                <td className="py-2 px-3">
                                   <span className={`px-2.5 py-1 rounded-md text-xs font-semibold ${
                                     crew.role === 'Driver'
                                       ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
@@ -6189,16 +6188,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
                                     {crew.role}
                                   </span>
                                 </td>
-                                <td className="py-3 px-3">
-                                  <span className={`text-xs ${
-                                    crew.isReplacing
-                                      ? 'text-emerald-700 dark:text-emerald-300 font-semibold'
-                                      : 'text-slate-600 dark:text-slate-300'
-                                  }`}>
-                                    {crew.warehouseDutyNote}
-                                  </span>
-                                </td>
-                                <td className="py-3 px-3">
+                                <td className="py-2 px-3">
                                   {crew.isReplacing ? (
                                     <span className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
                                       Menggantikan
@@ -6209,7 +6199,7 @@ export const GoogleSheetsAdminScheduleView: React.FC<GoogleSheetsAdminScheduleVi
                                     </span>
                                   )}
                                 </td>
-                                <td className="py-3 px-2.5 text-center">
+                                <td className="py-2 px-2.5 text-center">
                                   {canEditSchedules && hasTripsOnActiveDay && activeDayObj ? (
                                     <div className="flex items-center justify-center gap-1.5 flex-wrap">
                                       <button

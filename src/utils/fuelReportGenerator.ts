@@ -428,8 +428,6 @@ export function exportFuelReportToExcel(options: {
     'Total Jarak (KM)': f.totalDistanceKm,
     'Total Biaya (Rp)': f.totalCost,
     'Rasio Aktual (KM/L)': f.avgKmPerLiter,
-    'Konsumsi (Liter/KM)': f.avgLiterPerKm,
-    'Konsumsi (L/100 KM)': f.avgLiterPer100Km,
     'Target Rasio (KM/L)': f.targetRatio,
     'Variansi vs Target (%)': `${f.variancePercent > 0 ? '+' : ''}${f.variancePercent}%`,
     'Biaya/KM (Rp)': f.avgCostPerKm,
@@ -473,7 +471,6 @@ export function exportFuelReportToExcel(options: {
       'Total Jarak Tempuh (KM)': d.totalDistanceKm,
       'Total Biaya BBM (Rp)': d.totalCost,
       'Rasio Efisiensi (KM/L)': d.avgKmPerLiter,
-      'Konsumsi (Liter/KM)': d.avgLiterPerKm,
       'Biaya BBM / KM (Rp)': d.avgCostPerKm,
       'Skor Eco-Driving': d.ecoScore,
       'Predikat': d.predicate
@@ -508,7 +505,6 @@ export function exportFuelReportToExcel(options: {
       'Jarak Tempuh (KM)': l.distanceKm,
       'Rasio (KM/L)': l.ratioKmPerLiter,
       'Target Rasio (KM/L)': l.targetRatio,
-      'Konsumsi (Liter/KM)': l.literPerKm || Number((l.liters / l.distanceKm).toFixed(4)),
       'Status': l.efficiencyStatus,
       'Nama SPBU': l.gasStation,
       'Rute Pengiriman': l.routeTrip || '-',
@@ -527,10 +523,10 @@ export function exportFuelReportToExcel(options: {
 
   // 4. Sheet 4: Standar Target BBM PT AKK
   const targetData = [
-    { 'Tipe Kendaraan': 'Pick Up Box', 'Target KM/L': 11.0, 'Batas Toleransi Min': 9.5, 'Target Liter/KM': 0.0909, 'Target L/100 KM': 9.09 },
-    { 'Tipe Kendaraan': 'Engkel STD', 'Target KM/L': 8.2, 'Batas Toleransi Min': 7.0, 'Target Liter/KM': 0.1220, 'Target L/100 KM': 12.20 },
-    { 'Tipe Kendaraan': 'Engkel Long', 'Target KM/L': 7.5, 'Batas Toleransi Min': 6.4, 'Target Liter/KM': 0.1333, 'Target L/100 KM': 13.33 },
-    { 'Tipe Kendaraan': 'Double STD', 'Target KM/L': 6.2, 'Batas Toleransi Min': 5.2, 'Target Liter/KM': 0.1613, 'Target L/100 KM': 16.13 }
+    { 'Tipe Kendaraan': 'Pick Up Box', 'Target KM/L': 11.0, 'Batas Toleransi Min': 9.5 },
+    { 'Tipe Kendaraan': 'Engkel STD', 'Target KM/L': 8.2, 'Batas Toleransi Min': 7.0 },
+    { 'Tipe Kendaraan': 'Engkel Long', 'Target KM/L': 7.5, 'Batas Toleransi Min': 6.4 },
+    { 'Tipe Kendaraan': 'Double STD', 'Target KM/L': 6.2, 'Batas Toleransi Min': 5.2 }
   ];
   const targetWs = XLSX.utils.json_to_sheet(targetData);
   XLSX.utils.book_append_sheet(workbook, targetWs, 'Standar_Target_BBM');
@@ -569,7 +565,6 @@ export function exportFuelReportToPDF(options: {
   const totalCost = fleetSummaries.reduce((acc, f) => acc + f.totalCost, 0);
   const totalDistance = fleetSummaries.reduce((acc, f) => acc + f.totalDistanceKm, 0);
   const avgKmPerL = totalLiters > 0 ? Number((totalDistance / totalLiters).toFixed(2)) : 0;
-  const avgLPerKm = totalDistance > 0 ? Number((totalLiters / totalDistance).toFixed(4)) : 0;
 
   let currentPage = 1;
 
@@ -665,18 +660,11 @@ export function exportFuelReportToPDF(options: {
   doc.text('RERATA RASIO ARMADA:', margin + 155, yPos + 5);
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
-  doc.text(`${avgKmPerL} KM / Liter`, margin + 155, yPos + 10);
-
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(71, 85, 105);
-  doc.text('KONSUMSI LITER / KM:', margin + 215, yPos + 5);
-  doc.setTextColor(217, 119, 6); // amber-600
-  doc.setFont('helvetica', 'bold');
-  doc.text(`${avgLPerKm} L/KM (${(avgLPerKm * 100).toFixed(2)} L/100KM)`, margin + 215, yPos + 10);
+  doc.text(`${avgKmPerL.toFixed(2)} KM / Liter`, margin + 155, yPos + 10);
 
   // Fleet Table Header
   yPos += 18;
-  const colWidthsFleet = [8, 42, 22, 16, 26, 12, 18, 20, 26, 16, 16, 16, 35];
+  const colWidthsFleet = [8, 42, 22, 16, 26, 12, 18, 20, 26, 16, 16, 51];
   const colHeadersFleet = [
     'No',
     'Periode Minggu',
@@ -688,7 +676,6 @@ export function exportFuelReportToPDF(options: {
     'Jarak (KM)',
     'Total Biaya (Rp)',
     'KM/L',
-    'L/KM',
     'Target',
     'Status Efisiensi'
   ];
@@ -701,7 +688,7 @@ export function exportFuelReportToPDF(options: {
 
   let currentX = margin;
   colHeadersFleet.forEach((h, i) => {
-    const align = (i >= 5 && i <= 11) ? 'right' : 'left';
+    const align = (i >= 5 && i <= 10) ? 'right' : 'left';
     const textX = align === 'right' ? currentX + colWidthsFleet[i] - 2 : currentX + 2;
     doc.text(h, textX, yPos + 4.8, { align });
     currentX += colWidthsFleet[i];
@@ -728,7 +715,7 @@ export function exportFuelReportToPDF(options: {
       doc.setFontSize(7.5);
       let cx = margin;
       colHeadersFleet.forEach((h, i) => {
-        const align = (i >= 5 && i <= 11) ? 'right' : 'left';
+        const align = (i >= 5 && i <= 10) ? 'right' : 'left';
         const textX = align === 'right' ? cx + colWidthsFleet[i] - 2 : cx + 2;
         doc.text(h, textX, yPos + 4.8, { align });
         cx += colWidthsFleet[i];
@@ -758,17 +745,16 @@ export function exportFuelReportToPDF(options: {
       f.totalDistanceKm.toLocaleString('id-ID'),
       formatRupiah(f.totalCost),
       f.avgKmPerLiter.toFixed(2),
-      f.avgLiterPerKm.toFixed(4),
       f.targetRatio.toFixed(1),
       f.status
     ];
 
     rowValues.forEach((val, i) => {
-      const align = (i >= 5 && i <= 11) ? 'right' : 'left';
+      const align = (i >= 5 && i <= 10) ? 'right' : 'left';
       const textX = align === 'right' ? cx + colWidthsFleet[i] - 2 : cx + 2;
 
       // Color status column
-      if (i === 12) {
+      if (i === 11) {
         if (f.status === 'Sangat Efisien') {
           doc.setTextColor(16, 185, 129); // green
         } else if (f.status === 'Efisien / Normal') {
@@ -798,8 +784,7 @@ export function exportFuelReportToPDF(options: {
   doc.text(`${totalLiters.toFixed(2)} L`, margin + 124, yPos + 4.5, { align: 'right' });
   doc.text(`${totalDistance.toLocaleString('id-ID')} KM`, margin + 144, yPos + 4.5, { align: 'right' });
   doc.text(formatRupiah(totalCost), margin + 170, yPos + 4.5, { align: 'right' });
-  doc.text(`${avgKmPerL}`, margin + 186, yPos + 4.5, { align: 'right' });
-  doc.text(`${avgLPerKm}`, margin + 202, yPos + 4.5, { align: 'right' });
+  doc.text(`${avgKmPerL.toFixed(2)}`, margin + 186, yPos + 4.5, { align: 'right' });
 
   if (driverSummaries.length === 0) {
     const sigY = pageHeight - 48;
@@ -860,7 +845,7 @@ export function exportFuelReportToPDF(options: {
 
   yPos = margin + 33;
 
-  const colWidthsDriver = [10, 48, 40, 35, 15, 20, 24, 28, 18, 18, 19];
+  const colWidthsDriver = [10, 48, 40, 35, 15, 20, 24, 28, 18, 37];
   const colHeadersDriver = [
     'No',
     'Periode Minggu',
@@ -871,7 +856,6 @@ export function exportFuelReportToPDF(options: {
     'Jarak Tempuh (KM)',
     'Total Biaya (Rp)',
     'KM / L',
-    'Liter / KM',
     'Predikat Eco'
   ];
 
@@ -883,7 +867,7 @@ export function exportFuelReportToPDF(options: {
 
   currentX = margin;
   colHeadersDriver.forEach((h, i) => {
-    const align = (i >= 4 && i <= 9) ? 'right' : 'left';
+    const align = (i >= 4 && i <= 8) ? 'right' : 'left';
     const textX = align === 'right' ? currentX + colWidthsDriver[i] - 2 : currentX + 2;
     doc.text(h, textX, yPos + 4.8, { align });
     currentX += colWidthsDriver[i];
@@ -912,15 +896,14 @@ export function exportFuelReportToPDF(options: {
       d.totalDistanceKm.toLocaleString('id-ID'),
       formatRupiah(d.totalCost),
       d.avgKmPerLiter.toFixed(2),
-      d.avgLiterPerKm.toFixed(4),
       d.predicate
     ];
 
     rowValues.forEach((val, i) => {
-      const align = (i >= 4 && i <= 9) ? 'right' : 'left';
+      const align = (i >= 4 && i <= 8) ? 'right' : 'left';
       const textX = align === 'right' ? cx + colWidthsDriver[i] - 2 : cx + 2;
 
-      if (i === 10) {
+      if (i === 9) {
         if (d.predicate === 'Master Eco-Driver') {
           doc.setTextColor(16, 185, 129);
         } else if (d.predicate === 'Driver Efisien') {

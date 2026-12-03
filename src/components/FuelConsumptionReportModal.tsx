@@ -170,7 +170,7 @@ export const FuelConsumptionReportModal: React.FC<FuelConsumptionReportModalProp
         {/* CONTROLS & SUMMARY */}
         <div className="p-5 border-b border-slate-200 bg-slate-50/70 space-y-4">
           {exportError && (
-            <div className="px-3.5 py-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-medium flex items-center justify-between">
+            <div className="px-3.5 py-2.5 rounded-lg bg-red-50 border border-slate-200 text-red-700 text-xs font-medium flex items-center justify-between">
               <span className="flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 {exportError}
@@ -275,14 +275,8 @@ export const FuelConsumptionReportModal: React.FC<FuelConsumptionReportModalProp
 
             <div className="bg-white p-3 rounded-lg border border-slate-200">
               <span className="text-xs text-slate-500 block">Rasio Armada</span>
-              <span className="text-lg font-bold text-slate-900 font-mono tabular-nums">{activeMetrics.avgKmPerLiter} KM/L</span>
+              <span className="text-lg font-bold text-slate-900 font-mono tabular-nums">{Number(activeMetrics.avgKmPerLiter).toFixed(2)} KM/L</span>
               <span className="text-xs text-slate-500 block">Target: 7.5 KM/L</span>
-            </div>
-
-            <div className="bg-white p-3 rounded-lg border border-slate-200">
-              <span className="text-xs text-slate-500 block">Liter / KM</span>
-              <span className="text-lg font-bold text-slate-900 font-mono tabular-nums">{activeMetrics.avgLiterPerKm}</span>
-              <span className="text-xs text-slate-500 block">{(activeMetrics.avgLiterPerKm * 100).toFixed(2)} L/100KM</span>
             </div>
           </div>
         </div>
@@ -307,7 +301,6 @@ export const FuelConsumptionReportModal: React.FC<FuelConsumptionReportModalProp
                   <th className="py-3 px-3 text-right">Jarak (KM)</th>
                   <th className="py-3 px-3 text-right">Biaya BBM</th>
                   <th className="py-3 px-3 text-right">KM/L</th>
-                  <th className="py-3 px-3 text-right">L/KM</th>
                   <th className="py-3 px-3 text-right">Target</th>
                   <th className="py-3 px-3 text-center">Status</th>
                   <th className="py-3 px-3">Driver</th>
@@ -316,7 +309,7 @@ export const FuelConsumptionReportModal: React.FC<FuelConsumptionReportModalProp
               <tbody className="divide-y divide-slate-100">
                 {filteredFleetSummaries.length === 0 ? (
                   <tr>
-                    <td colSpan={13} className="py-10 text-center text-slate-500 text-sm">
+                    <td colSpan={12} className="py-10 text-center text-slate-500 text-sm">
                       Tidak ada data ringkasan armada untuk filter ini.
                     </td>
                   </tr>
@@ -334,18 +327,17 @@ export const FuelConsumptionReportModal: React.FC<FuelConsumptionReportModalProp
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-900">{Number(f.totalLiters || 0).toFixed(2)} L</td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-blue-600">{f.totalDistanceKm.toLocaleString('id-ID')}</td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-900">{formatRupiah(f.totalCost)}</td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-slate-900">{f.avgKmPerLiter}</td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs text-slate-600">{f.avgLiterPerKm}</td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs text-slate-500">{f.targetRatio}</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-slate-900">{Number(f.avgKmPerLiter).toFixed(2)}</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs text-slate-500">{Number(f.targetRatio).toFixed(2)}</td>
                       <td className="py-2.5 px-3 text-center whitespace-nowrap">
                         <span className={`px-2 py-0.5 rounded-md text-xs font-semibold border inline-block ${
                           f.status === 'Sangat Efisien'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            ? 'bg-emerald-50 text-emerald-700 border-slate-200'
                             : f.status === 'Efisien / Normal'
-                            ? 'bg-blue-50 text-blue-700 border-blue-200'
+                            ? 'bg-blue-50 text-blue-700 border-slate-200'
                             : f.status === 'Boros'
-                            ? 'bg-amber-50 text-amber-700 border-amber-200'
-                            : 'bg-red-50 text-red-700 border-red-200'
+                            ? 'bg-amber-50 text-amber-700 border-slate-200'
+                            : 'bg-red-50 text-red-700 border-slate-200'
                         }`}>
                           {f.status}
                         </span>

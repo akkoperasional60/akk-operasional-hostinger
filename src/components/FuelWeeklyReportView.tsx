@@ -193,14 +193,14 @@ export const FuelWeeklyReportView: React.FC<FuelWeeklyReportViewProps> = ({
       const avgTripKm = Math.round(f.totalDistanceKm / Math.max(1, f.refuelCount));
 
       if (f.status === 'Sangat Efisien') {
-        map[f.id] = `${f.avgKmPerLiter} KM/L (+${diffPct}% di atas target ${f.targetRatio} KM/L, rata-rata ${avgTripKm} KM/isi). Tarikan stabil & rute lancar.${routeContext}`;
+        map[f.id] = `${Number(f.avgKmPerLiter).toFixed(2)} KM/L (+${diffPct}% di atas target ${Number(f.targetRatio).toFixed(2)} KM/L, rata-rata ${avgTripKm} KM/isi). Tarikan stabil & rute lancar.${routeContext}`;
       } else if (f.status === 'Efisien / Normal') {
         const sign = f.variancePercent >= 0 ? '+' : '';
-        map[f.id] = `${f.avgKmPerLiter} KM/L (${sign}${f.variancePercent}% vs target ${f.targetRatio} KM/L). Konsumsi wajar sesuai standar pabrikan.${routeContext}`;
+        map[f.id] = `${Number(f.avgKmPerLiter).toFixed(2)} KM/L (${sign}${f.variancePercent}% vs target ${Number(f.targetRatio).toFixed(2)} KM/L). Konsumsi wajar sesuai standar pabrikan.${routeContext}`;
       } else if (f.status === 'Boros') {
-        map[f.id] = `${f.avgKmPerLiter} KM/L (${diffPct}% di bawah target ${f.targetRatio} KM/L). Terindikasi rute padat/antre, muatan berat, atau idling mesin tinggi.${routeContext}`;
+        map[f.id] = `${Number(f.avgKmPerLiter).toFixed(2)} KM/L (${diffPct}% di bawah target ${Number(f.targetRatio).toFixed(2)} KM/L). Terindikasi rute padat/antre, muatan berat, atau idling mesin tinggi.${routeContext}`;
       } else {
-        map[f.id] = `${f.avgKmPerLiter} KM/L (${diffPct}% jauh di bawah target ${f.targetRatio} KM/L). Perlu cek filter solar, injektor, atau akurasi KM odometer.${routeContext}`;
+        map[f.id] = `${Number(f.avgKmPerLiter).toFixed(2)} KM/L (${diffPct}% jauh di bawah target ${Number(f.targetRatio).toFixed(2)} KM/L). Perlu cek filter solar, injektor, atau akurasi KM odometer.${routeContext}`;
       }
     });
     return map;
@@ -692,17 +692,9 @@ export const FuelWeeklyReportView: React.FC<FuelWeeklyReportViewProps> = ({
           <div className="p-3.5 rounded-lg border border-slate-200 bg-white">
             <span className="text-xs text-slate-500 block font-medium">Rerata Rasio</span>
             <span className="text-xl font-bold text-slate-900 font-mono tabular-nums mt-0.5 block">
-              {activeMetrics.avgKmPerLiter} KM/L
+              {Number(activeMetrics.avgKmPerLiter).toFixed(2)} KM/L
             </span>
             <span className="text-xs text-slate-500 block mt-0.5">Target standar 7.5 KM/L</span>
-          </div>
-
-          <div className="p-3.5 rounded-lg border border-slate-200 bg-white">
-            <span className="text-xs text-slate-500 block font-medium">Konsumsi Liter / KM</span>
-            <span className="text-xl font-bold text-slate-900 font-mono tabular-nums mt-0.5 block">
-              {activeMetrics.avgLiterPerKm}
-            </span>
-            <span className="text-xs text-slate-500 block mt-0.5">{(activeMetrics.avgLiterPerKm * 100).toFixed(2)} L/100KM</span>
           </div>
         </div>
       </div>
@@ -737,7 +729,6 @@ export const FuelWeeklyReportView: React.FC<FuelWeeklyReportViewProps> = ({
                 <th className="py-3 px-3.5 text-right">Jarak (KM)</th>
                 <th className="py-3 px-3.5 text-right">Biaya BBM</th>
                 <th className="py-3 px-3.5 text-right">Rasio (KM/L)</th>
-                <th className="py-3 px-3.5 text-right">Liter / KM</th>
                 <th className="py-3 px-3.5 text-right">Target</th>
                 <th className="py-3 px-3.5 text-center">Status</th>
                 <th className="py-3 px-3.5 min-w-[260px]">Keterangan Efisiensi</th>
@@ -746,7 +737,7 @@ export const FuelWeeklyReportView: React.FC<FuelWeeklyReportViewProps> = ({
             <tbody className="divide-y divide-slate-100">
               {displayedFleetSummaries.length === 0 ? (
                 <tr>
-                  <td colSpan={12} className="py-12 text-center text-slate-500 text-sm">
+                  <td colSpan={11} className="py-12 text-center text-slate-500 text-sm">
                     Tidak ada data konsumsi BBM armada untuk periode &amp; filter yang dipilih.
                   </td>
                 </tr>
@@ -765,11 +756,8 @@ export const FuelWeeklyReportView: React.FC<FuelWeeklyReportViewProps> = ({
                     <td className="py-3.5 px-3.5 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">{Number(f.totalLiters || 0).toFixed(2)} L</td>
                     <td className="py-3.5 px-3.5 text-right font-mono tabular-nums font-semibold text-blue-600 whitespace-nowrap">{f.totalDistanceKm.toLocaleString('id-ID')}</td>
                     <td className="py-3.5 px-3.5 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">{formatRupiah(f.totalCost)}</td>
-                    <td className="py-3.5 px-3.5 text-right font-mono tabular-nums font-bold text-slate-900 whitespace-nowrap">{f.avgKmPerLiter}</td>
-                    <td className="py-3.5 px-3.5 text-right font-mono tabular-nums whitespace-nowrap">
-                      <span className="font-semibold text-slate-900">{f.avgLiterPerKm}</span>
-                    </td>
-                    <td className="py-3.5 px-3.5 text-right font-mono tabular-nums text-slate-500 text-xs whitespace-nowrap">{f.targetRatio}</td>
+                    <td className="py-3.5 px-3.5 text-right font-mono tabular-nums font-bold text-slate-900 whitespace-nowrap">{Number(f.avgKmPerLiter).toFixed(2)}</td>
+                    <td className="py-3.5 px-3.5 text-right font-mono tabular-nums text-slate-500 text-xs whitespace-nowrap">{Number(f.targetRatio).toFixed(2)}</td>
                     <td className="py-3.5 px-3.5 text-center whitespace-nowrap">
                       <span className={`px-2.5 py-1 rounded-md text-xs font-semibold border inline-block ${
                         f.status === 'Sangat Efisien'

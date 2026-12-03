@@ -177,6 +177,7 @@ export interface Schedule {
   portalCrew?: Crew;
   portalCrewHelperId?: string;
   portalCrewHelper?: Crew;
+  adminCrewPlan?: { driver?: { id: string; name: string }; helper?: { id: string; name: string } };
   crewClaimVersion?: number;
   crewClaimAudit?: Array<{ slot: 'driver' | 'helper'; at: string; actorId: string; actorName: string }>;
   status: ShipmentStatus;

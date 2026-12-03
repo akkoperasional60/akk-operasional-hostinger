@@ -10,7 +10,7 @@ export const QA_EVENT = 'akk-qa-kiriman-updated';
 let inMemoryQaTrips: any[] = [];
 export type CrewSlot = 'driver' | 'helper';
 export type TripPhase = 'waiting' | 'going' | 'returned';
-export type WorkAction = 'bbm' | 'kendala' | 'toko' | 'retur' | 'form_kirim';
+export type WorkAction = 'bbm' | 'kendala' | 'toko' | 'retur' | 'form_kirim' | 'tagihan';
 export type Member = { id: string; name: string };
 export interface FieldReport {
   id: string;
@@ -173,10 +173,10 @@ export interface FieldTrip {
 }
 
 export const WORK_LABELS: Record<WorkAction, string> = {
-  bbm: 'Isi BBM', kendala: 'Lapor Kendala', toko: 'Absen Toko', retur: 'Retur Barang', form_kirim: 'Form Kirim'
+  bbm: 'Isi BBM', kendala: 'Lapor Kendala', toko: 'Absen Toko', retur: 'Retur Barang', form_kirim: 'Form Kirim', tagihan: 'Tagihan'
 };
 export const WORK_FOR_SLOT: Record<CrewSlot, WorkAction[]> = {
-  driver: ['bbm', 'kendala'], helper: ['toko', 'kendala', 'retur', 'form_kirim']
+  driver: ['bbm', 'kendala'], helper: ['toko', 'kendala', 'retur', 'form_kirim', 'tagihan']
 };
 
 export const isQaAccount = (user: UserProfile | null | undefined): boolean =>

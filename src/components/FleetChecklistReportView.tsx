@@ -547,7 +547,7 @@ export const FleetChecklistReportView: React.FC<FleetChecklistReportViewProps> =
                   className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 cursor-pointer select-none hover:bg-slate-50 transition"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600 shrink-0">
+                    <div className="w-9 h-9 rounded-lg bg-blue-50 border border-slate-200 flex items-center justify-center text-blue-600 shrink-0">
                       <Truck className="w-4 h-4" />
                     </div>
                     <div className="min-w-0">
@@ -577,17 +577,17 @@ export const FleetChecklistReportView: React.FC<FleetChecklistReportViewProps> =
                   {/* Badge Ringkas Kanan */}
                   <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
                     {fleetGroup.passedCount > 0 && (
-                      <span className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 tabular-nums">
+                      <span className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 border border-slate-200 tabular-nums">
                         {fleetGroup.passedCount} Aman
                       </span>
                     )}
                     {fleetGroup.warningCount > 0 && (
-                      <span className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200 tabular-nums">
+                      <span className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-50 text-amber-700 border border-slate-200 tabular-nums">
                         {fleetGroup.warningCount} Waspada
                       </span>
                     )}
                     {fleetGroup.failedCount > 0 && (
-                      <span className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 tabular-nums">
+                      <span className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-rose-50 text-rose-700 border border-slate-200 tabular-nums">
                         {fleetGroup.failedCount} Kritis
                       </span>
                     )}
@@ -636,7 +636,7 @@ export const FleetChecklistReportView: React.FC<FleetChecklistReportViewProps> =
 
                             {/* Kanan: Badge Aman + Lihat Rincian + Hapus */}
                             <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-auto">
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 border border-slate-200">
                                 <CheckCircle2 className="w-3.5 h-3.5" />
                                 <span>{checklist.passedCount}/{checklist.items.length} OK • Siap Jalan</span>
                               </span>
@@ -644,7 +644,7 @@ export const FleetChecklistReportView: React.FC<FleetChecklistReportViewProps> =
                               <button
                                 type="button"
                                 onClick={() => void openChecklistModal(checklist)}
-                                className="h-7 px-2.5 rounded-lg bg-white hover:bg-blue-50 text-blue-600 border border-slate-200 hover:border-blue-200 text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer"
+                                className="h-7 px-2.5 rounded-lg bg-white hover:bg-blue-50 text-blue-600 border border-slate-200 hover:border-slate-200 text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer"
                                 title="Lihat Rincian"
                               >
                                 <Eye className="w-3.5 h-3.5" />
@@ -655,7 +655,7 @@ export const FleetChecklistReportView: React.FC<FleetChecklistReportViewProps> =
                                 <button
                                   type="button"
                                   onClick={() => setDeleteConfirmChecklist(checklist)}
-                                  className="h-7 w-7 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 hover:border-rose-200 inline-flex items-center justify-center transition cursor-pointer"
+                                  className="h-7 w-7 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 hover:border-slate-200 inline-flex items-center justify-center transition cursor-pointer"
                                   title="Hapus Laporan"
                                   aria-label="Hapus Laporan"
                                 >
@@ -691,8 +691,8 @@ export const FleetChecklistReportView: React.FC<FleetChecklistReportViewProps> =
                               <span
                                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border ${
                                   isCritical
-                                    ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                    : 'bg-amber-50 text-amber-700 border-amber-200'
+                                    ? 'bg-rose-50 text-rose-700 border-slate-200'
+                                    : 'bg-amber-50 text-amber-700 border-slate-200'
                                 }`}
                               >
                                 <AlertTriangle className="w-3.5 h-3.5" />
@@ -704,7 +704,7 @@ export const FleetChecklistReportView: React.FC<FleetChecklistReportViewProps> =
                               <button
                                 type="button"
                                 onClick={() => void openChecklistModal(checklist)}
-                                className="h-7 px-2.5 rounded-lg bg-white hover:bg-blue-50 text-blue-600 border border-slate-200 hover:border-blue-200 text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer"
+                                className="h-7 px-2.5 rounded-lg bg-white hover:bg-blue-50 text-blue-600 border border-slate-200 hover:border-slate-200 text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer"
                                 title="Lihat Rincian"
                               >
                                 <Eye className="w-3.5 h-3.5" />
@@ -715,7 +715,7 @@ export const FleetChecklistReportView: React.FC<FleetChecklistReportViewProps> =
                                 <button
                                   type="button"
                                   onClick={() => setDeleteConfirmChecklist(checklist)}
-                                  className="h-7 w-7 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 hover:border-rose-200 inline-flex items-center justify-center transition cursor-pointer"
+                                  className="h-7 w-7 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 hover:border-slate-200 inline-flex items-center justify-center transition cursor-pointer"
                                   title="Hapus Laporan"
                                   aria-label="Hapus Laporan"
                                 >
@@ -735,8 +735,8 @@ export const FleetChecklistReportView: React.FC<FleetChecklistReportViewProps> =
                                   key={item.id}
                                   className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs sm:text-sm ${
                                     itemCritical
-                                      ? 'bg-rose-50/70 border-rose-200'
-                                      : 'bg-amber-50/70 border-amber-200'
+                                      ? 'bg-rose-50/70 border-slate-200'
+                                      : 'bg-amber-50/70 border-slate-200'
                                   }`}
                                 >
                                   <div className="flex items-center gap-2 flex-wrap min-w-0">
@@ -843,12 +843,12 @@ export const FleetChecklistReportView: React.FC<FleetChecklistReportViewProps> =
                 </div>
 
                 {modalPhotoError && (
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
                     <span>{modalPhotoError}</span>
                     <button
                       type="button"
                       onClick={() => void openChecklistModal(selectedChecklistModal)}
-                      className="rounded-md bg-white border border-rose-200 px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-50 cursor-pointer"
+                      className="rounded-md bg-white border border-slate-200 px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-50 cursor-pointer"
                     >
                       Coba Lagi
                     </button>
@@ -890,12 +890,12 @@ export const FleetChecklistReportView: React.FC<FleetChecklistReportViewProps> =
 
                       <div className="shrink-0">
                         {item.status === 'ok' ? (
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-slate-200">
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             <span>OK</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200">
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-slate-200">
                             <AlertTriangle className="w-3.5 h-3.5" />
                             <span>Kendala</span>
                           </span>
@@ -942,7 +942,7 @@ export const FleetChecklistReportView: React.FC<FleetChecklistReportViewProps> =
           <div className="bg-white border border-slate-200 rounded-xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden">
             <div className="shrink-0 px-5 py-3.5 bg-white border-b border-slate-200 flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600">
+                <div className="w-9 h-9 rounded-lg bg-blue-50 border border-slate-200 flex items-center justify-center text-blue-600">
                   <BookOpen className="w-5 h-5" />
                 </div>
                 <div>
@@ -1002,8 +1002,8 @@ export const FleetChecklistReportView: React.FC<FleetChecklistReportViewProps> =
                     <span
                       className={`text-xs px-2.5 py-0.5 rounded-md font-semibold border ${
                         rule.urgencyLevel === 'kritis'
-                          ? 'bg-rose-50 text-rose-700 border-rose-200'
-                          : 'bg-amber-50 text-amber-700 border-amber-200'
+                          ? 'bg-rose-50 text-rose-700 border-slate-200'
+                          : 'bg-amber-50 text-amber-700 border-slate-200'
                       }`}
                     >
                       {rule.urgencyLevel === 'kritis' ? 'Urgensi Kritis' : 'Urgensi Waspada'}
@@ -1047,7 +1047,7 @@ export const FleetChecklistReportView: React.FC<FleetChecklistReportViewProps> =
           <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full max-h-[90vh] flex flex-col overflow-hidden">
             <div className="shrink-0 px-5 py-3.5 bg-white border-b border-slate-200 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-lg bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600 shrink-0">
+                <div className="w-9 h-9 rounded-lg bg-rose-50 border border-slate-200 flex items-center justify-center text-rose-600 shrink-0">
                   <Trash2 className="w-4 h-4" />
                 </div>
                 <div>

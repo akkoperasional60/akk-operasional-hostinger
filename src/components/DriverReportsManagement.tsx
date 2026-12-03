@@ -1726,13 +1726,10 @@ export const DriverReportsManagement: React.FC = () => {
   }> = [
     { id: 'operasional', label: 'Kendala Lapangan', count: totalCount, icon: <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0" /> },
     { id: 'absen_tim_kiriman', label: 'Absen Tim', count: absenTimKirimanCount, icon: <UserCheck className="w-4 h-4 text-blue-600 shrink-0" /> },
-    { id: 'checkin_checkout', label: 'Check-In & Out', count: checkinCheckoutList.length, icon: <Clock className="w-4 h-4 text-sky-600 shrink-0" /> },
+    { id: 'checkin_checkout', label: 'Check-In & Out', count: checkinCheckoutList.length, icon: <Clock className="w-4 h-4 text-slate-600 shrink-0" /> },
     { id: 'pengisian_bbm', label: 'Pengisian BBM', count: totalFuelReportsCount, icon: <Fuel className="w-4 h-4 text-amber-600 shrink-0" /> },
     { id: 'checklist_armada', label: 'Checklist Armada', icon: <ShieldCheck className="w-4 h-4 text-green-600 shrink-0" /> },
-    { id: 'peringatan_offline', label: 'GPS Form Kirim', count: formKirimGpsReportsList.length, icon: <Navigation className="w-4 h-4 text-indigo-600 shrink-0" /> },
-    { id: 'validasi_jadwal_portal', label: 'Validasi Jadwal', icon: <FileCheck2 className="w-4 h-4 text-indigo-600 shrink-0" /> },
-    { id: 'validasi_rute_form', label: 'Validasi Rute & Form', icon: <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" /> },
-    { id: 'retur_muat_salah', label: 'Retur & Muat', count: returMuatCount, icon: <ShieldCheck className="w-4 h-4 text-rose-500 shrink-0" /> }
+    { id: 'peringatan_offline', label: 'GPS Form Kirim', count: formKirimGpsReportsList.length, icon: <Navigation className="w-4 h-4 text-slate-600 shrink-0" /> },
   ];
 
   const activeLogisticsMenu = logisticsMenuItems.find(m => m.id === activeSubMenu) || logisticsMenuItems[0];
@@ -1819,7 +1816,7 @@ export const DriverReportsManagement: React.FC = () => {
         <div className="space-y-5 animate-in fade-in duration-200">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="flex items-start sm:items-center gap-4">
-              <div className="w-12 h-12 rounded-xl bg-blue-50 dark:bg-blue-500/15 border border-blue-200 dark:border-blue-500/30 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+              <div className="w-12 h-12 rounded-xl bg-blue-50 dark:bg-blue-500/15 border border-slate-200 dark:border-blue-500/30 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
                 <Clock className="w-6 h-6" />
               </div>
               <div>
@@ -1827,7 +1824,7 @@ export const DriverReportsManagement: React.FC = () => {
                   <h2 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
                     Laporan Check-In &amp; Check-Out Kru Pengiriman
                   </h2>
-                  <span className="px-2.5 py-0.5 rounded-md text-xs font-semibold bg-blue-50 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30">
+                  <span className="px-2.5 py-0.5 rounded-md text-xs font-semibold bg-blue-50 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 border border-slate-200 dark:border-blue-500/30">
                     Terintegrasi Jadwal Admin
                   </span>
                 </div>
@@ -1924,7 +1921,7 @@ export const DriverReportsManagement: React.FC = () => {
                   Seluruh presensi &amp; jadwal terbit
                 </span>
               </div>
-              <div className="w-11 h-11 rounded-xl bg-blue-50 dark:bg-blue-500/15 border border-blue-200 dark:border-blue-500/30 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
+              <div className="w-11 h-11 rounded-xl bg-blue-50 dark:bg-blue-500/15 border border-slate-200 dark:border-blue-500/30 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
                 <Clock className="w-5 h-5" />
               </div>
             </button>
@@ -1974,7 +1971,7 @@ export const DriverReportsManagement: React.FC = () => {
                   Sudah Check-In, belum Check-Out
                 </span>
               </div>
-              <div className="w-11 h-11 rounded-xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 flex items-center justify-center text-amber-600 dark:text-amber-400 shrink-0">
+              <div className="w-11 h-11 rounded-xl bg-amber-50 dark:bg-amber-500/15 border border-slate-200 dark:border-amber-500/30 flex items-center justify-center text-amber-600 dark:text-amber-400 shrink-0">
                 <LogIn className="w-5 h-5" />
               </div>
             </button>
@@ -1999,7 +1996,7 @@ export const DriverReportsManagement: React.FC = () => {
                   Kiriman selesai &amp; kembali ke gudang
                 </span>
               </div>
-              <div className="w-11 h-11 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0">
+              <div className="w-11 h-11 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-slate-200 dark:border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0">
                 <LogOut className="w-5 h-5" />
               </div>
             </button>
@@ -2073,7 +2070,7 @@ export const DriverReportsManagement: React.FC = () => {
                             <span className="text-[15px] font-bold text-slate-900 dark:text-white">
                               {item.driverName}
                             </span>
-                            <span className="px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 text-xs font-semibold">
+                            <span className="px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-slate-200 dark:border-blue-500/30 text-xs font-semibold">
                               {item.userRole}
                             </span>
                           </div>
@@ -2092,14 +2089,14 @@ export const DriverReportsManagement: React.FC = () => {
                               {formatPlateWithInitial(item.plateNumber)}
                             </span>
                             {item.matchedSchedule && item.fleetAuditStatus === 'synced' && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-slate-200 text-[10px] font-semibold">
                                 <CheckCircle2 className="w-3 h-3" />
                                 Sesuai Jadwal
                               </span>
                             )}
                             {item.matchedSchedule && item.fleetAuditStatus === 'mismatch' && (
                               <div className="flex flex-wrap items-center gap-1">
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-semibold">
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-slate-200 text-[10px] font-semibold">
                                   <AlertTriangle className="w-3 h-3 text-amber-600" />
                                   Jadwal: {item.expectedFleetLabel}
                                 </span>
@@ -2149,7 +2146,7 @@ export const DriverReportsManagement: React.FC = () => {
                         </td>
                         <td className="py-3.5 px-4 text-center whitespace-nowrap">
                           {item.checkinTime && item.checkinTime !== '-' ? (
-                            <span className="inline-flex items-center px-3 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 font-mono font-bold text-sm tabular-nums">
+                            <span className="inline-flex items-center px-3 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-slate-200 dark:border-emerald-500/30 font-mono font-bold text-sm tabular-nums">
                               {item.checkinTime}
                             </span>
                           ) : (
@@ -2158,7 +2155,7 @@ export const DriverReportsManagement: React.FC = () => {
                         </td>
                         <td className="py-3.5 px-4 text-center whitespace-nowrap">
                           {item.checkoutTime && item.checkoutTime !== '-' ? (
-                            <span className="inline-flex items-center px-3 py-1 rounded-lg bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 font-mono font-bold text-sm tabular-nums">
+                            <span className="inline-flex items-center px-3 py-1 rounded-lg bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-slate-200 dark:border-blue-500/30 font-mono font-bold text-sm tabular-nums">
                               {item.checkoutTime}
                             </span>
                           ) : (
@@ -2170,9 +2167,9 @@ export const DriverReportsManagement: React.FC = () => {
                             <span
                               className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-bold border ${
                                 item.checkinPunctuality.status === 'terlambat'
-                                  ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/30'
+                                  ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-slate-200 dark:border-rose-500/30'
                                   : item.checkinPunctuality.status === 'tepat' || item.checkinPunctuality.status === 'awal'
-                                  ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30'
+                                  ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-slate-200 dark:border-emerald-500/30'
                                   : 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700'
                               }`}
                             >
@@ -2181,9 +2178,9 @@ export const DriverReportsManagement: React.FC = () => {
                             <span
                               className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-bold border ${
                                 item.checkoutPunctuality.status === 'terlambat'
-                                  ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30'
+                                  ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-slate-200 dark:border-amber-500/30'
                                   : item.checkoutPunctuality.status === 'tepat' || item.checkoutPunctuality.status === 'awal'
-                                  ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-500/30'
+                                  ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border-slate-200 dark:border-blue-500/30'
                                   : 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700'
                               }`}
                             >
@@ -2193,15 +2190,15 @@ export const DriverReportsManagement: React.FC = () => {
                         </td>
                         <td className="py-3.5 px-4 text-center whitespace-nowrap">
                           {item.status === 'selesai_shift' ? (
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[13px] font-bold bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30">
+                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[13px] font-bold bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-slate-200 dark:border-emerald-500/30">
                               <CheckCircle2 className="w-3.5 h-3.5" /> Sudah Terkirim
                             </span>
                           ) : item.status === 'sedang_bertugas' ? (
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[13px] font-bold bg-amber-50 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30">
+                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[13px] font-bold bg-amber-50 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-slate-200 dark:border-amber-500/30">
                               <Clock className="w-3.5 h-3.5" /> Sedang Bertugas
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[13px] font-bold bg-blue-50 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30">
+                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[13px] font-bold bg-blue-50 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 border border-slate-200 dark:border-blue-500/30">
                               <Calendar className="w-3.5 h-3.5" /> Terjadwal / Belum Berangkat
                             </span>
                           )}
@@ -2230,7 +2227,7 @@ export const DriverReportsManagement: React.FC = () => {
                                     isScheduledOnly: Boolean(item.isScheduledOnly)
                                   })
                                 }
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-600 hover:text-white hover:border-rose-600 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30 dark:hover:bg-rose-600 dark:hover:text-white text-xs font-semibold transition cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 border border-slate-200 hover:bg-rose-600 hover:text-white hover:border-rose-600 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30 dark:hover:bg-rose-600 dark:hover:text-white text-xs font-semibold transition cursor-pointer"
                                 title={item.isScheduledOnly ? 'Hapus Jadwal Kiriman' : 'Hapus Data Check-In/Out'}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -2297,7 +2294,7 @@ export const DriverReportsManagement: React.FC = () => {
                   link.click();
                   document.body.removeChild(link);
                 }}
-                className="h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 cursor-pointer transition"
+                className="h-9 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 cursor-pointer transition"
               >
                 <FileSpreadsheet className="w-4 h-4" />
                 <span>Ekspor Excel</span>
@@ -2445,10 +2442,10 @@ export const DriverReportsManagement: React.FC = () => {
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border whitespace-nowrap ${
                                       loc === 'SPBU Lain (Urgent)'
-                                        ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/30'
+                                        ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-slate-200 dark:border-rose-500/30'
                                         : loc === 'Gajah Mada'
-                                        ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-500/30'
-                                        : 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30'
+                                        ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border-slate-200 dark:border-blue-500/30'
+                                        : 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-slate-200 dark:border-amber-500/30'
                                     }`}>
                                       <MapPin className="w-3.5 h-3.5" />
                                       <span>{loc === 'SPBU Lain (Urgent)' ? loc : `SPBU ${loc}`}</span>
@@ -2457,8 +2454,8 @@ export const DriverReportsManagement: React.FC = () => {
                                       <span
                                         className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold border whitespace-nowrap ${
                                           isMismatch
-                                            ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                            : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                            ? 'bg-amber-50 text-amber-700 border-slate-200'
+                                            : 'bg-emerald-50 text-emerald-700 border-slate-200'
                                         }`}
                                       >
                                         {effectiveGpsStatus}
@@ -2491,7 +2488,7 @@ export const DriverReportsManagement: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => void openReportPhotoModal(rep)}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 text-xs font-bold cursor-pointer transition"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 border border-slate-200 dark:border-blue-500/30 text-xs font-bold cursor-pointer transition"
                               >
                                 <Camera className="w-3.5 h-3.5" />
                                 <span>{fuelPhotoCount > 1 ? `Lihat ${fuelPhotoCount} Foto` : 'Lihat Foto'}</span>
@@ -2501,7 +2498,7 @@ export const DriverReportsManagement: React.FC = () => {
                             )}
                           </td>
                           <td className="py-3.5 px-4 text-center whitespace-nowrap">
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-slate-200 dark:border-emerald-500/30">
                               <CheckCircle2 className="w-3.5 h-3.5" /> Tercatat
                             </span>
                           </td>
@@ -2519,7 +2516,7 @@ export const DriverReportsManagement: React.FC = () => {
                                     label: 'Pengisian BBM (Solar)'
                                   })
                                 }
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-600 text-rose-600 dark:text-rose-400 hover:text-white border border-rose-200 dark:border-rose-500/35 text-xs font-semibold transition cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-600 text-rose-600 dark:text-rose-400 hover:text-white border border-slate-200 dark:border-rose-500/35 text-xs font-semibold transition cursor-pointer"
                                 title="Hapus Laporan BBM (Khusus Super Admin)"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -2542,7 +2539,7 @@ export const DriverReportsManagement: React.FC = () => {
           {/* Top Hero Card */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="flex items-start sm:items-center gap-3.5">
-              <div className="w-12 h-12 rounded-2xl flex items-center justify-center border shrink-0 shadow-xs bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/30 text-emerald-600 dark:text-emerald-400">
+              <div className="w-12 h-12 rounded-2xl flex items-center justify-center border shrink-0 shadow-xs bg-emerald-50 dark:bg-emerald-500/15 border-slate-200 dark:border-emerald-500/30 text-emerald-600 dark:text-emerald-400">
                 <Navigation className="w-6 h-6" />
               </div>
               <div>
@@ -2641,7 +2638,7 @@ export const DriverReportsManagement: React.FC = () => {
               </div>
             </div>
 
-            <div className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-500/30 rounded-2xl p-4 shadow-xs flex items-center justify-between">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-amber-500/30 rounded-2xl p-4 shadow-xs flex items-center justify-between">
               <div>
                 <span className="text-xs font-bold text-amber-700 dark:text-amber-300 block">
                   Riwayat Ubah Simpan (GPS Kedua / Ketiga)
@@ -2658,7 +2655,7 @@ export const DriverReportsManagement: React.FC = () => {
               </div>
             </div>
 
-            <div className="bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-500/30 rounded-2xl p-4 shadow-xs flex items-center justify-between">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-emerald-500/30 rounded-2xl p-4 shadow-xs flex items-center justify-between">
               <div>
                 <span className="text-xs font-bold text-emerald-700 dark:text-emerald-300 block">
                   Simpan GPS Awal (1x Simpan Tanpa Ubah)
@@ -2714,7 +2711,7 @@ export const DriverReportsManagement: React.FC = () => {
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-xs w-full">
             {filteredGpsFormKirimReports.length === 0 ? (
               <div className="p-10 text-center space-y-3">
-                <div className="w-12 h-12 rounded-2xl bg-blue-50 dark:bg-blue-500/15 border border-blue-200 dark:border-blue-500/30 flex items-center justify-center text-blue-600 dark:text-blue-400 mx-auto">
+                <div className="w-12 h-12 rounded-2xl bg-blue-50 dark:bg-blue-500/15 border border-slate-200 dark:border-blue-500/30 flex items-center justify-center text-blue-600 dark:text-blue-400 mx-auto">
                   <Navigation className="w-6 h-6" />
                 </div>
                 <div className="text-sm font-black text-slate-900 dark:text-white">
@@ -2965,7 +2962,7 @@ export const DriverReportsManagement: React.FC = () => {
               <button
                 type="button"
                 onClick={handleExportCsv}
-                className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-lg bg-green-600 hover:bg-green-700 text-white border border-green-700 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white border border-green-700 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 title="Unduh laporan dalam format CSV / Excel"
               >
                 <FileSpreadsheet className="w-4 h-4" />
@@ -3218,9 +3215,9 @@ export const DriverReportsManagement: React.FC = () => {
                             ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-500 ring-1 ring-rose-500/30 z-10'
                             : 'bg-green-50 dark:bg-green-950/40 border-green-500 ring-1 ring-green-500/25 z-10'
                           : hasUnhandled
-                          ? 'bg-rose-50/80 dark:bg-rose-950/40 hover:bg-rose-100/70 dark:hover:bg-rose-950/60 border-rose-300 dark:border-rose-500/60'
+                          ? 'bg-rose-50/80 dark:bg-rose-950/40 hover:bg-rose-100/70 dark:hover:bg-rose-950/60 border-slate-200 dark:border-rose-500/60'
                           : isAllResolvedGreen
-                          ? 'bg-green-50/60 dark:bg-green-950/30 hover:bg-green-100/60 dark:hover:bg-green-950/50 border-green-300 dark:border-green-500/50'
+                          ? 'bg-green-50/60 dark:bg-green-950/30 hover:bg-green-100/60 dark:hover:bg-green-950/50 border-slate-200 dark:border-green-500/50'
                           : 'bg-white dark:bg-[#162234] hover:bg-slate-50 dark:hover:bg-slate-800/50 border-slate-200 dark:border-[#24344D]'
                       }`}
                     >
@@ -3410,8 +3407,8 @@ export const DriverReportsManagement: React.FC = () => {
                           <span
                             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border ${
                               item.customerQueueStatus === 'sedang_mengantri'
-                                ? 'bg-amber-50 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/40'
-                                : 'bg-sky-50 dark:bg-cyan-500/15 text-sky-700 dark:text-cyan-300 border-sky-200 dark:border-cyan-500/30'
+                                ? 'bg-amber-50 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 border-slate-200 dark:border-amber-500/40'
+                                : 'bg-slate-100 dark:bg-cyan-500/15 text-slate-600 dark:text-cyan-300 border-slate-200 dark:border-cyan-500/30'
                             }`}
                           >
                             <Clock className="w-3.5 h-3.5 shrink-0" />
@@ -3422,7 +3419,7 @@ export const DriverReportsManagement: React.FC = () => {
                             </span>
                           </span>
                         ) : item.category === 'kendala_jalan' ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30">
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-slate-200 dark:border-rose-500/30">
                             <AlertTriangle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
                             <span>Kendala Jalan</span>
                           </span>
@@ -3433,17 +3430,17 @@ export const DriverReportsManagement: React.FC = () => {
                         )}
 
                         {isVerifiedOrResolved ? (
-                          <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/40">
+                          <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-slate-200 dark:border-emerald-500/40">
                             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                             <span>{item.status === 'verified' ? 'Selesai / Terverifikasi' : 'Selesai'}</span>
                           </span>
                         ) : item.status === 'follow_up' ? (
-                          <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-500/40">
+                          <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-slate-200 dark:border-amber-500/40">
                             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                             <span>Diproses</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/40">
+                          <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-slate-200 dark:border-rose-500/40">
                             <Clock className="w-3.5 h-3.5 text-rose-500 shrink-0" />
                             <span>Pending</span>
                           </span>
@@ -3473,7 +3470,7 @@ export const DriverReportsManagement: React.FC = () => {
                               disabled={item.status === 'verified'}
                               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
                                 item.status === 'verified'
-                                  ? 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/40 cursor-default'
+                                  ? 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-slate-200 dark:border-emerald-500/40 cursor-default'
                                   : 'bg-white dark:bg-slate-800 hover:bg-emerald-600 text-slate-700 dark:text-slate-200 hover:text-white border-slate-200 dark:border-slate-700 hover:border-emerald-600 cursor-pointer'
                               }`}
                               title={item.status === 'verified' ? 'Sudah Ditandai Selesai' : 'Tandai Selesai / Terverifikasi'}
@@ -3495,7 +3492,7 @@ export const DriverReportsManagement: React.FC = () => {
                                     label: 'Kendala Lapangan'
                                   })
                                 }
-                                className="inline-flex items-center justify-center p-1.5 rounded-lg bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-600 text-rose-600 dark:text-rose-400 hover:text-white border border-rose-200 dark:border-rose-500/35 hover:border-rose-600 transition cursor-pointer"
+                                className="inline-flex items-center justify-center p-1.5 rounded-lg bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-600 text-rose-600 dark:text-rose-400 hover:text-white border border-slate-200 dark:border-rose-500/35 hover:border-rose-600 transition cursor-pointer"
                                 title="Hapus Laporan (Khusus Super Admin)"
                                 aria-label="Hapus Laporan"
                               >
@@ -3520,7 +3517,7 @@ export const DriverReportsManagement: React.FC = () => {
                           {crewSummary}
                         </span>
                         {isHelperSub && reporterVal && driverVal && !sameDriverHelper && (
-                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-500/30">
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-sky-500/15 text-slate-600 dark:text-sky-300 border border-slate-200 dark:border-sky-500/30">
                             Pelapor: {reporterVal} (Helper)
                           </span>
                         )}
@@ -3533,7 +3530,7 @@ export const DriverReportsManagement: React.FC = () => {
                         </span>
 
                         {fleetAudit.schedule && fleetAudit.status === 'synced' && (
-                          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 text-[11px] font-semibold">
+                          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-slate-200 dark:border-emerald-500/30 text-[11px] font-semibold">
                             <CheckCircle2 className="w-3 h-3" />
                             <span>Sesuai Jadwal</span>
                           </span>
@@ -3543,7 +3540,7 @@ export const DriverReportsManagement: React.FC = () => {
                           <>
                             <span
                               title={`Armada pada jadwal admin: ${fleetAudit.expectedLabel}`}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-semibold"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 text-amber-800 border border-slate-200 text-[11px] font-semibold"
                             >
                               <AlertTriangle className="w-3 h-3 text-amber-600" />
                               <span>Jadwal: {fleetAudit.expectedLabel}</span>
@@ -3594,7 +3591,7 @@ export const DriverReportsManagement: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => void openReportPhotoModal(item)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-slate-200 dark:border-slate-700 hover:border-blue-300 text-xs font-semibold cursor-pointer transition whitespace-nowrap shrink-0"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-slate-200 dark:border-slate-700 hover:border-slate-200 text-xs font-semibold cursor-pointer transition whitespace-nowrap shrink-0"
                         >
                           <Camera className="w-3.5 h-3.5" />
                           <span>Lihat Foto</span>
@@ -3616,7 +3613,7 @@ export const DriverReportsManagement: React.FC = () => {
                       </div>
 
                       {hasSolution ? (
-                        <div className="bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-500/35 rounded-lg p-3 space-y-2 flex flex-col justify-between">
+                        <div className="bg-emerald-50/70 dark:bg-emerald-950/25 border border-slate-200 dark:border-emerald-500/35 rounded-lg p-3 space-y-2 flex flex-col justify-between">
                           <div className="space-y-1">
                             <div className="flex items-center justify-between gap-2 flex-wrap">
                               <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
@@ -3625,8 +3622,8 @@ export const DriverReportsManagement: React.FC = () => {
                               <span
                                 className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md border ${
                                   isReadByCrew
-                                    ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-500/40'
-                                    : 'bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-500/40'
+                                    ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 border-slate-200 dark:border-emerald-500/40'
+                                    : 'bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border-slate-200 dark:border-amber-500/40'
                                 }`}
                               >
                                 {isReadByCrew ? (
@@ -3664,7 +3661,7 @@ export const DriverReportsManagement: React.FC = () => {
                           </div>
                         </div>
                       ) : (
-                        <div className="bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-500/35 rounded-lg p-3 flex flex-col justify-between gap-2.5">
+                        <div className="bg-amber-50/70 dark:bg-amber-950/20 border border-slate-200 dark:border-amber-500/35 rounded-lg p-3 flex flex-col justify-between gap-2.5">
                           <div className="space-y-1">
                             <span className="text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300 block">
                               Solusi SPV
@@ -3704,7 +3701,7 @@ export const DriverReportsManagement: React.FC = () => {
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-xl w-full overflow-hidden flex flex-col max-h-[92vh]">
             <div className="p-4 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-500/15 border border-blue-200 dark:border-blue-500/30 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
+                <div className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-500/15 border border-slate-200 dark:border-blue-500/30 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
                   <Send className="w-4 h-4" />
                 </div>
                 <div>
@@ -3737,7 +3734,7 @@ export const DriverReportsManagement: React.FC = () => {
                     {solutionModalReport.customerOutletName ? ` — ${solutionModalReport.customerOutletName}` : ''}
                   </span>
                 </div>
-                <div className="text-xs text-rose-800 dark:text-rose-200 bg-rose-50 dark:bg-rose-500/10 p-2.5 rounded-lg border border-rose-200 dark:border-rose-500/20">
+                <div className="text-xs text-rose-800 dark:text-rose-200 bg-rose-50 dark:bg-rose-500/10 p-2.5 rounded-lg border border-slate-200 dark:border-rose-500/20">
                   <strong>Kendala yang Dilaporkan:</strong> {solutionModalReport.notes}
                 </div>
               </div>
@@ -3921,9 +3918,9 @@ export const DriverReportsManagement: React.FC = () => {
                       <span
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${
                           isGpsMismatch
-                            ? 'bg-amber-50 text-amber-700 border-amber-200'
+                            ? 'bg-amber-50 text-amber-700 border-slate-200'
                             : modalGpsStatus === 'Sesuai Titik SPBU'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            ? 'bg-emerald-50 text-emerald-700 border-slate-200'
                             : 'bg-slate-100 text-slate-700 border-slate-200'
                         }`}
                       >
@@ -3951,7 +3948,7 @@ export const DriverReportsManagement: React.FC = () => {
                 </div>
 
                 {isGpsMismatch && officialStationHref && (
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
                     <span>
                       Koordinat laporan berada di luar radius 250m dari titik resmi SPBU {fuelLoc}.
                     </span>
@@ -4013,7 +4010,7 @@ export const DriverReportsManagement: React.FC = () => {
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-md w-full overflow-hidden">
             <div className="p-4 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-lg bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 flex items-center justify-center text-rose-600 dark:text-rose-400 shrink-0">
+                <div className="w-9 h-9 rounded-lg bg-rose-50 dark:bg-rose-500/15 border border-slate-200 dark:border-rose-500/30 flex items-center justify-center text-rose-600 dark:text-rose-400 shrink-0">
                   <Trash2 className="w-4 h-4" />
                 </div>
                 <div>

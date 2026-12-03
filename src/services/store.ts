@@ -4032,12 +4032,12 @@ class LogisticsStore {
         fleet: mergedFleet,
         crewId: String(driverObj?.id || raw.crewId || prev?.crewId || ''),
         crew: driverObj ? ({ ...(prev?.crew || {}), ...driverObj } as Crew) : prev?.crew,
-        portalCrewId: String(driverObj?.id || raw.portalCrewId || prev?.portalCrewId || ''),
-        portalCrew: driverObj ? ({ ...(prev?.portalCrew || {}), ...driverObj } as Crew) : prev?.portalCrew,
+        portalCrewId: raw.portalCrewId ?? prev?.portalCrewId,
+        portalCrew: raw.portalCrewId ? raw.portalCrew : (raw.portalCrewId === '' ? undefined : prev?.portalCrew),
         crewHelperId: helperObj?.id || raw.crewHelperId || prev?.crewHelperId,
         crewHelper: helperObj ? ({ ...(prev?.crewHelper || {}), ...helperObj } as Crew) : prev?.crewHelper,
-        portalCrewHelperId: helperObj?.id || raw.portalCrewHelperId || prev?.portalCrewHelperId,
-        portalCrewHelper: helperObj ? ({ ...(prev?.portalCrewHelper || {}), ...helperObj } as Crew) : prev?.portalCrewHelper,
+        portalCrewHelperId: raw.portalCrewHelperId ?? prev?.portalCrewHelperId,
+        portalCrewHelper: raw.portalCrewHelperId ? raw.portalCrewHelper : (raw.portalCrewHelperId === "" ? undefined : prev?.portalCrewHelper),
         status: (raw.status || raw.trip_status || prev?.status || 'scheduled') as ShipmentStatus,
         crewOdometerStart: raw.crewOdometerStart ?? raw.km_awal ?? prev?.crewOdometerStart,
         crewOdometerEnd: raw.crewOdometerEnd ?? raw.km_akhir ?? prev?.crewOdometerEnd,
@@ -4980,6 +4980,7 @@ class LogisticsStore {
       armada: schedule.armada || resolvedFleet?.initialCode || resolvedFleet?.plateNumber,
       crewId: cleanCrewId,
       crew: resolvedCrew,
+      adminCrewPlan: schedule.adminCrewPlan || { driver: { id: cleanCrewId, name: resolvedCrew?.name || "" }, helper: { id: cleanHelperId, name: resolvedHelper?.name || "" } },
       crewHelperId: cleanHelperId || undefined,
       crewHelper: resolvedHelper,
       crewHelper2Id: cleanHelper2Id || undefined,
@@ -5222,6 +5223,11 @@ class LogisticsStore {
           crewHelper: merged.crewHelperId ? (explicitHelper || this.crews.find(c => c.id === merged.crewHelperId) || merged.crewHelper) : undefined,
           crewHelper2: merged.crewHelper2Id ? (explicitHelper2 || this.crews.find(c => c.id === merged.crewHelper2Id) || merged.crewHelper2) : undefined
         };
+        if (updatedSchedule.adminCrewPlan) {
+          // Admin editing the plan must not overwrite an already claimed slot.
+          if (sch.portalCrewId) { hydrated.crewId = sch.crewId; hydrated.crew = sch.crew; }
+          if (sch.portalCrewHelperId) { hydrated.crewHelperId = sch.crewHelperId; hydrated.crewHelper = sch.crewHelper; }
+        }
         newSch = hydrated;
         const isAutoRebalance = String(updatedSchedule.notes || '').includes('[Auto-Rebalanced:');
         if (!isAutoRebalance) {

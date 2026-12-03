@@ -26,6 +26,7 @@ interface CrewFormKirimManifestProps {
   user: UserProfile;
   trip: FieldTrip;
   busy: boolean;
+  mode?: 'form_kirim' | 'tagihan';
   onSuccess: (msg: string) => void;
   onError: (err: string) => void;
 }
@@ -200,6 +201,7 @@ export const CrewFormKirimManifest: React.FC<CrewFormKirimManifestProps> = ({
   user,
   trip,
   busy,
+  mode = 'form_kirim',
   onSuccess,
   onError
 }) => {
@@ -214,6 +216,16 @@ export const CrewFormKirimManifest: React.FC<CrewFormKirimManifestProps> = ({
   const [noteInput, setNoteInput] = useState<string>('');
   const [savingItem, setSavingItem] = useState(false);
   const [summaryNote, setSummaryNote] = useState<string>('');
+  const isTagihanMode = mode === 'tagihan';
+  const manifestTitle = isTagihanMode ? 'Daftar Tagihan Pelanggan' : 'Manifest Form Kirim Terintegrasi';
+  const pickerLabel = isTagihanMode ? 'Pilih Tagihan Area' : 'Pilih Form Kirim Area';
+  const emptyLabel = isTagihanMode
+    ? 'Belum ada data Tagihan dari Admin Penjualan yang memiliki daftar faktur untuk area'
+    : 'Belum ada Form Kirim dari Admin Penjualan yang memiliki daftar faktur untuk area';
+  const invoiceActionLabel = isTagihanMode ? 'Input Status / Nominal Tagihan' : 'Input Tunai / Transfer / TTD';
+  const updateActionLabel = isTagihanMode ? 'Ubah Status / Nominal Tagihan' : 'Ubah Pembayaran / TTD';
+  const footerLabel = isTagihanMode ? 'Kirim Rekap Tagihan ke Keuangan' : 'Kirim Rekap Form Kirim ke Keuangan';
+  const collapseLabel = isTagihanMode ? 'Tutup Form Tagihan' : 'Tutup Form Pembayaran';
 
   const syncForms = useCallback(async (force = false) => {
     setSyncing(true);
@@ -413,9 +425,9 @@ export const CrewFormKirimManifest: React.FC<CrewFormKirimManifestProps> = ({
       }
       await submitWorkReport(user, trip.id, 'form_kirim', noteText, null);
       notifyCrewChanged();
-      onSuccess('Rekap Form Kirim tersimpan & tersinkron ke Menu Keuangan.');
+      onSuccess(isTagihanMode ? 'Rekap tagihan helper tersimpan & tersinkron ke Menu Keuangan.' : 'Rekap Form Kirim tersimpan & tersinkron ke Menu Keuangan.');
     } catch (err: any) {
-      onError(err?.message || 'Gagal mengirim rekap Form Kirim.');
+      onError(err?.message || (isTagihanMode ? 'Gagal mengirim rekap Tagihan.' : 'Gagal mengirim rekap Form Kirim.'));
     } finally {
       setSavingItem(false);
     }
@@ -427,7 +439,7 @@ export const CrewFormKirimManifest: React.FC<CrewFormKirimManifestProps> = ({
       <div className="cv75-flat-card cv75-summary-card">
         <div className="cv75-summary-head">
           <span className="cv75-badge cv75-badge--blue">
-            <FileText size={12} /> Manifest Form Kirim Terintegrasi
+            <FileText size={12} /> {manifestTitle}
           </span>
           <button
             type="button"
@@ -442,7 +454,7 @@ export const CrewFormKirimManifest: React.FC<CrewFormKirimManifestProps> = ({
 
         {recordsWithItems.length > 1 && (
           <label className="cv66-field">
-            <span>Pilih Form Kirim Area</span>
+            <span>{pickerLabel}</span>
             <select
               className="cv75-select"
               value={matchedRecord?.id || ''}
@@ -486,7 +498,7 @@ export const CrewFormKirimManifest: React.FC<CrewFormKirimManifestProps> = ({
           </div>
         ) : (
           <div className="text-xs text-slate-600 py-2">
-            Belum ada Form Kirim dari Admin Penjualan yang memiliki daftar faktur untuk area{' '}
+            {emptyLabel}{' '}
             <strong>{trip.area}</strong>. Tekan &quot;Segarkan Data&quot; atau kirim konfirmasi manifest manual di bawah.
           </div>
         )}
@@ -561,7 +573,7 @@ export const CrewFormKirimManifest: React.FC<CrewFormKirimManifestProps> = ({
                   onClick={() => openEditor(item)}
                   className="cv75-chip cv75-chip--active justify-between w-full"
                 >
-                  <span>{isExpanded ? 'Tutup Form Pembayaran' : isConfirmed ? 'Ubah Pembayaran / TTD' : 'Input Tunai / Transfer / TTD'}</span>
+                  <span>{isExpanded ? collapseLabel : isConfirmed ? updateActionLabel : invoiceActionLabel}</span>
                   {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                 </button>
 
@@ -689,7 +701,7 @@ export const CrewFormKirimManifest: React.FC<CrewFormKirimManifestProps> = ({
         onClick={() => void handleConfirmAllManifest()}
       >
         <Check size={18} />
-        <span>Kirim Rekap Form Kirim ke Keuangan</span>
+        <span>{footerLabel}</span>
       </Button>
     </div>
   );

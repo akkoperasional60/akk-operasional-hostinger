@@ -499,10 +499,10 @@ async function startServer() {
       const s = String(val || '').trim();
       return s && s !== '-' ? s : null;
     };
-    const driverId = cleanCrewValue(sch.portalCrew?.id || sch.portalCrewId || sch.crew?.id || sch.crewId);
-    const driverName = cleanCrewValue(sch.portalCrew?.name || sch.crew?.name || sch.driver);
-    const helperId = cleanCrewValue(sch.portalCrewHelper?.id || sch.portalCrewHelperId || sch.crewHelper?.id || sch.crewHelperId);
-    const helperName = cleanCrewValue(sch.portalCrewHelper?.name || sch.crewHelper?.name || sch.helper);
+    const driverId = cleanCrewValue(sch.portalCrew?.id || sch.portalCrewId || (sch.adminCrewPlan ? null : sch.crew?.id || sch.crewId));
+    const driverName = cleanCrewValue(sch.portalCrew?.name || (sch.adminCrewPlan ? null : sch.crew?.name || sch.driver));
+    const helperId = cleanCrewValue(sch.portalCrewHelper?.id || sch.portalCrewHelperId || (sch.adminCrewPlan ? null : sch.crewHelper?.id || sch.crewHelperId));
+    const helperName = cleanCrewValue(sch.portalCrewHelper?.name || (sch.adminCrewPlan ? null : sch.crewHelper?.name || sch.helper));
     const fleetId = String(sch.fleetId || sch.fleet?.id || '').trim() || null;
     const fleetCode = String(sch.fleet?.initialCode || sch.armada || '').trim() || null;
     const plateSnapshot = String(sch.fleet?.plateNumber || sch.armada || '').trim() || null;
@@ -3839,6 +3839,8 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
       const existingTrackingSet = new Set(existingList.map((s: any) => String(s?.trackingNumber || '').trim()).filter(Boolean));
 
       const requestedId = String(raw.id || raw.schedule_id || '').trim();
+      const existingRequest = requestedId && existingList.find((s: any) => String(s.id) === requestedId);
+      if (existingRequest) return res.json({ success: true, schedule: existingRequest, id: requestedId });
       const scheduleId =
         requestedId && !existingIdsSet.has(requestedId) && !requestedId.startsWith('batch-')
           ? requestedId
@@ -3862,6 +3864,7 @@ Berikan 3 rekomendasi optimasi tata letak dan pengelompokan kategori barang saat
 
       const normalizedSchedule = {
         ...raw,
+        adminCrewPlan: raw.adminCrewPlan || { driver: { id: cleanDriverId, name: String(raw.crew?.name || raw.driver || "") }, helper: { id: cleanHelperId, name: String(raw.crewHelper?.name || raw.helper || "") } },
         id: scheduleId,
         trackingNumber,
         branchId: cabangId,
